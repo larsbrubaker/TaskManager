@@ -1,0 +1,30 @@
+# Release builds of TaskManager, through the rust-apps family's shared release workflow in
+# NativeInstaller: a Linux tar.gz, a Windows zip and setup exe, and a macOS universal zip.
+#
+# A tag `v*` (matching the workspace version) builds everything and publishes a GitHub Release.
+# A manual run (workflow_dispatch) only builds the packages and keeps them as workflow artifacts.
+#
+# The uninstall GUID identifies TaskManager's install on every PC: it must never change.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: larsbrubaker/NativeInstaller/.github/workflows/rust-app-release.yml@main
+    with:
+      name: TaskManager
+      id: taskmanager
+      package: taskmanager-native
+      bin: taskmanager
+      siblings: agg-gui agg-rust tess2-rust
+      ico: assets/icon/taskmanager.ico
+      png: assets/icon/taskmanager-1024.png
+      uninstall-guid: "{4E3078BE-2607-4DB2-8B45-B1D57A71FB9A}"
+      macos-category: public.app-category.utilities
