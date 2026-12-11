@@ -27,6 +27,11 @@ agg-gui-shell = { workspace = true }
 sysinfo = { version = "0.39", default-features = false, features = ["system", "disk", "network", "component", "user"] }
 # Open URLs in the user's browser (as HDTreeMap does).
 opener = "0.9"
+# The per-user config folder that holds saved crash reports (the app keeps no other files).
+dirs = "6"
+# Panic reports to the MatterHackers CrashReporter, with the user's consent; the release
+# workflow compiles the ingest key in (CRASH_REPORTER_KEY), so other builds never send.
+crash-report = { version = "0.1", features = ["agg-gui"] }
 
 # Per-OS extras sysinfo lacks: start stamps, kernel CPU split, memory composition, signals.
 [target.'cfg(unix)'.dependencies]

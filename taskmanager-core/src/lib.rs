@@ -53,6 +53,25 @@ pub const APP_TITLE: &str = "TaskManager";
 /// Build the whole app over `state`. Call [`install_theme_and_fonts`] first; this then
 /// installs the look `state`'s theme choice resolves to.
 pub fn build_app(state: &AppState, fonts: &Fonts) -> App {
+    build_app_with(state, fonts, Vec::new())
+}
+
+/// [`build_app`] with `overlays` stacked above the app: sheets a shell owns, such as the native
+/// shell's crash-report prompt (the crash reporter is native-only, so the core does not
+/// depend on it).
+pub fn build_app_with(
+    state: &AppState,
+    fonts: &Fonts,
+    overlays: Vec<Box<dyn agg_gui::Widget>>,
+) -> App {
     state.apply_theme();
-    App::new(ui::build_root(state, fonts))
+    let mut root = ui::build_root(state, fonts);
+    if !overlays.is_empty() {
+        let mut stack = agg_gui::Stack::new().add(root);
+        for overlay in overlays {
+            stack = stack.add(overlay);
+        }
+        root = Box::new(stack);
+    }
+    App::new(root)
 }

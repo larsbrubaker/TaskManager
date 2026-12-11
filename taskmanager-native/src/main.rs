@@ -16,6 +16,10 @@
 //! and exits (checking the UI without a person at the keyboard; Light unless
 //! `TASKMANAGER_THEME` says otherwise); `TASKMANAGER_SCREENSHOT_FRAMES=N` sets how many
 //! frames to let settle first (default 10).
+//!
+//! A panic is saved by the `crash-report` crate in `<OS config dir>/TaskManager` (the app
+//! keeps no other files yet); the next start sends it (when the user chose "always") or asks
+//! once with the crate's prompt over the app. Screenshot runs keep no reports.
 
 mod cli;
 mod dump;
@@ -27,7 +31,7 @@ use std::process::ExitCode;
 
 use agg_gui::App;
 use agg_gui_shell::{RedrawPolicy, ShellConfig, ShellControl, ShellError, ShellHost};
-use taskmanager_core::{build_app, install_theme_and_fonts, AppState, APP_TITLE};
+use taskmanager_core::{build_app_with, install_theme_and_fonts, AppState, APP_TITLE};
 
 use startup::Startup;
 
@@ -81,13 +85,28 @@ fn run_app(startup: Startup) -> Result<(), ShellError> {
         // Nothing animates yet; repaint only when input or state asks.
         .with_redraw_policy(RedrawPolicy::Reactive)
         .with_device_label("taskmanager-native");
-    if let Ok(path) = std::env::var("TASKMANAGER_SCREENSHOT") {
+    let screenshot = std::env::var("TASKMANAGER_SCREENSHOT").ok();
+    if let Some(path) = &screenshot {
         let frames = std::env::var("TASKMANAGER_SCREENSHOT_FRAMES")
             .ok()
             .and_then(|f| f.parse().ok())
             .unwrap_or(DEFAULT_SCREENSHOT_FRAMES);
         config = config.with_screenshot(path, frames);
     }
+    // Panic reports go in the per-user config folder and are offered on the next start.
+    // Release builds carry the ingest key (CRASH_REPORTER_KEY, the release workflow's secret);
+    // other builds keep reports but never send them.
+    let reporter = screenshot
+        .is_none()
+        .then(dirs::config_dir)
+        .flatten()
+        .map(|dir| {
+            crash_report::install(crash_report::Config::new(
+                env!("CARGO_PKG_VERSION"),
+                option_env!("CRASH_REPORTER_KEY"),
+                dir.join(APP_TITLE),
+            ))
+        });
 
     agg_gui_shell::run(config, move |init| {
         let fonts = install_theme_and_fonts(init.device_scale()).map_err(ShellError::app)?;
@@ -99,7 +118,21 @@ fn run_app(startup: Startup) -> Result<(), ShellError> {
         let mut window_theme =
             theme::WindowTheme::new(std::sync::Arc::clone(init.window()), &state);
         window_theme.sync(&state);
-        let app = build_app(&state, &fonts);
+        // Reports a previous run left: send them, or ask once (the answer is remembered).
+        let mut overlays = Vec::new();
+        if let Some(reporter) = &reporter {
+            match reporter.next_step() {
+                crash_report::NextStep::Send => reporter.send_pending(),
+                crash_report::NextStep::Ask(count) => overlays.push(crash_report::prompt::sheet(
+                    reporter,
+                    APP_TITLE,
+                    count,
+                    std::sync::Arc::clone(&fonts.ui),
+                )),
+                crash_report::NextStep::Nothing => {}
+            }
+        }
+        let app = build_app_with(&state, &fonts, overlays);
         Ok((
             app,
             AppHost {
