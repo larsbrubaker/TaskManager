@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
 
       # Sibling agg-gui checkout — Cargo.toml has a [patch.crates-io] entry pointing at
-      # `../agg-gui/agg-gui` (and the wasm shell is a path dependency there), so we develop
+      # `../agg-gui/agg-gui` (and the wasm shell is patched there too), so we develop
       # against the latest agg-gui sources. See CLAUDE.md.
       # agg-gui's crates in turn use path dependencies on ../../agg-rust and ../../tess2-rust,
       # so those are cloned beside the repo too.

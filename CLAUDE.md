@@ -51,8 +51,8 @@ large). No image icons except per-app icons read from the OS.
 
 ## Local development uses agg-gui as a path dep — improve it as you go
 
-`Cargo.toml` patches `agg-gui` and `agg-gui-shell` to the sibling checkout `../agg-gui/`,
-and `agg-gui-web-shell` is a path dependency there. When TaskManager needs a capability
+`Cargo.toml` patches `agg-gui`, `agg-gui-shell` and `agg-gui-web-shell` to the sibling checkout
+`../agg-gui/`. When TaskManager needs a capability
 agg-gui lacks (a banner, a table cell painter, a glow effect), add it to agg-gui itself
 (then Lars publishes a new version) — never a local workaround. CI clones agg-gui beside
 the repo so the paths resolve there too.

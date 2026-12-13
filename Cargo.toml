@@ -27,12 +27,11 @@ keywords = ["task-manager", "system-monitor", "process", "gui", "agg-gui"]
 categories = ["os", "visualization", "gui"]
 
 [workspace.dependencies]
-agg-gui = "0.8.2"
+agg-gui = "0.9.0"
 # Published native shell (winit event loop + wgpu present + input plumbing).
-agg-gui-shell = "0.10.1"
-# Turn-key browser shell. Not published to crates.io yet, so it is a path dependency on the
-# sibling agg-gui checkout (CI clones it there too).
-agg-gui-web-shell = { path = "../agg-gui/agg-gui-web-shell" }
+agg-gui-shell = "0.11.0"
+# Turn-key browser shell.
+agg-gui-web-shell = "0.10.0"
 # `Instant` that works on wasm32 (std's panics there); a re-export of std on native.
 web-time = "1.1"
 
@@ -44,6 +43,7 @@ web-time = "1.1"
 [patch.crates-io]
 agg-gui = { path = "../agg-gui/agg-gui" }
 agg-gui-shell = { path = "../agg-gui/agg-gui-shell" }
+agg-gui-web-shell = { path = "../agg-gui/agg-gui-web-shell" }
 
 # ---------------------------------------------------------------------------
 # Debug-build optimization. BOTH sections are required (see the comment in
