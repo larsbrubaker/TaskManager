@@ -12,6 +12,7 @@ const EXTRA: f64 = 144.;
 #[derive(Default)]
 pub(super) struct Panel {
     expanded: Cell<bool>,
+    pub(super) compact: Cell<bool>,
     slide: RefCell<Option<Transition>>,
     height: Cell<f64>,
 }
@@ -106,6 +107,9 @@ impl Widget for Details {
         {
             panel.target(false, Motion::Off);
         }
+        // The localized action strip can take 500 points. Keep a further
+        // 240 for the process identity and the card's padding.
+        panel.compact.set(size.width < 740.);
         panel.tick(b.state.settings().motion);
         let h = 156. + panel.height.get();
         self.children[0].layout(Size::new(size.width, h));
@@ -130,6 +134,7 @@ pub(super) fn details(browser: &Rc<Browser>, fonts: &Fonts) -> View {
                 key.subset.advance(mode),
                 key.calls.advance(mode),
                 key.properties.height.get() > 0.,
+                key.properties.compact.get(),
             )
         }),
         move || details::build(&b, &f),
@@ -150,16 +155,21 @@ pub(super) fn button(browser: &Rc<Browser>, f: &Fonts) -> View {
     } else {
         "Properties"
     };
-    Box::new(
-        Button::new(f.tr(label), f.ui.clone())
-            .secondary()
-            .with_name("process-properties")
-            .on_click(move || {
-                b.properties
-                    .target(!b.properties.expanded.get(), b.state.settings().motion);
-                b.change();
-            }),
-    )
+    let button = if b.properties.compact.get() {
+        let icon = if b.properties.expanded.get() {
+            crate::fonts::fa::ARROW_DOWN
+        } else {
+            crate::fonts::fa::INFO_CIRCLE
+        };
+        details::icon_button(f, icon, label)
+    } else {
+        Button::new(f.tr(label), f.ui.clone()).secondary()
+    };
+    Box::new(button.with_name("process-properties").on_click(move || {
+        b.properties
+            .target(!b.properties.expanded.get(), b.state.settings().motion);
+        b.change();
+    }))
 }
 
 fn started(ms: u64) -> Reading<String> {
@@ -385,10 +395,14 @@ pub(super) fn append(
                 );
                 if pair || (*id == "faults" && p.fault_detail.is_some()) {
                     Box::new(
-                        row().with_gap(4.).add(text).add(Box::new(
-                            label(f, crate::fonts::fa::EXCHANGE.to_string(), 11.)
-                                .with_color(current_visuals().accent),
-                        )),
+                        row()
+                            .with_h_anchor(HAnchor::FIT)
+                            .with_gap(4.)
+                            .add(text)
+                            .add(Box::new(
+                                label(f, crate::fonts::fa::EXCHANGE.to_string(), 11.)
+                                    .with_color(current_visuals().accent),
+                            )),
                     )
                 } else {
                     text
@@ -400,7 +414,7 @@ pub(super) fn append(
                 "Wakeups/sec" => Some("Wake/s"),
                 _ => None,
             };
-            let heading = row();
+            let heading = row().with_gap(4.);
             let mut heading = if let Some(short) = short {
                 heading.add_flex(
                     ranking::caption(heading_text(caption), heading_text(short)),

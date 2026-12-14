@@ -101,6 +101,14 @@ fn compact_spanish_cpu_properties_keep_their_values_inside_the_panel() {
         )
         .unwrap();
     }
+    assert_eq!(h.property("process-title", "ellipsis_active"), "false");
+    assert_eq!(
+        h.tooltip("process-properties").as_deref(),
+        Some("Menos detalles")
+    );
+    assert_eq!(h.tooltip("process-copy").as_deref(), Some("Copiar ruta"));
+    assert_eq!(h.property("process-end", "label"), "Finalizar tarea");
+    assert_eq!(h.property("process-force", "label"), "Forzar salida");
     assert!(h
         .tooltip("process-cpu-time")
         .unwrap()
@@ -110,6 +118,13 @@ fn compact_spanish_cpu_properties_keep_their_values_inside_the_panel() {
         assert!(r.x + r.width <= 800., "{id} {r:?}");
         assert_eq!(h.property(id, "ellipsis_active"), "false");
     }
+    h.size.width = 1140.;
+    h.frame();
+    assert_eq!(h.property("process-properties", "label"), "Menos detalles");
+    assert_eq!(h.property("process-copy", "label"), "Copiar ruta");
+    h.size.width = 800.;
+    h.frame();
+    assert_eq!(h.property("process-title", "ellipsis_active"), "false");
     h.click("property-unix-toggle");
     assert_eq!(
         h.tooltip("property-mach-toggle").as_deref(),
@@ -188,4 +203,46 @@ fn system_call_totals_follow_the_task_and_preserve_missing_recorded_values() {
     state.edit_settings(|p| p.motion = Motion::Off);
     h.click("property-unix-toggle");
     assert_eq!(h.label_text("property-kernel-time"), "1 s");
+}
+
+#[test]
+fn long_process_names_keep_the_pid_and_executable_visible() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_native(Default::default());
+    state.edit_settings(|s| s.motion = Motion::Off);
+    let key = ProcessKey::new(629401, 42);
+    let path = "/Applications/Editor.app/Contents/Frameworks/Rendering Framework.framework/Versions/Current/Helpers/Web Renderer.app/Contents/MacOS/Renderer";
+    let mut p = ProcessRow::new(
+        key,
+        "Editor Web Content Helper for the background rendering service",
+    );
+    p.exe = Some(path.into());
+    let mut sample = Snapshot::new(clock::now());
+    sample.generation = 1;
+    sample.processes = Value(ProcessTable::new(vec![p]));
+    state.ingest(sample.into());
+    state.show_process(key);
+    let mut h = Harness::with_state(state);
+    h.size = Size::new(800., 600.);
+    h.frame();
+    let shown = |id| {
+        agg_gui::widget::find_widget_by_id(h.app.root(), id)
+            .unwrap()
+            .as_any()
+            .unwrap()
+            .downcast_ref::<agg_gui::Label>()
+            .unwrap()
+            .shown_text()
+    };
+    let title = shown("process-title");
+    assert!(
+        title.starts_with("Editor") && title.ends_with("(629401)"),
+        "{title}"
+    );
+    let executable = shown("process-path");
+    assert_ne!(executable, path);
+    assert!(executable.ends_with("/Renderer"), "{executable}");
+    assert_eq!(h.tooltip("process-path").as_deref(), Some(path));
 }

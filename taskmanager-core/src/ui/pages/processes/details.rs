@@ -55,7 +55,7 @@ pub(super) fn build(b: &Rc<Browser>, fonts: &Fonts) -> View {
         .add_flex(
             Box::new(
                 label(fonts, &title, 18.)
-                    .with_ellipsis_if_clipped(true)
+                    .with_ellipsis_mode(agg_gui::EllipsisMode::Middle)
                     .with_tooltip(&title)
                     .with_name("process-title"),
             ),
@@ -154,7 +154,7 @@ pub(super) fn build(b: &Rc<Browser>, fonts: &Fonts) -> View {
                     .add_flex(
                         Box::new(
                             label(fonts, &title, 18.)
-                                .with_ellipsis_if_clipped(true)
+                                .with_ellipsis_mode(agg_gui::EllipsisMode::Middle)
                                 .with_name("process-title"),
                         ),
                         1.,
@@ -178,11 +178,16 @@ pub(super) fn build(b: &Rc<Browser>, fonts: &Fonts) -> View {
     } else {
         fonts.tr(&message)
     };
+    let elide = if message.is_empty() {
+        agg_gui::EllipsisMode::PathMiddle
+    } else {
+        agg_gui::EllipsisMode::End
+    };
     let mut body = column().with_gap(6.).add(Box::new(heading)).add(Box::new(
         label(fonts, text, 12.)
             .with_tooltip(text)
             .with_h_anchor(HAnchor::STRETCH)
-            .with_ellipsis_if_clipped(true)
+            .with_ellipsis_mode(elide)
             .with_name("process-path"),
     ));
     let mut grid = row().with_v_anchor(VAnchor::STRETCH);
@@ -312,6 +317,15 @@ impl Browser {
     }
 }
 
+pub(super) fn icon_button(f: &Fonts, glyph: char, title: &str) -> Button {
+    Button::new("", f.ui.clone())
+        .with_icon_sized(glyph, f.icons.clone(), 14.)
+        .with_compact()
+        .with_min_size(agg_gui::Size::new(28., 24.))
+        .with_tooltip(f.tr(title))
+        .secondary()
+}
+
 fn action_button(
     heading: FlexRow,
     b: &Rc<Browser>,
@@ -326,9 +340,18 @@ fn action_button(
     let key = p.key;
     let browser = b.clone();
     let enabled = action != Action::Reveal || b.reveal.borrow().is_none();
+    // Destructive actions keep their labels at every window width.
+    let button = match action {
+        Action::Copy if b.properties.compact.get() => {
+            icon_button(f, crate::fonts::fa::FILES_O, title)
+        }
+        Action::Reveal if b.properties.compact.get() => {
+            icon_button(f, crate::fonts::fa::FOLDER_OPEN, title)
+        }
+        _ => Button::new(f.tr(title), f.ui.clone()).secondary(),
+    };
     heading.add(Box::new(
-        Button::new(f.tr(title), f.ui.clone())
-            .secondary()
+        button
             .with_name(id)
             .with_enabled_fn(move || enabled)
             .on_click(move || action.invoke(&browser, key)),
