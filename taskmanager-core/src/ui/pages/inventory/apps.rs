@@ -543,7 +543,13 @@ fn details(b: &Rc<Browser>, f: &Fonts) -> View {
             ("Modified", date(app.modified)),
         ]);
     }
-    let title_share = if external { 0.46 } else { 0.38 };
+    let title_share = if app.windows_installer {
+        0.5
+    } else if external {
+        0.46
+    } else {
+        0.38
+    };
     for (title, value) in fields {
         body = body.add(Box::new(
             row()
@@ -633,19 +639,7 @@ fn details(b: &Rc<Browser>, f: &Fonts) -> View {
             !d.stale && app.revision.is_some() && !b.state.replaying(),
         );
     } else if app.windows_installer {
-        files = files
-            .add(Box::new(line(f, f.tr("Product code"), 12.).with_dim(true)))
-            .add(Box::new(
-                line(f, &app.identifier, 13.).with_name("app-product-code"),
-            ))
-            .add(Box::new(
-                line(
-                    f,
-                    f.tr("Save your work and close the app before continuing."),
-                    13.,
-                )
-                .with_dim(true),
-            ));
+        files = review::installer_details(f, &app.identifier);
     } else if let Some(related) = &app.related {
         if related.is_empty() {
             files = files.add(Box::new(

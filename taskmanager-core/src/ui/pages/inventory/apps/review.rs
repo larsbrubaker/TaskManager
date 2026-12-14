@@ -222,6 +222,24 @@ pub(super) fn members(
     list
 }
 
+pub(super) fn installer_details(f: &Fonts, code: &str) -> FlexColumn {
+    column()
+        .with_gap(6.)
+        .add(Box::new(line(f, f.tr("Product code"), 12.).with_dim(true)))
+        .add(Box::new(line(f, code, 11.).with_name("app-product-code")))
+        .add(Box::new(
+            label(
+                f,
+                f.tr("Save your work and close the app before continuing."),
+                13.,
+            )
+            .with_h_anchor(HAnchor::STRETCH)
+            .with_dim(true)
+            .with_wrap(true)
+            .with_name("app-installer-warning"),
+        ))
+}
+
 pub(super) fn review(b: &Rc<Browser>, f: &Fonts, name: &str, app: &Application) -> View {
     let height = b.apps.height.get();
     let fade = |start: f64, end: f64, child: View| -> View {
@@ -232,6 +250,18 @@ pub(super) fn review(b: &Rc<Browser>, f: &Fonts, name: &str, app: &Application) 
         )
     };
     let mut body = column().with_gap(4.);
+    let ready = b.apps.review.get();
+    let cancel_button = || {
+        let cancel = b.clone();
+        Box::new(
+            Button::new(f.tr("Cancel"), f.ui.clone())
+                .secondary()
+                .with_enabled_fn(move || ready)
+                .with_cancel_action()
+                .with_name("app-cancel")
+                .on_click(move || cancel.apps.animate(&cancel, false)),
+        )
+    };
     if height >= 38. {
         let count = b.apps.files.borrow().len() + 1;
         let text = match &app.package {
@@ -243,8 +273,9 @@ pub(super) fn review(b: &Rc<Browser>, f: &Fonts, name: &str, app: &Application) 
             Some(id) => format!("{} {id}?", f.tr("Remove")),
             None => format!("{} {}?", f.tr("Uninstall"), name),
         };
+        let title_size = if app.windows_installer { 13. } else { 14. };
         let mut head = row().add_flex(
-            Box::new(line(f, &text, 14.).with_name("app-removal-title")),
+            Box::new(line(f, &text, title_size).with_name("app-removal-title")),
             1.,
         );
         if app.package.is_some() && app.package_source != PackageSource::Msix {
@@ -259,7 +290,10 @@ pub(super) fn review(b: &Rc<Browser>, f: &Fonts, name: &str, app: &Application) 
                     .with_bold(true)
                     .with_name("app-removal-scope"),
             ));
-        } else if app.package.is_none() && !app.windows_installer {
+        } else if app.windows_installer {
+            // Give the full Installer action its own line even at 800 × 600.
+            head = head.with_gap(4.).add(cancel_button());
+        } else if app.package.is_none() {
             head = head.add(Box::new(
                 label(
                     f,
@@ -276,42 +310,35 @@ pub(super) fn review(b: &Rc<Browser>, f: &Fonts, name: &str, app: &Application) 
         body = body.add(fade(38., 67., Box::new(head)));
     }
     if height >= 64. {
-        let ready = b.apps.review.get();
-        let (cancel, confirm) = (b.clone(), b.clone());
-        body = body.add(fade(
-            64.,
-            84.,
-            Box::new(
-                row()
-                    .add(Box::new(
-                        Button::new(f.tr("Cancel"), f.ui.clone())
-                            .secondary()
-                            .with_enabled_fn(move || ready)
-                            .with_cancel_action()
-                            .with_name("app-cancel")
-                            .on_click(move || cancel.apps.animate(&cancel, false)),
-                    ))
-                    .add(Box::new(
-                        Button::new(
-                            f.tr(if app.package_source == PackageSource::Msix {
-                                "Remove app"
-                            } else if app.package_source.flatpak() {
-                                "Remove Flatpak"
-                            } else if app.package.is_some() {
-                                "Remove package"
-                            } else if app.windows_installer {
-                                "Continue in Windows Installer"
-                            } else {
-                                "Move to Trash"
-                            }),
-                            f.ui.clone(),
-                        )
-                        .with_name("app-confirm")
-                        .with_enabled_fn(move || ready && height == 84.)
-                        .on_click(move || remove(&confirm)),
-                    )),
-            ),
-        ));
+        let confirm = b.clone();
+        let actions = if app.windows_installer {
+            row()
+        } else {
+            row().add(cancel_button())
+        };
+        let button = Button::new(
+            f.tr(if app.package_source == PackageSource::Msix {
+                "Remove app"
+            } else if app.package_source.flatpak() {
+                "Remove Flatpak"
+            } else if app.package.is_some() {
+                "Remove package"
+            } else if app.windows_installer {
+                "Continue in Windows Installer"
+            } else {
+                "Move to Trash"
+            }),
+            f.ui.clone(),
+        )
+        .with_name("app-confirm")
+        .with_enabled_fn(move || ready && height == 84.)
+        .on_click(move || remove(&confirm));
+        let button = if app.windows_installer {
+            button.with_font_size(13.)
+        } else {
+            button
+        };
+        body = body.add(fade(64., 84., Box::new(actions.add(Box::new(button)))));
     }
     fade(0., 48., card(body))
 }
