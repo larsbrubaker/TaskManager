@@ -193,3 +193,48 @@ fn grouping_scoped_files_keeps_the_typed_filter() {
     visit(&mut h);
     assert_eq!(h.label_text("inventory-count"), "1 group");
 }
+
+#[test]
+fn search_uses_the_space_beside_the_count_without_jumping_while_typing() {
+    use agg_gui::{Label, Size, Widget};
+    use taskmanager_core::language::Language;
+    let _clock = clock::scoped_virtual(None);
+    for page in [Page::Processes, Page::Users] {
+        let mut h = open(page);
+        h.state.edit_settings(|s| s.language = Language::Spanish);
+        h.size = Size::new(800., 600.);
+        h.frame();
+        let field = h.rect("process-search");
+        let caption = agg_gui::widget::find_widget_by_id(h.app.root(), "process-search")
+            .unwrap()
+            .as_any()
+            .unwrap()
+            .downcast_ref::<TextField>()
+            .unwrap()
+            .placeholder_text();
+        assert!(caption.contains("usuario"));
+        let fonts = taskmanager_core::install_theme_and_fonts(1.).unwrap();
+        let needed = Label::new(caption, fonts.ui.clone())
+            .with_font_size(14.)
+            .layout(Size::new(800., 40.))
+            .width
+            + 14.;
+        assert!(field.width >= needed, "{page:?} {field:?} needs {needed}");
+        h.click("process-search");
+        h.mark("process-search");
+        for term in ["Web", " Browser", " xyz"] {
+            h.app.on_text_input(term);
+            h.frame();
+            assert_eq!(h.rect("process-search"), field);
+            let count = h.rect("process-count");
+            assert!((count.y + count.height / 2. - field.y - field.height / 2.).abs() <= 1.);
+            assert_eq!(h.property("process-count", "ellipsis_active"), "false");
+            assert!(count.x >= field.x + field.width && count.x + count.width <= h.size.width);
+        }
+        h.size.width += 300.;
+        h.frame();
+        assert!(h.is_marked("process-search"));
+        assert_eq!(h.rect("process-search").width, field.width + 300.);
+        assert_eq!(text(&h, "process-search"), "Web Browser xyz");
+    }
+}

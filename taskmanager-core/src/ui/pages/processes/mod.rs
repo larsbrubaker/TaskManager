@@ -310,7 +310,7 @@ pub fn build(state: &AppState, fonts: &Fonts) -> View {
         b.change();
     })
     .with_name("process-view");
-    let count = reactive(&browser, fonts, |b, fonts| {
+    let count = reactive_count(&browser, fonts, |b, fonts| {
         let rows = b.rows.borrow();
         let shown = rows.iter().filter(|r| r.key().is_some()).count();
         let total = b.latest.borrow().as_ref().and_then(|s| {
@@ -340,6 +340,7 @@ pub fn build(state: &AppState, fonts: &Fonts) -> View {
         Box::new(
             label(fonts, text, 13.)
                 .with_dim(true)
+                .with_ellipsis_if_clipped(true)
                 .with_name("process-count"),
         )
     });
@@ -353,7 +354,27 @@ pub fn build(state: &AppState, fonts: &Fonts) -> View {
                 .with_child(Box::new(grouping)),
         ))
     };
-    let toolbar = toolbar.add_flex(Box::new(search), 1.).add(count);
+    // Keep the field still as filtering changes "539 rows" to "2 of 539 rows".
+    // Size this slot once per font/language, not on every telemetry sample.
+    let sample = if users {
+        format!("8888 {}", fonts.tr("groups"))
+    } else {
+        format!("88888 {} 88888 {}", fonts.tr("of"), fonts.tr("rows"))
+    };
+    let width = [sample.as_str(), fonts.tr("Listing unavailable")]
+        .into_iter()
+        .map(|s| {
+            label(fonts, s, 13.)
+                .layout(agg_gui::Size::new(f64::MAX, 36.))
+                .width
+        })
+        .fold(0., f64::max)
+        .ceil();
+    let count = SizedBox::new()
+        .with_width(width)
+        .with_height(34.)
+        .with_child(count);
+    let toolbar = toolbar.add_flex(Box::new(search), 1.).add(Box::new(count));
     let table = table(&browser, fonts);
     let info = properties::details(&browser, fonts);
     Box::new(
@@ -370,7 +391,7 @@ pub fn build(state: &AppState, fonts: &Fonts) -> View {
     )
 }
 
-fn reactive(
+fn reactive_count(
     browser: &Rc<Browser>,
     fonts: &Fonts,
     render: fn(&Rc<Browser>, &Fonts) -> View,
@@ -384,8 +405,8 @@ fn reactive(
                 render(&b, &f)
             },
         )
-        .with_h_anchor(HAnchor::STRETCH)
-        .with_v_anchor(VAnchor::STRETCH),
+        .with_h_anchor(HAnchor::RIGHT)
+        .with_v_anchor(VAnchor::CENTER),
     )
 }
 
