@@ -1,0 +1,33 @@
+//! Settings preview selections and expected controls.
+// Complete a circuit through every graph before looping back to CPU.
+// Menu steps are relative to the last selection for that resource.
+pub(super) const STEPS: &[(&str, i32, &str)] = &[
+    ("preview-memory", 0, "settings-memory"),
+    ("preview-device", 1, "settings-compressed"),
+    ("preview-device", 1, "settings-file-backed"),
+    ("preview-device", 1, "settings-inactive"),
+    ("preview-device", 1, "settings-purgeable"),
+    ("preview-device", 1, "settings-speculative"),
+    ("preview-device", 1, "settings-swap-plot"),
+    ("preview-device", 1, "settings-compressor-plot"),
+    ("preview-device", 1, "settings-page-io-plot"),
+    ("preview-device", 1, "settings-fault-plot"),
+    ("preview-device", 1, "settings-reuse-plot"),
+    ("preview-gpu", 0, "settings-gpu"),
+    ("preview-device", 1, "Renderer"),
+    ("preview-device", 1, "Tiler"),
+    ("preview-device", 1, "Video decode"),
+    ("preview-device", 1, "Video encode"),
+    ("preview-npu", 0, "settings-npu"),
+    ("preview-network", 0, "settings-receive"),
+    ("preview-disk", 0, "settings-read"),
+    ("preview-disk-metric", 1, "settings-disk-response"),
+    ("preview-energy", 0, "settings-watts"),
+    ("preview-thermals", 0, "settings-hotspot"),
+    ("preview-cpu", 0, "settings-temperature"),
+    ("preview-device", 1, "Super"),
+    ("preview-device", 2, "CPU 0"),
+    ("preview-device", 10, "settings-load-1"),
+    ("preview-device", 1, "settings-demand"),
+    ("preview-device", -14, "settings-temperature"),
+];

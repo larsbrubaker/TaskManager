@@ -1,0 +1,216 @@
+//! The selection fill and its marker should travel as one on both test and category lists.
+mod common;
+use agg_gui::{clock, ui_thread, Framebuffer, GfxCtx, Size};
+use common::Harness;
+use std::time::Duration;
+use taskmanager_core::{settings::Motion, AppState, Page, ThemeChoice};
+
+fn tint(h: &mut Harness, marker: &str) -> [u8; 3] {
+    let r = h.rect(marker);
+    let mut fb = Framebuffer::new(1100, 700);
+    h.app.paint(&mut GfxCtx::new(&mut fb));
+    let x = (r.x + 8.) as usize;
+    let y = (700. - r.y - r.height / 2.) as usize;
+    let index = (y * 1100 + x) * 4;
+    fb.pixels_flipped()[index..index + 3].try_into().unwrap()
+}
+
+#[test]
+fn selection_fill_stays_with_the_marker_during_reversal() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    for (page, marker, first, last) in [
+        (
+            Page::SystemInfo,
+            "category-marker",
+            "category-0",
+            "category-5",
+        ),
+        (
+            Page::Benchmarks,
+            "bench-marker",
+            "bench-mode-0",
+            "bench-mode-2",
+        ),
+    ] {
+        for theme in [ThemeChoice::Light, ThemeChoice::Dark] {
+            let state = AppState::new();
+            state.start_interactive_demo();
+            state.set_page(page);
+            state.edit_settings(|s| {
+                s.motion = Motion::Fps60;
+                s.theme = theme;
+            });
+            let mut h = Harness::with_state(state);
+            h.size = Size::new(1100., 700.);
+            h.frame();
+            let selected = tint(&mut h, marker);
+            let plain = tint(&mut h, last);
+            assert_ne!(selected, plain, "{page:?} selection must be visible");
+            let top = h.rect(marker).y;
+            h.click(last);
+            h.app.on_mouse_move(0., 0.);
+            h.frame();
+            assert_eq!(tint(&mut h, marker), selected, "{page:?} start");
+            assert_eq!(tint(&mut h, last), plain, "{page:?} no second highlight");
+            clock::advance(Duration::from_millis(65));
+            h.frame();
+            let mid = h.rect(marker).y;
+            assert!(mid < top && mid > h.rect(last).y);
+            assert_eq!(tint(&mut h, marker), selected, "{page:?} in flight");
+            assert_eq!(tint(&mut h, first), plain, "{page:?} no trail");
+            h.click(first);
+            h.app.on_mouse_move(0., 0.);
+            h.frame();
+            assert_eq!(h.rect(marker).y, mid);
+            assert_eq!(tint(&mut h, marker), selected, "{page:?} reversal");
+            h.state.edit_settings(|s| s.motion = Motion::Off);
+            h.frame();
+            assert_eq!(h.rect(marker).y, top);
+            assert_eq!(tint(&mut h, marker), selected, "{page:?} settled");
+        }
+    }
+}
+
+/// Sample inside the left border, away from text, rounded corners and
+/// thumbnails. Count how much of each card carries the selection color.
+fn device_fill(h: &mut Harness, selected: [u8; 3]) -> [usize; 2] {
+    let mut fb = Framebuffer::new(h.size.width as u32, h.size.height as u32);
+    h.app.paint(&mut GfxCtx::new(&mut fb));
+    ["device-cpu", "device-memory"].map(|id| {
+        let r = h.rect(id);
+        let x = (r.x + 6.) as usize;
+        (8..r.height as usize - 8)
+            .filter(|dy| {
+                let at = 4 * ((r.y as usize + dy) * h.size.width as usize + x);
+                fb.pixels()[at..at + 3] == selected
+            })
+            .count()
+    })
+}
+
+#[test]
+fn device_color_follows_marker_through_samples_reversals_and_motion_off() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    for theme in [ThemeChoice::Light, ThemeChoice::Dark] {
+        let state = AppState::new();
+        state.start_interactive_demo();
+        state.show_performance(taskmanager_core::SeriesId::CpuTotal);
+        state.edit_settings(|p| {
+            p.theme = theme;
+            p.motion = Motion::Fps60;
+        });
+        let mut h = Harness::with_state(state);
+        h.size = Size::new(1100., 700.);
+        h.frame();
+        let selected = tint(&mut h, "device-cpu");
+        let start = device_fill(&mut h, selected);
+        assert!(start[0] > 50 && start[1] == 0, "{start:?}");
+        let top = h.rect("device-marker").y;
+        let change = |h: &mut Harness, id| {
+            h.click(id);
+            h.app.on_mouse_move(0., 0.);
+            h.frame();
+        };
+        change(&mut h, "device-memory");
+        assert_eq!(device_fill(&mut h, selected), start, "selection jumped");
+        clock::advance(Duration::from_millis(52));
+        h.frame();
+        let mid = device_fill(&mut h, selected);
+        let travel = top - h.rect("device-marker").y;
+        assert!(mid[0] > 0 && mid[1] > 0, "{mid:?}");
+        assert!(
+            (mid[1] as f64 + 10. - travel).abs() < 3.,
+            "{mid:?}, {travel}"
+        );
+        h.state.tick_demo();
+        h.frame();
+        assert_eq!(device_fill(&mut h, selected), mid);
+        change(&mut h, "device-cpu");
+        assert_eq!(device_fill(&mut h, selected), mid);
+        clock::advance(Duration::from_millis(35));
+        h.frame();
+        assert!(device_fill(&mut h, selected)[0] > mid[0]);
+        h.state.edit_settings(|p| p.motion = Motion::Off);
+        h.frame();
+        assert_eq!(device_fill(&mut h, selected), start);
+        change(&mut h, "device-memory");
+        assert_eq!(device_fill(&mut h, selected), [0, start[0]]);
+    }
+}
+
+#[test]
+fn long_device_jump_starts_gently_and_scrolls_in_step_at_30_fps() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_interactive_demo();
+    state.edit_settings(|p| p.motion = Motion::Fps30);
+    state.show_performance(taskmanager_core::SeriesId::CpuTotal);
+    let mut h = Harness::with_state(state);
+    h.size = Size::new(800., 600.);
+    h.frame();
+    let top = h.rect("device-marker").y;
+    let from = h.rect("device-thermals").y;
+    h.state
+        .show_performance(taskmanager_core::SeriesId::Sensor("system/fan-0".into()));
+    h.frame();
+    assert_eq!(h.rect("device-marker").y, top);
+    let mut samples = Vec::new();
+    for _ in 0..12 {
+        clock::advance(Duration::from_nanos(33_333_334));
+        h.frame();
+        let pos = top - h.rect("device-marker").y;
+        let offset = h.rect("device-thermals").y - from;
+        samples.push((pos, offset));
+    }
+    let (travel, scroll) = *samples.last().unwrap();
+    assert!(travel > 300. && scroll > 100., "{samples:?}");
+    assert!(
+        samples[0].0 > 0. && samples[0].0 < 84.,
+        "jumped a whole row: {samples:?}"
+    );
+    assert!(samples.windows(2).all(|r| r[0].0 <= r[1].0 + 1.));
+    for (pos, offset) in samples {
+        assert!(
+            (offset - scroll * pos / travel).abs() < 2.,
+            "viewport drifted at {pos} / {travel}"
+        );
+    }
+    let fan = h.rect("device-sensor-system/fan-0");
+    let marker = h.rect("device-marker");
+    assert!((fan.y + fan.height / 2. - marker.y - marker.height / 2.).abs() < 1.);
+}
+
+#[test]
+fn automatic_reveal_clears_scroll_fades_and_keeps_the_card_readable() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_interactive_demo();
+    state.edit_settings(|p| p.motion = Motion::Off);
+    state.show_performance(taskmanager_core::SeriesId::CpuTotal);
+    let mut h = Harness::with_state(state);
+    h.size = Size::new(800., 600.);
+    h.frame();
+    let first = h.rect("device-cpu");
+    let top = first.y + first.height;
+    let fade = agg_gui::current_scroll_style().fade_size;
+    h.state
+        .show_performance(taskmanager_core::SeriesId::Sensor("system/fan-0".into()));
+    h.frame();
+    let fan = h.rect("device-sensor-system/fan-0");
+    assert!(
+        fan.y >= 36. + 12. + fade,
+        "fan reading in bottom fade {fan:?}"
+    );
+    h.state
+        .show_performance(taskmanager_core::SeriesId::MemoryUsed);
+    h.frame();
+    let memory = h.rect("device-memory");
+    assert!(
+        memory.y + memory.height <= top - fade,
+        "title in top fade {memory:?}"
+    );
+}

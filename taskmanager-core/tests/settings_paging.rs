@@ -1,0 +1,108 @@
+//! Settings shares Performance's measured page activity and full precision legends.
+mod common;
+use agg_gui::{clock, ui_thread, Key, Modifiers};
+use common::Harness;
+use taskmanager_core::{
+    settings::Motion,
+    telemetry::PageFaults,
+    AppState, Page,
+    Reading::{Unavailable, Value},
+    Snapshot,
+};
+
+#[test]
+fn major_faults_keep_precision_and_survive_a_gap_and_new_swap_history() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _time = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_native(Default::default());
+    state.set_page(Page::Settings);
+    state.edit_settings(|p| p.motion = Motion::Off);
+    let sample = |generation, counts, swap| {
+        let mut s = Snapshot::new(clock::now());
+        s.generation = generation;
+        s.memory.used = Value(4 << 30);
+        s.memory.total = Value(8 << 30);
+        s.memory.page_faults = Some(PageFaults::Major(counts));
+        s.memory.swap_pages = swap;
+        state.ingest(s.into());
+    };
+    sample(1, [Unavailable; 2], None);
+    let mut h = Harness::with_state(state.clone());
+    h.click("jump-graphs");
+    h.click("preview-memory");
+    assert!(!h.visible("preview-device"));
+    sample(2, [Value(16_777_217), Value(0)], None);
+    h.frame();
+    h.click("preview-device");
+    h.app.on_key_down(Key::ArrowDown, Modifiers::default());
+    h.app.on_key_down(Key::Enter, Modifiers::default());
+    h.frame();
+    assert_eq!(h.label_text("settings-page-units"), "Faults/sample");
+    assert_eq!(h.label_text("settings-page-first"), "Total  16 777 217");
+    assert_eq!(h.label_text("settings-page-second"), "Major  0");
+    sample(3, [Unavailable; 2], Some([Value(5), Value(1)]));
+    h.frame();
+    assert_eq!(h.property("preview-device", "selected"), "2");
+    assert_eq!(h.label_text("settings-page-first"), "Total  Unavailable");
+    assert_eq!(h.label_text("settings-page-second"), "Major  Unavailable");
+    sample(4, [Value(11), Value(2)], None);
+    h.frame();
+    assert_eq!(h.label_text("settings-page-second"), "Major  2");
+    h.click("preview-device");
+    h.app.on_key_down(Key::ArrowUp, Modifiers::default());
+    h.app.on_key_down(Key::Enter, Modifiers::default());
+    h.frame();
+    assert_eq!(h.label_text("settings-page-units"), "Pages/sample");
+    assert_eq!(h.label_text("settings-page-first"), "In  Unavailable");
+}
+
+#[test]
+fn legacy_cow_alone_does_not_offer_page_creation_or_turn_a_gap_into_zero() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _time = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_native(Default::default());
+    state.set_page(Page::Settings);
+    state.edit_settings(|p| p.motion = Motion::Off);
+    let sample = |generation, zero_filled| {
+        let mut s = Snapshot::new(clock::now());
+        s.generation = generation;
+        s.memory.used = Value(4 << 30);
+        s.memory.total = Value(8 << 30);
+        s.memory.page_faults = Some(PageFaults::CopyOnWrite([Value(42), Value(generation)]));
+        s.memory.zero_filled = zero_filled;
+        let json = serde_json::to_value(s).unwrap();
+        assert_eq!(
+            json["memory"].get("zero_filled").is_some(),
+            zero_filled.is_some()
+        );
+        state.ingest(serde_json::from_value::<Snapshot>(json).unwrap().into());
+    };
+    sample(1, None);
+    let mut h = Harness::with_state(state.clone());
+    h.click("jump-graphs");
+    h.click("preview-memory");
+    let next = |h: &mut Harness, count: &str| {
+        assert_eq!(h.property("preview-device", "options"), count);
+        h.click("preview-device");
+        h.app.on_key_down(Key::ArrowDown, Modifiers::default());
+        h.app.on_key_down(Key::Enter, Modifiers::default());
+        h.frame();
+    };
+    next(&mut h, "2");
+    assert!(h.visible("settings-fault-plot"));
+    sample(2, Some(Value(0)));
+    h.frame();
+    next(&mut h, "3");
+    assert!(h.visible("settings-creation-plot"));
+    assert_eq!(h.label_text("settings-page-first"), "Zero fill  0");
+    assert_eq!(h.label_text("settings-page-second"), "COW  2");
+    sample(3, None);
+    h.frame();
+    assert_eq!(
+        h.label_text("settings-page-first"),
+        "Zero fill  Unavailable"
+    );
+    assert_eq!(h.label_text("settings-page-second"), "COW  3");
+}

@@ -1,0 +1,220 @@
+//! A profile change must update both kinds of Settings panel in place.
+mod common;
+use agg_gui::{clock, ui_thread, ComboBox, Key, Modifiers, ToggleSwitch};
+use common::Harness;
+use std::time::Duration;
+use taskmanager_core::{format::TemperatureUnit, AppState, Page};
+
+fn control<'a, T: 'static>(h: &'a Harness, id: &str) -> &'a T {
+    agg_gui::widget::find_widget_by_id(h.app.root(), id)
+        .unwrap()
+        .as_any()
+        .unwrap()
+        .downcast_ref()
+        .unwrap()
+}
+
+#[test]
+fn external_edits_preserve_open_menus_and_update_mounted_preferences() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _time = clock::scoped_virtual(None);
+    for floating in [false, true] {
+        let state = AppState::new();
+        state.start_demo();
+        state.set_page(Page::Summary);
+        state.edit_settings(|s| s.floating_settings = floating);
+        let mut h = Harness::with_state(state);
+        h.frame();
+        h.click("settings-button");
+        clock::advance(Duration::from_millis(400));
+        h.frame();
+        h.mark("pref-smooth");
+        h.mark("pref-temperature");
+        h.click("pref-temperature");
+        h.state.edit_settings(|s| {
+            s.smooth = false;
+            s.temperature = TemperatureUnit::Fahrenheit;
+        });
+        h.frame();
+        let menu = control::<ComboBox>(&h, "pref-temperature");
+        assert!(menu.is_open());
+        assert_eq!(menu.selected(), 0);
+        h.app.on_key_down(Key::Escape, Modifiers::default());
+        h.frame();
+        assert!(h.is_marked("pref-temperature") && h.is_marked("pref-smooth"));
+        assert_eq!(control::<ComboBox>(&h, "pref-temperature").selected(), 1);
+        assert!(!control::<ToggleSwitch>(&h, "pref-smooth").is_on());
+        h.click("jump-graphs");
+        clock::advance(Duration::from_millis(400));
+        h.frame();
+        h.click("pref-smooth");
+        assert!(h.state.settings().smooth);
+    }
+}
+
+#[test]
+fn synchronized_switch_glides_and_reverses_from_the_painted_position() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _time = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_demo();
+    state.set_page(Page::Settings);
+    let mut h = Harness::with_state(state);
+    h.click("jump-graphs");
+    clock::advance(Duration::from_millis(500));
+    h.frame();
+    h.app.on_mouse_move(0., 0.);
+    let frame = |h: &mut Harness, ms| {
+        clock::advance(Duration::from_millis(ms));
+        h.app.layout(h.size);
+        let width = h.size.width as usize;
+        let mut fb = agg_gui::Framebuffer::new(width as u32, h.size.height as u32);
+        h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+        let r = h.rect("pref-smooth");
+        let start = ((r.y + r.height / 2.) as usize * width + r.x as usize) * 4;
+        fb.pixels()[start..start + r.width as usize * 4].to_vec()
+    };
+    let on = frame(&mut h, 200);
+    h.state.edit_settings(|s| s.smooth = false);
+    assert_eq!(frame(&mut h, 0), on);
+    let mid = frame(&mut h, 60);
+    assert_ne!(mid, on);
+    h.state.edit_settings(|s| s.smooth = true);
+    assert_eq!(frame(&mut h, 0), mid);
+    assert_eq!(frame(&mut h, 160), on);
+    h.state.edit_settings(|s| s.smooth = false);
+    frame(&mut h, 0);
+    let off = frame(&mut h, 160);
+    assert_ne!(off, mid);
+    assert_ne!(off, on);
+    assert_eq!(frame(&mut h, 300), off);
+
+    use taskmanager_core::settings::Motion;
+    h.state.edit_settings(|s| {
+        s.motion = Motion::Fps30;
+        s.smooth = true;
+    });
+    assert_eq!(frame(&mut h, 0), off);
+    assert_eq!(frame(&mut h, 15), off);
+    let moving = frame(&mut h, 19);
+    assert_ne!(moving, off);
+    assert_ne!(moving, on);
+    h.state.edit_settings(|s| s.motion = Motion::Off);
+    assert_eq!(frame(&mut h, 0), on);
+    h.click("pref-smooth");
+    h.app.on_mouse_move(0., 0.);
+    assert_eq!(frame(&mut h, 0), off);
+    assert_eq!(frame(&mut h, 160), off);
+}
+
+#[test]
+fn platform_motion_default_handles_missing_storage_without_overriding_saved_choices() {
+    use taskmanager_core::settings::{Motion, Settings, SettingsStore};
+    struct Store(Result<Option<String>, String>);
+    impl SettingsStore for Store {
+        fn defaults(&self) -> Settings {
+            Settings {
+                motion: Motion::Off,
+                ..Settings::default()
+            }
+        }
+        fn load(&self) -> Result<Option<String>, String> {
+            self.0.clone()
+        }
+        fn save(&self, _: &str) -> Result<(), String> {
+            panic!("loading preferences must not write them")
+        }
+    }
+    for (profile, motion, warning) in [
+        (Ok(None), Motion::Off, false),
+        (Err("Blocked".into()), Motion::Off, true),
+        (Ok(Some("invalid".into())), Motion::Off, true),
+        (
+            Ok(Some(r#"{"motion":"Fps120"}"#.into())),
+            Motion::Fps120,
+            false,
+        ),
+        (
+            Ok(Some(r#"{"motion":"Fps60"}"#.into())),
+            Motion::Fps60,
+            false,
+        ),
+    ] {
+        let state = AppState::new();
+        state.load_settings(Box::new(Store(profile)), None);
+        assert_eq!(state.settings().motion, motion);
+        assert_eq!(state.settings_notice().is_some(), warning);
+    }
+}
+
+#[test]
+fn matching_motion_survives_unrelated_edits_and_rechecks_the_system_on_reload() {
+    use std::{cell::RefCell, rc::Rc};
+    use taskmanager_core::settings::{Motion, Settings, SettingsStore};
+    struct Store(Rc<RefCell<Option<String>>>, Motion);
+    impl SettingsStore for Store {
+        fn defaults(&self) -> Settings {
+            Settings::system_defaults(self.1 == Motion::Off)
+        }
+        fn load(&self) -> Result<Option<String>, String> {
+            Ok(self.0.borrow().clone())
+        }
+        fn save(&self, text: &str) -> Result<(), String> {
+            self.0.replace(Some(text.into()));
+            Ok(())
+        }
+    }
+    let saved = Rc::new(RefCell::new(None));
+    let start = |rate| {
+        let state = AppState::new();
+        state.load_settings(Box::new(Store(saved.clone(), rate)), None);
+        state
+    };
+    let state = start(Motion::Off);
+    state.edit_settings(|p| p.smooth = false);
+    let state = start(Motion::Fps60);
+    assert!(!state.settings().smooth);
+    assert_eq!(state.settings().motion, Motion::Fps60);
+    state.edit_settings(|p| p.motion = Motion::Fps120);
+    assert_eq!(start(Motion::Off).settings().motion, Motion::Fps120);
+}
+
+#[test]
+fn motion_hint_updates_without_closing_the_menu_and_off_can_be_pinned() {
+    use taskmanager_core::settings::Motion;
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _time = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_demo();
+    state.set_reduced_motion(true);
+    state.edit_settings(|p| p.follow_system_motion = true);
+    state.set_page(Page::Settings);
+    let mut h = Harness::with_state(state.clone());
+    h.frame();
+    assert!(h.label_text("motion-hint").contains("Reduced motion is on"));
+    h.mark("pref-motion");
+    h.click("pref-motion");
+    state.set_reduced_motion(false);
+    h.frame();
+    assert!(h.label_text("motion-hint").contains("60 fps"));
+    assert!(h.is_marked("pref-motion"));
+    assert!(control::<ComboBox>(&h, "pref-motion").is_open());
+    state.set_reduced_motion(true);
+    h.frame();
+    h.app.on_key_down(Key::ArrowDown, Modifiers::default());
+    h.app.on_key_down(Key::Enter, Modifiers::default());
+    h.frame();
+    assert!(!state.settings().follow_system_motion);
+    assert_eq!(state.settings().motion, Motion::Off);
+    let version = state.settings_version();
+    state.set_reduced_motion(false);
+    assert_eq!(state.settings_version(), version);
+    assert_eq!(state.settings().motion, Motion::Off);
+    h.click("pref-motion");
+    h.app.on_key_down(Key::ArrowUp, Modifiers::default());
+    h.app.on_key_down(Key::Enter, Modifiers::default());
+    h.frame();
+    assert!(state.settings().follow_system_motion);
+    assert_eq!(state.settings().motion, Motion::Fps60);
+    assert!(h.label_text("motion-hint").contains("60 fps"));
+}

@@ -1,0 +1,10 @@
+# Build with scripts/packagekit as context. The runtime needs no network,
+# host bus, writable host mounts or elevated container privileges.
+FROM registry.fedoraproject.org/fedora:43
+RUN dnf -y --setopt=install_weak_deps=False install PackageKit rpm-build dbus-daemon polkit && dnf clean all
+COPY preview.spec /fixture/preview.spec
+RUN rpmbuild -bb --define '_topdir /fixture' /fixture/preview.spec && \
+    rpm -i /fixture/RPMS/noarch/tm-preview-*.rpm && \
+    mv /etc/yum.repos.d /etc/yum.repos.disabled && mkdir /etc/yum.repos.d
+COPY run.sh /fixture/run.sh
+ENTRYPOINT ["/bin/sh", "/fixture/run.sh"]

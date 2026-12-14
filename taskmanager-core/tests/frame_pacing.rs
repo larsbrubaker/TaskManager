@@ -1,0 +1,176 @@
+//! Drive the app through the same wake decisions as the reactive desktop shell.
+mod common;
+use agg_gui::{clock, ui_thread};
+use common::Harness;
+use std::time::Duration;
+use taskmanager_core::{settings::Motion, AppState, Page};
+
+#[test]
+fn dashboard_sleeps_between_scheduled_frames() {
+    let _time = clock::scoped_virtual(None);
+    for (page, mode) in [
+        (Page::Summary, Motion::Fps30),
+        (Page::Summary, Motion::Fps60),
+        (Page::Summary, Motion::Fps120),
+        (Page::Summary, Motion::Off),
+        (Page::Settings, Motion::Fps30),
+        (Page::Performance, Motion::Fps30),
+        (Page::Processor, Motion::Fps30),
+        (Page::Recorder, Motion::Fps30),
+        (Page::PowerFreq, Motion::Fps30),
+    ] {
+        // Dropping each Harness unbinds the queue. Isolate every run from
+        // background wakeups in concurrent dashboard and sidebar tests.
+        ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+        let state = AppState::new();
+        state.edit_settings(|s| s.motion = mode);
+        state.start_demo();
+        state.set_page(page);
+        let mut h = Harness::with_state(state);
+        clock::advance(Duration::from_secs(1));
+        h.state.tick_demo();
+        h.frame();
+        let start = clock::now();
+        let mut frames = 0;
+        while clock::since(start) < Duration::from_millis(500) {
+            assert!(
+                !h.app.wants_draw(),
+                "{page:?} polling at {:?} in {mode:?}",
+                clock::since(start)
+            );
+            let Some(next) = h.app.next_draw_deadline() else {
+                break;
+            };
+            if next > start + Duration::from_millis(500) {
+                break;
+            }
+            assert!(next > clock::now());
+            clock::advance(next - clock::now());
+            h.frame();
+            frames += 1;
+        }
+
+        let expected = (0.36 * f64::from(mode.fps())).ceil() as usize;
+        assert_eq!(frames, expected, "{page:?} at {mode:?}");
+    }
+}
+
+#[test]
+fn sidebar_yields_until_the_next_navigation_frame() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _time = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.edit_settings(|s| s.motion = Motion::Fps30);
+    let mut h = Harness::with_state(state);
+    clock::advance(Duration::from_secs(1));
+    h.frame();
+    h.state.set_page(Page::Benchmarks);
+    h.frame();
+    for i in 1..=7 {
+        assert!(!h.app.wants_draw(), "navigation polling before frame {i}");
+        let next = h.app.next_draw_deadline().unwrap();
+        assert!(next > clock::now());
+        clock::advance(next - clock::now());
+        h.frame();
+    }
+    assert!(!h.app.wants_draw());
+}
+
+#[test]
+fn sidebar_reveals_at_the_selected_rate_without_polling_or_losing_settings() {
+    use taskmanager_core::ui::chrome::{page_content_id, SIDEBAR_ID, SIDEBAR_WIDTH};
+    let _time = clock::scoped_virtual(None);
+    for mode in [Motion::Fps30, Motion::Fps60, Motion::Fps120, Motion::Off] {
+        // Dropping each Harness unbinds the queue. Isolate every run from
+        // background wakeups in concurrent dashboard and sidebar tests.
+        ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+        let state = AppState::new();
+        state.edit_settings(|p| p.motion = mode);
+        state.set_page(Page::Settings);
+        state.set_sidebar_visible(false);
+        let mut h = Harness::with_state(state);
+        h.size = agg_gui::Size::new(800., 600.);
+        h.frame();
+        assert!(!h.visible(SIDEBAR_ID));
+        h.mark("pref-motion");
+        for shown in [true, false] {
+            let start = clock::now();
+            h.state.toggle_sidebar();
+            h.frame();
+            let mut frames = 0;
+            let page = page_content_id("settings");
+            let mut previous = h.rect(&page).x;
+            while clock::since(start) < Duration::from_millis(240) && mode != Motion::Off {
+                assert!(
+                    !h.app.wants_draw(),
+                    "{mode:?} polling at frame {frames}: {}",
+                    agg_gui::debug_draw_report(h.app.root())
+                );
+                let next = h.app.next_draw_deadline().expect("slide wake");
+                assert!(next > clock::now() && next <= start + Duration::from_millis(240));
+                clock::advance(next - clock::now());
+                h.frame();
+                let rect = h.rect(&page);
+                assert_eq!(rect.x + rect.width, h.size.width);
+                assert!(if shown {
+                    rect.x >= previous
+                } else {
+                    rect.x <= previous
+                });
+                if h.visible(SIDEBAR_ID) {
+                    let sidebar = h.rect(SIDEBAR_ID);
+                    assert_eq!(sidebar.x + sidebar.width, rect.x);
+                }
+                let menu = h.rect("pref-motion");
+                assert!(menu.x >= rect.x && menu.x + menu.width <= h.size.width);
+                assert!(h.is_marked("pref-motion"));
+                previous = rect.x;
+                frames += 1;
+            }
+            assert_eq!(frames, (0.24 * f64::from(mode.fps())).ceil() as usize);
+            assert_eq!(h.visible(SIDEBAR_ID), shown);
+            assert_eq!(previous, if shown { SIDEBAR_WIDTH } else { 0. });
+            assert!(!h.app.wants_draw());
+        }
+    }
+}
+
+#[test]
+fn settings_reports_section_deadlines_even_when_the_preview_is_idle() {
+    fn panel(w: &dyn agg_gui::Widget) -> Option<&dyn agg_gui::Widget> {
+        if w.type_name() == "SettingsNavigation" {
+            Some(w)
+        } else {
+            w.children().iter().find_map(|c| panel(c.as_ref()))
+        }
+    }
+    let _time = clock::scoped_virtual(None);
+    for mode in [Motion::Fps30, Motion::Fps60, Motion::Fps120, Motion::Off] {
+        ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+        let state = AppState::new();
+        state.edit_settings(|s| s.motion = mode);
+        state.set_page(Page::Settings);
+        let mut h = Harness::with_state(state);
+        clock::advance(Duration::from_secs(1));
+        h.frame();
+        h.app.on_key_down(agg_gui::Key::End, Default::default());
+        h.frame();
+        let mut frames = 0;
+        while let Some(next) = panel(h.app.root()).unwrap().next_draw_deadline() {
+            assert!(!panel(h.app.root()).unwrap().needs_draw());
+            assert!(next > clock::now());
+            if frames == 0 {
+                assert_eq!(
+                    next,
+                    clock::now() + Duration::from_secs_f64(1. / f64::from(mode.fps()))
+                );
+            }
+            clock::advance(next - clock::now());
+            assert!(panel(h.app.root()).unwrap().needs_draw());
+            h.frame();
+            frames += 1;
+            assert!(frames <= 46);
+        }
+        assert_eq!(frames > 0, mode != Motion::Off, "{mode:?}");
+    }
+}

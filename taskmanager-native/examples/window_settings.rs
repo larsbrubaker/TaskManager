@@ -1,0 +1,186 @@
+//! Exercise Settings against a hidden native window. Software rendering keeps
+//! the checks independent of GPU availability and display refresh timing.
+#[path = "../src/theme.rs"]
+mod theme;
+use agg_gui::{
+    clock, ui_thread, widget::find_widget_screen_rect, App, Framebuffer, GfxCtx, Key, Modifiers,
+    MouseButton, Size,
+};
+use agg_gui_shell::winit::{
+    application::ApplicationHandler,
+    event::WindowEvent,
+    event_loop::{ActiveEventLoop, EventLoop},
+    window::{Window, WindowId},
+};
+use std::{sync::Arc, time::Duration};
+use taskmanager_core::{build_app, install_theme_and_fonts, AppState, Page, ThemeChoice};
+
+const TITLE: &str = "TaskManager Settings check";
+
+#[cfg(target_os = "macos")]
+fn check_native(window: &Window, state: &AppState) {
+    use agg_gui_shell::winit::window::Theme;
+    use objc2_app_kit::{NSApplication, NSFloatingWindowLevel, NSNormalWindowLevel};
+    let app = NSApplication::sharedApplication(objc2::MainThreadMarker::new().unwrap());
+    let native = app
+        .windows()
+        .iter()
+        .find(|w| w.title().to_string() == TITLE)
+        .expect("Settings window");
+    let expected = if state.settings().always_on_top {
+        NSFloatingWindowLevel
+    } else {
+        NSNormalWindowLevel
+    };
+    assert_eq!(native.level(), expected, "AppKit level");
+    assert_eq!(
+        window.theme(),
+        Some(if state.is_dark() {
+            Theme::Dark
+        } else {
+            Theme::Light
+        }),
+        "native appearance for {:?}",
+        state.theme()
+    );
+    eprintln!(
+        "AppKit level {}, theme {:?}, choice {:?}",
+        native.level(),
+        window.theme(),
+        state.theme()
+    );
+}
+
+#[cfg(windows)]
+fn check_native(window: &Window, state: &AppState) {
+    use agg_gui_shell::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, GWL_EXSTYLE, WS_EX_TOPMOST,
+    };
+    let RawWindowHandle::Win32(handle) = window.window_handle().unwrap().as_raw() else {
+        panic!("expected Win32 window")
+    };
+    // SAFETY: the handle borrows our live window, and GWL_EXSTYLE only reads its style.
+    let style = unsafe { GetWindowLongPtrW(handle.hwnd.get() as _, GWL_EXSTYLE) };
+    assert_eq!(
+        (style as u32 & WS_EX_TOPMOST) != 0,
+        state.settings().always_on_top
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn check_native(_: &Window, _: &AppState) {
+    // The compositor may ignore level requests. Verify the UI state below.
+}
+
+fn frame(app: &mut App) {
+    ui_thread::invoke_pending_actions();
+    app.layout(Size::new(1100., 700.));
+    let mut fb = Framebuffer::new(1100, 700);
+    app.paint(&mut GfxCtx::new(&mut fb));
+}
+
+fn click(app: &mut App, id: &str) {
+    let r = find_widget_screen_rect(app.root(), id).unwrap_or_else(|| panic!("missing {id}"));
+    let x = r.x + r.width / 2.;
+    let y = 700. - (r.y + r.height / 2.);
+    assert!(y > 0. && y < 700., "{id} outside viewport: {r:?}");
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(x, y, MouseButton::Left, Modifiers::default());
+    app.on_mouse_up(x, y, MouseButton::Left, Modifiers::default());
+    frame(app);
+}
+
+fn exercise(window: Arc<Window>) {
+    ui_thread::mark_current_thread_as_ui_thread();
+    let _time = clock::scoped_virtual(None);
+    let fonts = install_theme_and_fonts(1.).unwrap();
+    let state = AppState::new();
+    state.enable_desktop(None);
+    state.start_interactive_demo();
+    state.set_page(Page::Performance);
+    let mut theme = theme::WindowTheme::new(window.clone(), &state);
+    theme.sync(&state);
+    let mut app = build_app(&state, &fonts);
+    frame(&mut app);
+    // Exercise the desktop shortcut through the widget tree on this host.
+    let mac = agg_gui::current_platform() == agg_gui::Platform::MacOS;
+    let command = Modifiers {
+        meta: mac,
+        ctrl: !mac,
+        ..Default::default()
+    };
+    app.on_key_down(Key::Char(','), command);
+    frame(&mut app);
+    assert_eq!(state.page(), Page::Settings);
+    clock::advance(Duration::from_millis(300));
+    frame(&mut app);
+    let mut check = || {
+        theme.sync(&state);
+        assert_eq!(state.is_dark(), agg_gui::current_visuals().is_dark());
+        check_native(&window, &state);
+    };
+    assert_eq!(state.theme(), ThemeChoice::System);
+    for (key, steps, expected) in [
+        (Key::ArrowDown, 1, ThemeChoice::Light),
+        (Key::ArrowDown, 1, ThemeChoice::Dark),
+        (Key::ArrowUp, 2, ThemeChoice::System),
+    ] {
+        click(&mut app, "pref-theme");
+        for _ in 0..steps {
+            app.on_key_down(key.clone(), Modifiers::default());
+        }
+        app.on_key_down(Key::Enter, Modifiers::default());
+        frame(&mut app);
+        assert_eq!(state.theme(), expected);
+        check();
+    }
+    click(&mut app, "jump-window");
+    clock::advance(Duration::from_millis(450));
+    frame(&mut app);
+    for expected in [true, false] {
+        click(&mut app, "pref-top");
+        assert_eq!(state.settings().always_on_top, expected);
+        check();
+    }
+    // Pin the opposite of the desktop so a missed update is observable.
+    state.toggle_theme();
+    check();
+    let pinned = state.theme();
+    state.set_theme(ThemeChoice::System);
+    state.set_theme(pinned);
+    check();
+    state.set_theme(ThemeChoice::System);
+    check();
+    frame(&mut app);
+    app.on_key_down(Key::Escape, Modifiers::default());
+    frame(&mut app);
+    assert_eq!(state.page(), Page::Performance);
+    eprintln!("Settings shortcut and return to Performance passed");
+}
+
+// Report a failed assertion after leaving the native event callback.
+#[derive(Default)]
+struct Check(Option<std::thread::Result<()>>);
+impl ApplicationHandler for Check {
+    fn resumed(&mut self, events: &ActiveEventLoop) {
+        let attrs = Window::default_attributes()
+            .with_title(TITLE)
+            .with_visible(false);
+        let window = Arc::new(events.create_window(attrs).unwrap());
+        self.0 = Some(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+            || exercise(window),
+        )));
+        events.exit();
+    }
+    fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, _: WindowEvent) {}
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut check = Check::default();
+    EventLoop::new()?.run_app(&mut check)?;
+    if let Err(error) = check.0.expect("window did not open") {
+        std::panic::resume_unwind(error);
+    }
+    Ok(())
+}
