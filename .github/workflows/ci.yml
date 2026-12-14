@@ -88,7 +88,8 @@ jobs:
         run: dbus-run-session -- env TASKMANAGER_CHECK_TRAY=1 cargo test -p taskmanager-native linux_tray_registration_updates_actions_and_watcher_loss
 
   wasm:
-    runs-on: ubuntu-latest
+    # Playwright 1.59 ships Linux browser builds for Ubuntu 24.04.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
