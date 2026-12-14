@@ -59,7 +59,8 @@ fn desktop(request: Request) -> Result<Report, String> {
     $meta = WriteRow $_.Publisher $_.EstimatedSize $_.PSChildName $_.DisplayIcon
     $kind = if ($_.WindowsInstaller -eq 1 -and -not $_.NoRemove -and -not $_.SystemComponent -and -not $_.ParentKeyName) {'MSI'} else {'-'}
     $row + [char]9 + $meta + [char]9 + $kind
-}"#,
+}
+'TM-END'"#,
             "Registered desktop applications · estimated sizes",
         ),
         Drivers => (
@@ -89,7 +90,7 @@ Get-NetUDPEndpoint | ForEach-Object {WriteRow "$($names[$_.OwningProcess]) · $(
         return packaged::parse(&text);
     }
     if request == Applications {
-        let report = application_rows(&text, note)?;
+        let report = application_listing(&text, note)?;
         #[cfg(windows)]
         let report = {
             let mut checked = report;
@@ -107,6 +108,18 @@ Get-NetUDPEndpoint | ForEach-Object {WriteRow "$($names[$_.OwningProcess]) · $(
         note: note.into(),
         ..Default::default()
     })
+}
+
+fn application_listing(text: &str, note: &str) -> Result<Report, String> {
+    // A failed PowerShell pipeline may leave complete-looking rows on stdout.
+    // Never infer uniqueness or successful removal from an interrupted scan.
+    let rows = text
+        .trim_start_matches('\u{feff}')
+        .trim_end_matches(['\r', '\n'])
+        .strip_suffix("TM-END")
+        .filter(|s| s.is_empty() || s.ends_with('\n'))
+        .ok_or("Incomplete Windows application listing")?;
+    application_rows(rows, note)
 }
 
 fn application_rows(text: &str, note: &str) -> Result<Report, String> {

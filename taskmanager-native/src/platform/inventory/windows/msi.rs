@@ -132,6 +132,9 @@ pub(crate) fn uninstall(choice: Removal) -> Result<Report, String> {
 }
 
 #[cfg(test)]
+mod review;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     const CODE: &str = "{A1234567-0000-1234-ABCD-1234567890AB}";
@@ -150,6 +153,18 @@ mod tests {
             revision: r.apps[0].revision.unwrap(),
             related: vec![],
         }
+    }
+
+    #[test]
+    fn incomplete_registrations_cannot_establish_product_uniqueness() {
+        let raw = format!("Studio\t3\tUser\t\tExample\t123\t{CODE}\t\tMSI\r\n");
+        let partial = super::super::application_listing(&raw, "test");
+        assert!(partial.is_err(), "a late duplicate could still be missing");
+        let full = format!("\u{feff}{raw}TM-END\r\n");
+        let report = super::super::application_listing(&full, "test").unwrap();
+        assert_eq!(report.rows[0][0], "Studio");
+        assert_eq!(report.apps[0].identifier, CODE);
+        assert!(super::super::application_listing(&format!("{full}{raw}"), "test").is_err());
     }
 
     #[test]

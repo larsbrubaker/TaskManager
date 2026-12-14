@@ -176,7 +176,7 @@ Processes and Users share a row menu keyed by PID and start time. Delete in the
 table requests a normal exit with confirmation. Replay offers inspection and path
 copying. Use `--groups --animation` to preview disclosure arrows. Windows Close window
 requests WM_CLOSE on one visible, unowned, titled application window. Only Force quit
-requests termination rights. The module and window test still need to run on Windows.
+requests termination rights. Windows CI checks WM_CLOSE on a real test window. Live module verification remains open.
 
 Linux reads NUMA node links in sysinfo sample order, counts distinct package
 IDs and shows a base clock when all CPUs agree. The frequency driver, governor and power preference each require complete CPU coverage.
@@ -290,12 +290,12 @@ Windows offers removal for unique, eligible MSI registrations matched by
 product code, name and version to Windows Installer. Confirmation rechecks
 the registration on a worker before invoking the system msiexec interactively
 with the product code and /norestart. The reader never executes a registry
-command. Tests cover cancellation, failure, stale registrations, duplicate
+command. Interrupted listings cannot establish uniqueness or confirm removal. Windows CI uses TASKMANAGER_CHECK_MSI=1 to look up a registered product, search by product code, confirm in the review panel and reread the registration. A callback returns cancellation in place of msiexec. Tests cover cancellation, failure, stale registrations, duplicate
 IDs, reboot requests and refresh with a substitute installer. Set `TASKMANAGER_MSI_PREVIEW`
 to a PNG path to render the installer_review fixture. TASKMANAGER_MSI_COMPACT and TASKMANAGER_MSI_SPANISH capture the 800 × 600 review with the full Installer action on its own line and a wrapping reminder. TASKMANAGER_MSIX_PREVIEW captures the compact review for current-user MSIX and AppX apps. The worker rechecks a unique signed package with a single Start entry and verifies its absence after removal. Other registrations offer Copy name and Open Settings (ms-settings:appsfeatures), followed by manual refresh.
 
 Live load averages matched macOS vm.loadavg and Ubuntu 24.04 ARM /proc/loadavg through Performance. Ubuntu VM checks covered XDG startup overrides, user systemd controls, read-only system service listings, Debian metadata and XPM icons through Summary. A 32 MiB zswap workload registered 8,192 pages compressed and 8,192 expanded, matching the kernel counters.
-**Remaining work** includes physical Windows GPU and multi-group CPU checks, visual Windows icon and Settings desktop checks and Installer verification, live Windows logon task switches, packaged startup verification and remaining Windows startup sources,
+**Remaining work** includes physical Windows GPU and multi-group CPU checks, visual Windows icon and Settings desktop checks and interactive Installer verification, live Windows logon task switches, packaged startup verification and remaining Windows startup sources,
 additional counters, real macOS startup writes, physical desktop and system service checks,
 interactive package authorization and live Windows MSIX/AppX verification. Classic non-MSI uninstallers still use Settings.
 The detailed sections below describe targets. Run `cargo run -p taskmanager-core --example summary`

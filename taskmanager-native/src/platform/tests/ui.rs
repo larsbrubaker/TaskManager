@@ -4,12 +4,12 @@ use agg_gui::{
     App, Framebuffer, GfxCtx, Label, MouseButton, Size,
 };
 
-pub(super) fn frame(app: &mut App, fb: &mut Framebuffer) {
+pub(in crate::platform) fn frame(app: &mut App, fb: &mut Framebuffer) {
     agg_gui::ui_thread::invoke_pending_actions();
     app.layout(Size::new(1100., 700.));
     app.paint(&mut GfxCtx::new(fb));
 }
-pub(super) fn text(app: &App, id: &str) -> String {
+pub(in crate::platform) fn text(app: &App, id: &str) -> String {
     find_widget_by_id(app.root(), id)
         .and_then(|w| w.as_any())
         .and_then(|a| a.downcast_ref::<Label>())
@@ -17,7 +17,7 @@ pub(super) fn text(app: &App, id: &str) -> String {
         .text_str()
         .to_string()
 }
-pub(super) fn click(app: &mut App, fb: &mut Framebuffer, id: &str) {
+pub(in crate::platform) fn click(app: &mut App, fb: &mut Framebuffer, id: &str) {
     let r = find_widget_screen_rect(app.root(), id).unwrap();
     let (x, y) = (r.x + r.width / 2., 700. - r.y - r.height / 2.);
     app.on_mouse_move(x, y);

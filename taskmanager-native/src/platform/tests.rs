@@ -759,7 +759,7 @@ mod startup;
 #[cfg(any(target_os = "macos", windows))]
 mod storage;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-mod ui;
+pub(super) mod ui;
 
 #[cfg(target_os = "macos")]
 #[test]

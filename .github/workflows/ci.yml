@@ -64,6 +64,8 @@ jobs:
         env:
           # Exercise live PDH queries in the Windows-only integration test.
           TASKMANAGER_CHECK_PDH: "1"
+          # Read a real MSI registration twice. The test substitutes cancellation for msiexec.
+          TASKMANAGER_CHECK_MSI: "1"
           # Ubuntu only, using disposable packages in a temporary root.
           TASKMANAGER_CHECK_DPKG: "1"
           TASKMANAGER_CHECK_FLATPAK: "1"
