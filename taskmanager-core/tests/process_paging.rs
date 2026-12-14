@@ -62,6 +62,8 @@ fn process_fault_subset_survives_drill_down_without_mixing_counters() {
         h.click("process-properties");
         assert_eq!(h.label_text("property-faults"), "1 234");
         assert_eq!(h.label_text("property-fault-rate"), "7.5");
+        assert_eq!(h.rect("property-faults").y, h.rect("property-priority").y);
+        assert_eq!(h.rect("property-fault-rate").y, h.rect("property-energy").y);
         let height = h.rect("process-table").height;
         h.click("property-fault-toggle");
         assert_eq!(h.label_text("property-faults"), "10 000");

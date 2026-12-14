@@ -46,6 +46,7 @@ pub(super) fn cell(b: &Rc<Browser>, f: &Fonts, kind: FaultKind, id: &str, child:
     let click = b.clone();
     Box::new(
         Clickable::new(Box::new(faded))
+            .with_v_anchor(VAnchor::STRETCH)
             .with_h_anchor(HAnchor::STRETCH)
             .with_name(if id == "faults" {
                 "property-fault-toggle"
