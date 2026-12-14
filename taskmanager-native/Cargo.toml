@@ -20,13 +20,24 @@ name = "taskmanager"
 path = "src/main.rs"
 
 [dependencies]
+sha2 = "0.10"
 taskmanager-core = { path = "../taskmanager-core" }
 agg-gui = { workspace = true }
 agg-gui-shell = { workspace = true }
 # The cross-platform telemetry base (PLAN §4.3), with only the subsystems we sample.
 sysinfo = { version = "0.39", default-features = false, features = ["system", "disk", "network", "component", "user"] }
 # Open URLs in the user's browser (as HDTreeMap does).
-opener = "0.9"
+opener = { version = "0.9", features = ["reveal"] }
+ureq = "3.6"
+wgpu = { version = "29", default-features = false, features = ["wgsl", "vulkan", "metal", "dx12"] }
+pollster = "0.3"
+global-hotkey = "0.8"
+rfd = "0.17"
+jwalk = "0.8"
+zstd = "0.13"
+tempfile = "3"
+serde_json = { version = "1", features = ["float_roundtrip"] }
+serde = "1"
 # The per-user config folder that holds saved crash reports (the app keeps no other files).
 dirs = "6"
 # Panic reports to the MatterHackers CrashReporter, with the user's consent; the release
@@ -38,11 +49,52 @@ crash-report = { version = "0.2", features = ["agg-gui"] }
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", default-features=false, features=["Win32_Graphics_Dxgi_Common"] }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_FileSystem",
+    "Win32_System_ApplicationInstallationAndServicing",
+    "Win32_System_WindowsProgramming",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_ProcessStatus",
+    "Win32_System_Performance",
+    "Win32_System_Power",
+    "Win32_System_RemoteDesktop",
     "Win32_System_SystemInformation",
+    "Win32_System_Services",
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.9.4"
+libloading = "0.8"
+objc2 = "0.6"
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFString", "CFNumber"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSData", "NSFileManager", "NSURL", "NSString", "NSError"] }
+objc2-io-kit = { version = "0.3", default-features = false, features = ["std", "ps", "libc"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSApplication", "NSWindow", "NSImage", "NSRunningApplication", "NSWorkspace", "NSGraphicsContext", "NSImageRep", "objc2-core-graphics"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGImage", "CGColorSpace", "CGBitmapContext", "CGContext", "CGGeometry"] }
+
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+tray-icon = { version = "0.26", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nix = { version = "0.29", default-features = false, features = ["net"] }
+async-io = "2"
+futures-lite = "2"
+zbus = "5"
+resvg = { version = "0.50", default-features = false }
+# Match the PackageKit worker. The default Tokio backend also changes zbus globally.
+ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
+
+[dev-dependencies]
+agg-gui-wgpu = { path = "../../agg-gui/agg-gui-wgpu", version = "0.11.0", default-features = false }
+resvg = { version = "0.50", default-features = false }
+png = "0.17"
