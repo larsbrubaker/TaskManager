@@ -168,7 +168,7 @@ on a limited-query handle precedes reading architecture, current and peak
 working set, private commit, page faults and I/O totals. Windows cross-compiles.
 On Ubuntu 24.04 ARM, `linux_process_times_reach_properties` checked both 100 Hz counters against getrusage and verified the exact Properties tooltips. Run
 `cargo test -p taskmanager-native native_process_properties` on each OS.
-The display font applies to process details. Hover over private memory
+Properties slides open in 210 ms. Each row fades in as the panel makes room, and reversing starts at the current height. Animation Off changes the layout immediately. The display font applies to process details. Hover over private memory
 or I/O totals for the exact byte count. Use `--properties --mono --animation`
 in the motion example to preview the panel with Cascadia Code.
 

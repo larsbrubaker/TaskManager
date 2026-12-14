@@ -1,9 +1,13 @@
 //! Expand details without remounting the search field or scrolling the table.
 use super::*;
+use agg_gui::{Event, Size};
+
 use crate::format::format_count;
 use crate::settings::Motion;
 use crate::ui::instruments::Display;
 use crate::ui::{instruments::transition::Transition, SecondaryButton as _};
+
+const EXTRA: f64 = 144.;
 
 #[derive(Default)]
 pub(super) struct Panel {
@@ -15,63 +19,123 @@ pub(super) struct Panel {
 impl Panel {
     pub(super) fn target(&self, open: bool, mode: Motion) {
         self.expanded.set(open);
-        let target = if open { 144. } else { 0. };
-        *self.slide.borrow_mut() = Some(Transition::navigation(self.height.get(), target, mode));
+        self.slide.replace((mode != Motion::Off).then(|| {
+            Transition::drawer_fraction(self.height.get() / EXTRA, f64::from(open), mode)
+        }));
     }
-    fn tick(&self, mode: Motion) -> u64 {
+    fn tick(&self, mode: Motion) {
+        let mut slide = self.slide.borrow_mut();
         if mode == Motion::Off {
-            self.target(self.expanded.get(), mode);
+            *slide = None;
         }
-        let h = self
-            .slide
-            .borrow_mut()
-            .as_mut()
-            .map_or(0., Transition::tick);
+        let mut h = EXTRA * f64::from(self.expanded.get());
+        if let Some(t) = slide.as_mut() {
+            h = EXTRA * t.tick();
+            if !t.is_animating() {
+                *slide = None;
+            }
+        }
         self.height.set(h.round());
-        self.height.get() as u64
+    }
+}
+
+// Keep the card and its controls mounted as the table gives up space. The
+// container clips the incoming rows while their opacity follows its height.
+struct Details {
+    browser: Rc<Browser>,
+    bounds: Rect,
+    children: Vec<View>,
+}
+
+impl Details {
+    fn deadline(&self) -> Option<web_time::Instant> {
+        self.browser
+            .properties
+            .slide
+            .borrow()
+            .as_ref()
+            .and_then(Transition::deadline)
+    }
+}
+
+impl Widget for Details {
+    fn type_name(&self) -> &'static str {
+        "ProcessDetails"
+    }
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+    fn set_bounds(&mut self, rect: Rect) {
+        self.bounds = rect;
+    }
+    fn children(&self) -> &[View] {
+        &self.children
+    }
+    fn children_mut(&mut self) -> &mut Vec<View> {
+        &mut self.children
+    }
+    fn h_anchor(&self) -> HAnchor {
+        HAnchor::STRETCH
+    }
+    fn needs_draw(&self) -> bool {
+        self.deadline().is_some_and(|t| agg_gui::clock::now() >= t)
+            || self.children.iter().any(|c| c.needs_draw())
+    }
+    fn next_draw_deadline(&self) -> Option<web_time::Instant> {
+        crate::ui::instruments::transition::earliest_frame(self.deadline(), &self.children)
+    }
+    fn layout(&mut self, size: Size) -> Size {
+        let b = &self.browser;
+        b.refresh();
+        let panel = &b.properties;
+        if panel.expanded.get()
+            && !b
+                .latest
+                .borrow()
+                .as_ref()
+                .and_then(|s| s.processes.value())
+                .is_some_and(|t| {
+                    b.state
+                        .selected_process()
+                        .is_some_and(|k| t.get(&k).is_some())
+                })
+        {
+            panel.target(false, Motion::Off);
+        }
+        panel.tick(b.state.settings().motion);
+        let h = 156. + panel.height.get();
+        self.children[0].layout(Size::new(size.width, h));
+        self.children[0].set_bounds(Rect::new(0., 0., size.width, h));
+        Size::new(size.width, h)
+    }
+    fn paint(&mut self, _: &mut dyn DrawCtx) {}
+    fn on_event(&mut self, _: &Event) -> EventResult {
+        EventResult::Ignored
     }
 }
 
 pub(super) fn details(browser: &Rc<Browser>, fonts: &Fonts) -> View {
     let (key, b, f) = (browser.clone(), browser.clone(), fonts.clone());
-    Box::new(
-        Rebuilder::new(
-            move || {
-                let version = key.version();
-                let mode = key.state.settings().motion;
-                let switches = key.context.advance(mode);
-                let faults = key.ranking.advance(mode);
-                let subset = key.subset.advance(mode);
-                key.refresh();
-                let panel = &key.properties;
-                let selected = key.state.selected_process();
-                if panel.expanded.get()
-                    && !key
-                        .latest
-                        .borrow()
-                        .as_ref()
-                        .and_then(|s| s.processes.value())
-                        .is_some_and(|t| selected.is_some_and(|k| t.get(&k).is_some()))
-                {
-                    panel.target(false, Motion::Off);
-                }
-                (version << 11)
-                    | ((subset as u64) << 10)
-                    | ((switches as u64) << 9)
-                    | ((faults as u64) << 8)
-                    | panel.tick(mode)
-            },
-            move || {
-                Box::new(
-                    SizedBox::new()
-                        .with_height(156. + b.properties.height.get())
-                        .with_h_anchor(HAnchor::STRETCH)
-                        .with_child(details::build(&b, &f)),
-                )
-            },
-        )
-        .with_h_anchor(HAnchor::STRETCH),
+    let card = Rebuilder::new(
+        revision_of(move || {
+            let mode = key.state.settings().motion;
+            (
+                key.version(),
+                key.context.advance(mode),
+                key.ranking.advance(mode),
+                key.subset.advance(mode),
+                key.properties.height.get() > 0.,
+            )
+        }),
+        move || details::build(&b, &f),
     )
+    .with_h_anchor(HAnchor::STRETCH)
+    .with_v_anchor(VAnchor::STRETCH);
+    Box::new(Details {
+        browser: browser.clone(),
+        bounds: Rect::default(),
+        children: vec![Box::new(card)],
+    })
 }
 
 pub(super) fn button(browser: &Rc<Browser>, f: &Fonts) -> View {
@@ -124,9 +188,7 @@ pub(super) fn append(
     f: &Fonts,
     p: &ProcessRow,
 ) -> FlexColumn {
-    let height = b.properties.height.get();
-    let rows = ((height + 12.) / 48.) as usize;
-    if rows == 0 {
+    if b.properties.height.get() == 0. {
         return body;
     }
     let subset = p.fault_detail.filter(|_| b.subset.shown.get());
@@ -239,10 +301,8 @@ pub(super) fn append(
         &values[2 * columns..],
     ]
     .into_iter()
-    .take(rows)
     .enumerate()
     {
-        let opacity = ((height - (i as f64 * 48. + 36.)) / 12.).clamp(0., 1.) as f32;
         let ink = current_visuals().text_color;
         let mut line = row().with_gap(6.);
         for (title, id, value) in values {
@@ -288,12 +348,12 @@ pub(super) fn append(
             let mut heading = row().with_gap(4.).add(Box::new(
                 label(f, f.tr(caption), 11.5)
                     .with_tooltip(f.tr(title))
-                    .with_color(ink.with_alpha(0.62 * opacity)),
+                    .with_color(ink.with_alpha(0.62)),
             ));
             if *id == "faults" && p.fault_detail.is_some() {
                 heading = heading.add(Box::new(
                     label(f, crate::fonts::fa::EXCHANGE.to_string(), 11.)
-                        .with_color(current_visuals().accent.with_alpha(opacity)),
+                        .with_color(current_visuals().accent),
                 ));
             }
             let level = match *id {
@@ -337,15 +397,12 @@ pub(super) fn append(
                     style.motion,
                     data.as_ref().and_then(|d| d.sampled_at),
                 );
-                let fade =
-                    agg_gui::widgets::Opacity::from_fn(move || f64::from(opacity), Box::new(bar))
-                        .with_h_anchor(HAnchor::STRETCH);
-                heading = heading.add_flex(Box::new(fade), 1.);
+                heading = heading.add_flex(Box::new(bar), 1.);
             }
             let cell: View = Box::new(
                 column().with_gap(1.).add(Box::new(heading)).add(Box::new(
                     readout(f, style, value, 13.)
-                        .with_color(ink.with_alpha(opacity))
+                        .with_color(ink)
                         .with_name(format!("property-{id}"))
                         .with_tooltip(exact.as_deref().unwrap_or(value))
                         .with_ellipsis_if_clipped(true)
@@ -367,7 +424,16 @@ pub(super) fn append(
                 },
             );
         }
-        body = body.add(performance::fixed(42., Box::new(line)));
+        let browser = b.clone();
+        let fade = agg_gui::widgets::Opacity::from_fn(
+            move || {
+                let progress = (browser.properties.height.get() / 48. - i as f64).clamp(0., 1.);
+                progress * progress * (3. - 2. * progress)
+            },
+            Box::new(line),
+        )
+        .with_h_anchor(HAnchor::STRETCH);
+        body = body.add(performance::fixed(42., Box::new(fade)));
     }
     body
 }

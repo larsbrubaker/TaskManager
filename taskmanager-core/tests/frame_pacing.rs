@@ -135,12 +135,18 @@ fn sidebar_reveals_at_the_selected_rate_without_polling_or_losing_settings() {
     }
 }
 
-fn panel(w: &dyn agg_gui::Widget) -> Option<&dyn agg_gui::Widget> {
-    if w.type_name() == "SettingsNavigation" {
+fn find_panel<'a>(w: &'a dyn agg_gui::Widget, kind: &str) -> Option<&'a dyn agg_gui::Widget> {
+    if w.type_name() == kind {
         Some(w)
     } else {
-        w.children().iter().find_map(|c| panel(c.as_ref()))
+        w.children()
+            .iter()
+            .find_map(|c| find_panel(c.as_ref(), kind))
     }
+}
+
+fn settings_panel(h: &Harness) -> &dyn agg_gui::Widget {
+    find_panel(h.app.root(), "SettingsNavigation").unwrap()
 }
 
 #[test]
@@ -157,8 +163,8 @@ fn settings_reports_section_deadlines_even_when_the_preview_is_idle() {
         h.app.on_key_down(agg_gui::Key::End, Default::default());
         h.frame();
         let mut frames = 0;
-        while let Some(next) = panel(h.app.root()).unwrap().next_draw_deadline() {
-            assert!(!panel(h.app.root()).unwrap().needs_draw());
+        while let Some(next) = settings_panel(&h).next_draw_deadline() {
+            assert!(!settings_panel(&h).needs_draw());
             assert!(next > clock::now());
             if frames == 0 {
                 assert_eq!(
@@ -167,7 +173,7 @@ fn settings_reports_section_deadlines_even_when_the_preview_is_idle() {
                 );
             }
             clock::advance(next - clock::now());
-            assert!(panel(h.app.root()).unwrap().needs_draw());
+            assert!(settings_panel(&h).needs_draw());
             h.frame();
             frames += 1;
             assert!(frames <= 46);
@@ -201,11 +207,11 @@ fn settings_device_fade_wakes_the_panel_without_samples_or_tab_changes() {
         h.frame();
         let start = clock::now();
         let mut frames = 0;
-        while let Some(next) = panel(h.app.root()).unwrap().next_draw_deadline() {
-            assert!(!panel(h.app.root()).unwrap().needs_draw());
+        while let Some(next) = settings_panel(&h).next_draw_deadline() {
+            assert!(!settings_panel(&h).needs_draw());
             assert!(next > clock::now());
             clock::advance(next - clock::now());
-            assert!(panel(h.app.root()).unwrap().needs_draw());
+            assert!(settings_panel(&h).needs_draw());
             h.frame();
             frames += 1;
             assert!(frames <= 26);
@@ -220,5 +226,54 @@ fn settings_device_fade_wakes_the_panel_without_samples_or_tab_changes() {
             clock::since(start),
             Duration::from_millis(if mode == Motion::Off { 0 } else { 210 })
         );
+    }
+}
+
+#[test]
+fn process_properties_ease_in_and_reverse_from_the_visible_height() {
+    let _time = clock::scoped_virtual(None);
+    for mode in [Motion::Fps30, Motion::Fps60, Motion::Fps120, Motion::Off] {
+        ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+        let state = AppState::new();
+        state.edit_settings(|s| s.motion = mode);
+        state.start_demo();
+        clock::advance(Duration::from_secs(1));
+        state.tick_demo();
+        let mut h = Harness::with_state(state);
+        h.size = agg_gui::Size::new(1100., 700.);
+        h.frame();
+        h.click("top-process-0");
+        clock::advance(Duration::from_secs(2));
+        h.frame();
+        let full = h.rect("process-table").height;
+        h.click("process-properties");
+        if mode == Motion::Off {
+            assert_eq!(h.rect("process-table").height, full - 144.);
+            continue;
+        }
+        let step = Duration::from_secs_f64(1. / f64::from(mode.fps()));
+        let details = find_panel(h.app.root(), "ProcessDetails").unwrap();
+        assert_eq!(details.next_draw_deadline(), Some(clock::now() + step));
+        assert!(!details.needs_draw());
+        clock::advance(step);
+        assert!(details.needs_draw());
+        h.frame();
+        h.mark("process-path");
+        let distance = full - h.rect("process-table").height;
+        assert!(
+            (1.0..=10.0).contains(&distance),
+            "{mode:?} first step {distance}"
+        );
+        clock::advance(Duration::from_millis(100) - step);
+        h.frame();
+        assert!(h.is_marked("process-path"));
+        let mid = h.rect("process-table").height;
+        assert!((60.0..=74.0).contains(&(full - mid)));
+        h.click("process-properties");
+        assert_eq!(h.rect("process-table").height, mid);
+        clock::advance(Duration::from_millis(155));
+        h.frame();
+        assert_eq!(h.rect("process-table").height, full);
+        assert!(!h.visible("property-arch"));
     }
 }
