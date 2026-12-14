@@ -1,0 +1,30 @@
+<!-- Only the drawing surface belongs to this page. The Rust app owns its content. -->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Explore TaskManager on a simulated computer. Watch live graphs, inspect processes and replay activity in your browser.">
+    <title>TaskManager · Interactive demo</title>
+    <link rel="icon" href="../assets/icon/taskmanager-1024.png">
+    <style>
+      html { background: #ebebf2; }
+      html.dark { background: #212126; }
+      body { margin: 0; overflow: hidden; overscroll-behavior: none; }
+      canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; touch-action: none; outline: none; }
+    </style>
+    <script>
+      // Match the initial canvas clear to the preference used by BrowserStore.
+      let theme = "system";
+      try {
+        theme = JSON.parse(localStorage.getItem("taskmanager.settings.v1"))?.theme ?? theme;
+      } catch { /* Storage is optional. */ }
+      document.documentElement.classList.toggle("dark",
+        theme === "dark" || (theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches));
+    </script>
+  </head>
+  <body>
+    <canvas id="taskmanager-canvas" tabindex="0" aria-label="TaskManager on a simulated computer"></canvas>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>

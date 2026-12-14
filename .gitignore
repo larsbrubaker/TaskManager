@@ -9,7 +9,6 @@
 demo/node_modules
 demo/dist
 demo/public/pkg
-demo/bun.lock
 taskmanager-wasm/pkg
 
 # OS

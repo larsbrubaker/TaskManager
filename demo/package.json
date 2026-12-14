@@ -1,0 +1,15 @@
+{
+  "name": "taskmanager-demo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "wasm": "wasm-pack build ../taskmanager-wasm --target web --out-dir pkg --no-typescript --no-opt",
+    "build": "vite build --base ./",
+    "preview": "vite preview",
+    "test": "node smoke.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.59.1",
+    "vite": "5.4.21"
+  }
+}

@@ -6,6 +6,15 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      publish_demo:
+        description: Publish the verified demo to GitHub Pages from main
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 jobs:
   rust:
@@ -45,8 +54,38 @@ jobs:
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      - name: Install tools for isolated package tests
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm flatpak dbus-daemon
+
       - name: cargo test
+        env:
+          # Exercise live PDH queries in the Windows-only integration test.
+          TASKMANAGER_CHECK_PDH: "1"
+          # Ubuntu only, using disposable packages in a temporary root.
+          TASKMANAGER_CHECK_DPKG: "1"
+          TASKMANAGER_CHECK_FLATPAK: "1"
+          TASKMANAGER_CHECK_RPM: "1"
         run: cargo test --workspace
+
+      - name: Check animation frame reconstruction and timing
+        run: |
+          cargo test -p taskmanager-core --example motion
+          cargo test -p taskmanager-native --example cpu_benchmark capture::
+
+      - name: Check the PackageKit client against a private D-Bus service
+        if: runner.os == 'Linux'
+        run: dbus-run-session -- sh -c 'DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" TASKMANAGER_CHECK_KIT=1 cargo test -p taskmanager-native packagekit_private_bus'
+
+      - name: Check motion defaults and live changes on a private session bus
+        if: runner.os == 'Linux'
+        run: dbus-run-session -- env TASKMANAGER_CHECK_MOTION_PORTAL=1 cargo test -p taskmanager-native linux_private_motion_portal
+
+      - name: Exercise the Linux tray on a private session bus
+        if: runner.os == 'Linux'
+        run: dbus-run-session -- env TASKMANAGER_CHECK_TRAY=1 cargo test -p taskmanager-native linux_tray_registration_updates_actions_and_watcher_loss
 
   wasm:
     runs-on: ubuntu-latest
@@ -73,3 +112,50 @@ jobs:
 
       - name: cargo clippy (wasm32)
         run: cargo clippy -p taskmanager-wasm --target wasm32-unknown-unknown -- -D warnings
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack@0.15.0
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build and exercise the production demo
+        working-directory: demo
+        run: |
+          bun install --frozen-lockfile
+          bun run wasm
+          bun run build
+          bunx playwright install --with-deps chromium firefox
+          bun run test
+
+      - name: Exercise Firefox with a virtual display
+        working-directory: demo
+        env:
+          BROWSER_ENGINE: firefox
+          BROWSER_HEADED: "1"
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          sudo apt-get install -y --no-install-recommends xauth libgl1-mesa-dri libgl1 libegl1
+          xvfb-run -a -s "-screen 0 1600x1000x24" node smoke.mjs
+
+      - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main' && inputs.publish_demo
+        with:
+          path: demo/dist
+
+  deploy-demo:
+    if: github.ref == 'refs/heads/main' && inputs.publish_demo
+    needs: [rust, wasm]
+    runs-on: ubuntu-latest
+    concurrency: github-pages
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
