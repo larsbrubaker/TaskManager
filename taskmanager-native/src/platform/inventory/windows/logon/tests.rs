@@ -79,20 +79,10 @@ fn stale_choices_never_reach_the_scheduler_and_success_requires_readback() {
 }
 #[test]
 fn scheduler_fixture_exercises_policy_before_switching() {
-    let Some(shell) = super::super::test_shell() else {
+    let Some(report) = run_fixture(include_str!("fixture.ps1")) else {
         return;
     };
-    let code = include_str!("tasks.ps1").to_owned() + "\n" + include_str!("fixture.ps1");
-    let out = std::process::Command::new(shell)
-        .args(["-NoProfile", "-NonInteractive", "-Command", &code])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let report = merge(Report::default(), &String::from_utf8(out.stdout).unwrap()).unwrap();
+    assert!(!report.startup_incomplete(StartupSource::LogonTask));
     assert_eq!(report.rows.len(), 1);
     assert!(!report.startup[PATH].enabled);
 }
@@ -112,4 +102,38 @@ fn incomplete_startup_keeps_both_failures_across_the_scheduler_merge() {
     let recovered = combine(desktop, Ok("TM-END".into()));
     assert!(!recovered.startup_incomplete(StartupSource::LogonTask));
     assert!(recovered.startup_incomplete(StartupSource::PackagedApp));
+}
+
+#[test]
+fn scheduler_retains_readable_jobs_when_a_sibling_folder_denies_access() {
+    let fixture = include_str!("fixture.ps1").replace(
+        "Read-Inventory",
+        r#"
+$denied = [pscustomobject]@{Path='\Hidden'}
+$denied | Add-Member ScriptMethod GetTasks { throw [System.UnauthorizedAccessException]::new() }
+$root | Add-Member ScriptMethod GetFolders { @($denied,$this.Child) } -Force
+Read-Inventory
+"#,
+    );
+    let Some(report) = run_fixture(&fixture) else {
+        return;
+    };
+    assert_eq!(report.rows.len(), 1);
+    assert!(report.startup_incomplete(StartupSource::LogonTask));
+    assert!(!report.startup[PATH].enabled);
+}
+
+fn run_fixture(fixture: &str) -> Option<Report> {
+    let shell = super::super::test_shell()?;
+    let code = include_str!("tasks.ps1").to_owned() + "\n" + fixture;
+    let out = std::process::Command::new(shell)
+        .args(["-NoProfile", "-NonInteractive", "-Command", &code])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Some(merge(Report::default(), &String::from_utf8(out.stdout).unwrap()).unwrap())
 }

@@ -9,9 +9,11 @@ const UNCERTAIN: &str = "Could not verify startup change. Refresh to check.";
 
 fn merge(mut report: Report, text: &str) -> Result<Report, String> {
     let mut lines = text.trim_start_matches('\u{feff}').lines();
-    if lines.next_back() != Some("TM-END") {
-        return Err(UNAVAILABLE.into());
-    }
+    let partial = match lines.next_back() {
+        Some("TM-END") => false,
+        Some("TM-PARTIAL") => true,
+        _ => return Err(UNAVAILABLE.into()),
+    };
     let sources = report.startup_sources.get_or_insert_with(Vec::new);
     if sources.len() != report.rows.len() {
         return Err(UNAVAILABLE.into());
@@ -56,7 +58,17 @@ fn merge(mut report: Report, text: &str) -> Result<Report, String> {
             },
         );
     }
-    if !report.startup.is_empty() && !report.startup_incomplete(StartupSource::PackagedApp) {
+    if partial {
+        report
+            .incomplete_startup_sources
+            .push(StartupSource::LogonTask);
+        report.note = if report.startup_incomplete(StartupSource::PackagedApp) {
+            "Some logon tasks and packaged startup entries could not be read."
+        } else {
+            "Some logon tasks could not be read."
+        }
+        .into();
+    } else if !report.startup.is_empty() && !report.startup_incomplete(StartupSource::PackagedApp) {
         report.note = "Manage logon tasks here and other entries in Windows Settings.".into();
     }
     Ok(report)

@@ -9,6 +9,8 @@ pub(super) fn spanish(original: &str) -> &str {
         "Manage logon tasks here and other entries in Windows Settings." => "Gestiona las tareas de inicio aquí y las demás entradas en la configuración de Windows.",
         "Startup declared by this app. Check its status in Windows Settings." => "La aplicación declara un inicio. Consulta su estado en Configuración de Windows.",
         "Some packaged startup entries could not be read." => "No se pudieron leer algunas entradas de inicio de paquetes.",
+        "Some logon tasks and packaged startup entries could not be read." => "No se pudieron leer algunas tareas y entradas de inicio de paquetes.",
+        "Some logon tasks could not be read." => "No se pudieron leer algunas tareas de inicio.",
         "Partial list" => "Lista parcial",
         "Incomplete count" => "Recuento parcial",
         "Logon tasks unavailable. Some packaged startup entries could not be read." => "Tareas de inicio no disponibles. No se pudieron leer algunas entradas de inicio de paquetes.",

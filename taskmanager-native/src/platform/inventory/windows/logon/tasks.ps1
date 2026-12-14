@@ -51,18 +51,21 @@ function Read-LogonFolder($folder, $who) {
         try {
             $item = Read-LogonTask $job $who
             if ($item) { $item.Line }
-        } catch [System.UnauthorizedAccessException] { continue }
+        } catch { $script:partial = $true }
     }
     foreach ($child in $folder.GetFolders(0)) {
         if ($child.Path -eq '\Microsoft') { continue }
         try { Read-LogonFolder $child $who }
-        catch [System.UnauthorizedAccessException] { continue }
+        catch { $script:partial = $true }
     }
 }
 
 function Read-Inventory {
+    # COM errors can be wrapped by PowerShell. A failed child read
+    # makes this a lower bound, while a failed root read still aborts.
+    $script:partial = $false
     Read-LogonFolder $root $who
-    'TM-END'
+    if ($script:partial) { 'TM-PARTIAL' } else { 'TM-END' }
 }
 function Update-ReviewedTask {
     if ($env:TM_LOGON_STATE -cnotin @('on', 'off')) { throw 'Missing state' }
