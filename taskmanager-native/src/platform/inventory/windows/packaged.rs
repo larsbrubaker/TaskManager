@@ -23,6 +23,9 @@ pub(super) fn parse(text: &str) -> Result<Report, String> {
         Some("TM-END") => false,
         Some("TM-PARTIAL") => true,
         _ => {
+            report
+                .incomplete_startup_sources
+                .push(StartupSource::PackagedApp);
             report.note = PARTIAL.into();
             return Ok(report);
         }
@@ -62,6 +65,9 @@ pub(super) fn parse(text: &str) -> Result<Report, String> {
         }
     }
     if partial {
+        report
+            .incomplete_startup_sources
+            .push(StartupSource::PackagedApp);
         report.note = PARTIAL.into();
     }
     Ok(report)

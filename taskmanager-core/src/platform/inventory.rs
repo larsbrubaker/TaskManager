@@ -172,6 +172,10 @@ pub struct Report {
     /// categories in replay even when opened on a different platform.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub startup_sources: Option<Vec<StartupSource>>,
+    /// Counts for these sources are lower bounds. Keep this separate from
+    /// the transient status message, which refresh and replay can replace.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub incomplete_startup_sources: Vec<StartupSource>,
     pub note: String,
     pub file_sizes: Vec<u64>,
     /// Used and total bytes for capacity bars, keyed by the mount point.
@@ -179,6 +183,20 @@ pub struct Report {
 }
 
 impl Report {
+    pub fn startup_incomplete(&self, source: StartupSource) -> bool {
+        // Older recordings only had a status line, prefixed on playback.
+        self.incomplete_startup_sources.contains(&source)
+            || match source {
+                StartupSource::PackagedApp => self
+                    .note
+                    .ends_with("Some packaged startup entries could not be read."),
+                StartupSource::LogonTask => self
+                    .note
+                    .ends_with("Logon tasks unavailable. Other entries use Windows Settings."),
+                _ => false,
+            }
+    }
+
     /// Match the display-only fields of a saved trace at capture time.
     /// Retaining every refresh's native icons would otherwise pin 56 KiB
     /// per application until the recording is discarded.
@@ -335,6 +353,7 @@ pub(super) fn sample(request: Request) -> Report {
         services: Vec::new(),
         startup: Default::default(),
         startup_sources: None,
+        incomplete_startup_sources: Vec::new(),
         scan: None,
         file_sizes: if request == Downloads {
             vec![4_800_000_000, 1_200_000_000, 282_000_000, 14_000_000]

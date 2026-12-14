@@ -56,7 +56,7 @@ fn merge(mut report: Report, text: &str) -> Result<Report, String> {
             },
         );
     }
-    if !report.startup.is_empty() && report.note != super::packaged::PARTIAL {
+    if !report.startup.is_empty() && !report.startup_incomplete(StartupSource::PackagedApp) {
         report.note = "Manage logon tasks here and other entries in Windows Settings.".into();
     }
     Ok(report)
@@ -138,11 +138,23 @@ fn invoke(change: Option<&StartupChange>) -> Result<String, String> {
 }
 
 #[cfg(windows)]
-pub(super) fn list(mut desktop: Report) -> Report {
-    match invoke(None).and_then(|text| merge(desktop.clone(), &text)) {
+pub(super) fn list(desktop: Report) -> Report {
+    combine(desktop, invoke(None))
+}
+
+fn combine(mut desktop: Report, tasks: Result<String, String>) -> Report {
+    match tasks.and_then(|text| merge(desktop.clone(), &text)) {
         Ok(report) => report,
         Err(_) => {
-            desktop.note = UNAVAILABLE.into();
+            desktop
+                .incomplete_startup_sources
+                .push(StartupSource::LogonTask);
+            desktop.note = if desktop.startup_incomplete(StartupSource::PackagedApp) {
+                "Logon tasks unavailable. Some packaged startup entries could not be read."
+            } else {
+                UNAVAILABLE
+            }
+            .into();
             desktop
         }
     }

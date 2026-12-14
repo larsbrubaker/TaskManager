@@ -507,3 +507,78 @@ fn packaged_startup_filter_is_read_only_and_keeps_distinct_tasks_on_refresh() {
         }
     }
 }
+
+#[test]
+fn incomplete_startup_counts_distinguish_missing_partial_and_zero() {
+    use taskmanager_core::platform::inventory::StartupSource::{LogonTask, PackagedApp};
+    use taskmanager_core::platform::parse::reports::windows_startup;
+    let _time = clock::scoped_virtual(None);
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let state = AppState::new();
+    state.start_demo();
+    let service = Arc::new(Delayed::default());
+    state.set_services(service.clone());
+    state.set_page(Page::StartupApps);
+    let mut h = Harness::with_state(state);
+    h.size = Size::new(800., 600.);
+    let send = |report: Report| {
+        let json = serde_json::to_string(&report).unwrap();
+        service
+            .0
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap()
+            .send(Ok(serde_json::from_str(&json).unwrap()))
+            .unwrap();
+    };
+    // Existing recordings had just a note to identify failed providers.
+    let mut old = windows_startup("Notes\tMorgan\tNotes.exe\tStartup").unwrap();
+    old.note = "Some packaged startup entries could not be read.".into();
+    send(old);
+    h.frame();
+    assert_eq!(h.label_text(PackagedApp.label()), "—");
+    assert_eq!(h.label_text(LogonTask.label()), "0");
+    assert!(!h.visible("inventory-share-5"));
+    h.click("inventory-refresh");
+    let mut partial = windows_startup("Notes\tMorgan\tNotes.exe\tStartup").unwrap();
+    partial.rows.push([
+        "Mail".into(),
+        "Morgan".into(),
+        "Mail.exe".into(),
+        "Mail_xyz!App · Sync".into(),
+    ]);
+    partial.startup_sources.as_mut().unwrap().push(PackagedApp);
+    partial.incomplete_startup_sources = vec![PackagedApp, LogonTask];
+    send(partial.clone());
+    h.frame();
+    assert_eq!(h.label_text("inventory-caption-0"), "Partial list");
+    assert_eq!(h.label_text(PackagedApp.label()), "1+");
+    assert_eq!(h.label_text(LogonTask.label()), "—");
+    assert_eq!(h.label_text("Startup folder"), "1");
+    for i in 0..=5 {
+        assert!(!h.visible(&format!("inventory-share-{i}")));
+    }
+    h.click("inventory-filter-5");
+    assert_eq!(h.label_text("inventory-count"), "1 of 2 shown");
+    if let Some(path) = std::env::var_os("TASKMANAGER_INCOMPLETE_STARTUP") {
+        let mut fb = agg_gui::Framebuffer::new(800, 600);
+        h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+        std::fs::write(
+            path,
+            agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 800, 600).unwrap(),
+        )
+        .unwrap();
+    }
+    h.click("inventory-refresh");
+    partial.incomplete_startup_sources.clear();
+    send(partial);
+    h.frame();
+    assert_eq!(h.label_text(PackagedApp.label()), "1");
+    assert!(h.visible("inventory-share-5"));
+    h.click("inventory-refresh");
+    send(windows_startup("").unwrap());
+    h.frame();
+    assert_eq!(h.label_text(PackagedApp.label()), "0");
+    assert_eq!(h.label_text(LogonTask.label()), "0");
+}

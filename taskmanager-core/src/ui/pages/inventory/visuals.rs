@@ -30,8 +30,18 @@ pub(super) fn overview(b: &Rc<Browser>, f: &Fonts) -> View {
         );
     }
     let windows_startup = req == Startup && d.report.startup_sources.is_some();
+    let partial = windows_startup
+        && StartupSource::ALL
+            .into_iter()
+            .any(|s| d.report.startup_incomplete(s));
     let metric = |slot: usize, name: &str, text: &str, id: &str, ch: Channel, n: Option<usize>| {
-        let caption = f.tr(name);
+        let missing =
+            partial && slot > 0 && d.report.startup_incomplete(StartupSource::ALL[slot - 1]);
+        let caption = f.tr(if partial && slot == 0 {
+            "Partial list"
+        } else {
+            name
+        });
         let driver = req == Drivers;
         let accent = if driver {
             ChannelPalette::for_look(true).color(ch)
@@ -78,12 +88,27 @@ pub(super) fn overview(b: &Rc<Browser>, f: &Fonts) -> View {
             }
             _ => 21.,
         };
+        let lower_bound;
+        let text = if missing {
+            if n == Some(0) {
+                "—"
+            } else {
+                lower_bound = format!("{text}+");
+                &lower_bound
+            }
+        } else {
+            text
+        };
         let number = label(f, text, size)
             .with_name(id)
             .with_color(accent)
             .with_h_anchor(HAnchor::STRETCH)
             .with_ellipsis_if_clipped(true)
-            .with_tooltip(text);
+            .with_tooltip(if missing {
+                f.tr("Incomplete count")
+            } else {
+                text
+            });
         let mut layout = column().with_gap(2.);
         let mut body = column().with_gap(4.);
         // The localized total needs the full width. Place its ring beside
@@ -107,7 +132,7 @@ pub(super) fn overview(b: &Rc<Browser>, f: &Fonts) -> View {
             .with_gap(if stacked { 2. } else { 5. })
             .with_v_anchor(VAnchor::STRETCH)
             .add_flex(Box::new(body), 1.);
-        if let Some(n) = n.filter(|&n| total > 0 && n <= total) {
+        if let Some(n) = n.filter(|&n| !partial && total > 0 && n <= total) {
             let fraction = n as f64 / total as f64;
             let position = b.shares[slot]
                 .borrow_mut()
@@ -355,7 +380,7 @@ pub(super) fn overview(b: &Rc<Browser>, f: &Fonts) -> View {
         ),
         if req == Startup { 1.5 } else { 1.25 },
     );
-    if !data.is_empty() {
+    if windows_startup || !data.is_empty() {
         for (i, (name, n)) in metrics.into_iter().enumerate() {
             let ch = [
                 Channel::Cpu,

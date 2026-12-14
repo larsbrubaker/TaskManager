@@ -96,3 +96,20 @@ fn scheduler_fixture_exercises_policy_before_switching() {
     assert_eq!(report.rows.len(), 1);
     assert!(!report.startup[PATH].enabled);
 }
+
+#[test]
+fn incomplete_startup_keeps_both_failures_across_the_scheduler_merge() {
+    let desktop = super::super::packaged::parse("TM-PACKAGES\nTM-PARTIAL").unwrap();
+    assert_eq!(
+        desktop.incomplete_startup_sources,
+        [StartupSource::PackagedApp]
+    );
+    let both = combine(desktop.clone(), Err("unavailable".into()));
+    assert_eq!(
+        both.incomplete_startup_sources,
+        [StartupSource::PackagedApp, StartupSource::LogonTask]
+    );
+    let recovered = combine(desktop, Ok("TM-END".into()));
+    assert!(!recovered.startup_incomplete(StartupSource::LogonTask));
+    assert!(recovered.startup_incomplete(StartupSource::PackagedApp));
+}
