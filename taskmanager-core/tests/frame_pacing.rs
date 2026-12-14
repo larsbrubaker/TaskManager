@@ -277,3 +277,96 @@ fn process_properties_ease_in_and_reverse_from_the_visible_height() {
         assert!(!h.visible("property-arch"));
     }
 }
+
+#[test]
+fn settings_meter_layout_keeps_waking_the_panel_until_the_tracks_settle() {
+    use taskmanager_core::settings::MeterIcon;
+    let _time = clock::scoped_virtual(None);
+    for mode in [Motion::Fps30, Motion::Fps60, Motion::Fps120, Motion::Off] {
+        ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+        let state = AppState::new();
+        state.enable_desktop(None);
+        state.edit_settings(|s| {
+            s.motion = mode;
+            s.tray = MeterIcon::Cpu;
+        });
+        state.set_page(Page::Settings);
+        let mut h = Harness::with_state(state);
+        h.click("jump-desktop");
+        clock::advance(Duration::from_secs(1));
+        h.frame();
+        assert!(settings_panel(&h).next_draw_deadline().is_none());
+        h.state.edit_settings(|s| s.tray = MeterIcon::All);
+        h.frame();
+        let start = clock::now();
+        let mut frames = 0;
+        while let Some(next) = settings_panel(&h).next_draw_deadline() {
+            assert!(!settings_panel(&h).needs_draw());
+            assert!(next > clock::now());
+            clock::advance(next - clock::now());
+            assert!(settings_panel(&h).needs_draw());
+            h.frame();
+            frames += 1;
+            assert!(frames <= 26);
+        }
+        assert_eq!(
+            frames,
+            (0.21 * f64::from(mode.fps())).ceil() as usize,
+            "{mode:?}"
+        );
+        assert_eq!(
+            clock::since(start),
+            Duration::from_millis(if mode == Motion::Off { 0 } else { 210 })
+        );
+    }
+}
+
+#[test]
+fn floating_settings_keeps_the_earliest_of_two_independent_meter_deadlines() {
+    use taskmanager_core::settings::MeterIcon;
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _time = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.enable_desktop(None);
+    state.edit_settings(|s| {
+        s.motion = Motion::Fps60;
+        s.floating_settings = true;
+    });
+    let mut h = Harness::with_state(state);
+    h.click("settings-button");
+    clock::advance(Duration::from_secs(1));
+    h.frame();
+    h.click("jump-desktop");
+    clock::advance(Duration::from_secs(1));
+    h.frame();
+    let window = |h: &Harness| {
+        let root = find_panel(h.app.root(), "Window").unwrap();
+        root.next_draw_deadline()
+    };
+    assert_eq!(window(&h), None);
+    let start = clock::now();
+    h.state.edit_settings(|s| s.live_icon = MeterIcon::Cpu);
+    h.frame();
+    let interval = Duration::from_secs_f64(1. / 60.);
+    assert_eq!(window(&h), Some(start + interval));
+    clock::advance(Duration::from_millis(8));
+    let later = clock::now();
+    h.state.edit_settings(|s| s.tray = MeterIcon::All);
+    h.frame();
+    assert_eq!(window(&h), Some(start + interval));
+    clock::advance(start + interval - clock::now());
+    h.frame();
+    assert_eq!(window(&h), Some(later + interval));
+    clock::advance(start + Duration::from_millis(210) - clock::now());
+    h.frame();
+    assert_eq!(window(&h), Some(later + Duration::from_millis(210)));
+    clock::advance(Duration::from_millis(8));
+    h.frame();
+    assert_eq!(window(&h), None);
+    h.state.edit_settings(|s| s.live_icon = MeterIcon::Off);
+    h.frame();
+    assert_eq!(window(&h), Some(clock::now() + interval));
+    h.state.edit_settings(|s| s.motion = Motion::Off);
+    h.frame();
+    assert_eq!(window(&h), None);
+}

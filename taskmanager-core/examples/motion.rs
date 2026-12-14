@@ -116,7 +116,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Page::ALL.len()
     } else if preview {
         previews.len()
-    } else if faults || wakeups {
+    } else if faults || wakeups || desktop {
         4
     } else if scene == "settings" || list {
         3
@@ -571,7 +571,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if matches!(id, "preview-device" | "preview-disk-metric" | "pref-tray") {
                 app.layout(Size::new(1100., 700.));
                 let steps: i32 = if desktop {
-                    [-6, 6][tick % 2]
+                    // All → CPU → Off → CPU + memory → All.
+                    [-6, -1, 3, 4][tick % 4]
                 } else {
                     previews[tick].1
                 };

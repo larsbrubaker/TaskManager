@@ -6,6 +6,7 @@ use std::{cell::Cell, rc::Rc};
 pub(super) struct Controls {
     pub(super) state: AppState,
     version: u64,
+    meter_deadlines: Vec<Rc<Cell<Option<web_time::Instant>>>>,
     bindings: Vec<Box<dyn Fn(Settings)>>,
 }
 
@@ -15,7 +16,18 @@ impl Controls {
             state: state.clone(),
             version: state.settings_version(),
             bindings: Vec::new(),
+            meter_deadlines: Vec::new(),
         }
+    }
+
+    pub(super) fn register_meter(&mut self) -> Rc<Cell<Option<web_time::Instant>>> {
+        let deadline = Rc::new(Cell::new(None));
+        self.meter_deadlines.push(deadline.clone());
+        deadline
+    }
+
+    pub(super) fn meter_deadline(&self) -> Option<web_time::Instant> {
+        self.meter_deadlines.iter().filter_map(|d| d.get()).min()
     }
 
     fn bind<T: Copy + 'static>(&mut self, read: impl Fn(Settings) -> T + 'static) -> Rc<Cell<T>> {

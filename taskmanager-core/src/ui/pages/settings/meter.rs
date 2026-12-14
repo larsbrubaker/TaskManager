@@ -8,6 +8,9 @@ use crate::ui::instruments::{
 
 #[derive(Default)]
 struct Frames {
+    visible: Option<bool>,
+    opacity: f64,
+    fade: Option<Transition>,
     mode: MeterIcon,
     tracks: Layout,
     resize: Option<(Layout, Transition)>,
@@ -17,14 +20,56 @@ struct Frames {
 }
 
 impl Frames {
+    fn deadline(&self) -> Option<web_time::Instant> {
+        self.movement
+            .iter()
+            .flatten()
+            .chain(self.fade.as_ref())
+            .chain(self.resize.as_ref().map(|(_, slide)| slide))
+            .filter_map(Transition::deadline)
+            .min()
+    }
+
     fn advance(&mut self, next: Readings, mode: MeterIcon, motion: Motion) -> Option<Vec<u8>> {
+        let visible = mode != MeterIcon::Off;
+        let goal = f64::from(visible);
+        match self.visible.replace(visible) {
+            None => self.opacity = goal, // Saved preferences start fully settled.
+            Some(_) if motion == Motion::Off => {
+                self.fade = None;
+                self.opacity = goal;
+            }
+            Some(old) if old != visible => {
+                self.fade = Some(Transition::drawer_fraction(self.opacity, goal, motion));
+            }
+            _ => {}
+        }
+        if let Some(fade) = &mut self.fade {
+            self.opacity = fade.tick();
+            if !fade.is_animating() {
+                self.fade = None;
+            }
+        }
+        if !visible {
+            // Fade the last actual pixels. A reversal starts from these same
+            // widths and readings, even if samples arrived in the meantime.
+            self.movement = Default::default();
+            self.resize = None;
+            self.mode = MeterIcon::Off;
+            self.target = Readings::default();
+            if self.opacity == 0. {
+                self.tracks = layout(mode);
+                self.shown = [None; 3];
+            }
+            return None;
+        }
         let previous = self.shown;
         let changed = mode != self.mode;
         let before = self.tracks;
         let destination = layout(mode);
-        if motion == Motion::Off || mode == MeterIcon::Off {
+        if motion == Motion::Off {
             self.resize = None;
-        } else if changed && self.mode != MeterIcon::Off {
+        } else if changed && before != destination && before.iter().any(|(_, w)| *w > 0.) {
             self.resize = Some((before, Transition::drawer(0., 1., motion)));
         }
         self.tracks = destination;
@@ -61,7 +106,7 @@ impl Frames {
         }
         self.target = next;
         self.mode = mode;
-        (mode != MeterIcon::Off && (before != self.tracks || previous != self.shown))
+        (before != self.tracks || previous != self.shown)
             .then(|| render(self.tracks, 56, self.shown))
     }
 }
@@ -152,6 +197,7 @@ impl Controls {
         set: fn(&mut Settings, MeterIcon),
     ) -> View {
         use std::{cell::RefCell, rc::Rc};
+        let deadline = self.register_meter();
         let s = &self.state;
         let choices = [
             (MeterIcon::Off, "Off"),
@@ -167,35 +213,49 @@ impl Controls {
         let frames = RefCell::new(Frames::default());
         let source = Rc::new(RefCell::new(None));
         let image = source.clone();
+        let alpha = Rc::new(std::cell::Cell::new(0.));
+        let opacity = alpha.clone();
         let preview = Rebuilder::new(
             move || {
                 let prefs = key.settings();
                 let mode = get(prefs);
                 let r = key.desktop_readings().selected(mode);
-                if let Some(pixels) = frames.borrow_mut().advance(r, mode, prefs.motion) {
+                let mut frames = frames.borrow_mut();
+                if let Some(pixels) = frames.advance(r, mode, prefs.motion) {
                     *image.borrow_mut() = Some((pixels, 56, 56));
                 }
+                opacity.set(frames.opacity);
+                deadline.set(frames.deadline());
+                if mode == MeterIcon::Off && frames.opacity == 0. {
+                    image.borrow_mut().take();
+                }
                 let encode = |n: Option<u8>| n.map_or(0, |v| u64::from(v) + 1);
-                (key.settings_version() << 24)
+                (key.settings_version() << 25)
+                    | (u64::from(image.borrow().is_some()) << 24)
                     | (encode(r.gpu) << 16)
                     | (encode(r.cpu) << 8)
                     | encode(r.memory)
             },
             move || {
                 let mode = get(view.settings());
-                if mode == MeterIcon::Off {
+                if source.borrow().is_none() {
                     return Box::new(SizedBox::new().with_width(28.).with_height(28.));
                 }
-                let readings = view.desktop_readings();
-
-                Box::new(
-                    agg_gui::widgets::ImageView::new(font.clone(), source.clone())
-                        .with_min_height(28.)
-                        .with_outline(false)
-                        .with_fill_background(false)
-                        .with_tooltip(readings.tooltip(mode, view.settings().language))
-                        .with_name(format!("{id}-preview")),
-                )
+                let mut icon = agg_gui::widgets::ImageView::new(font.clone(), source.clone())
+                    .with_min_height(28.)
+                    .with_outline(false)
+                    .with_fill_background(false)
+                    .with_name(format!("{id}-preview"));
+                if mode != MeterIcon::Off {
+                    icon = icon.with_tooltip(
+                        view.desktop_readings()
+                            .tooltip(mode, view.settings().language),
+                    );
+                }
+                Box::new(agg_gui::widgets::Opacity::new(
+                    alpha.clone(),
+                    Box::new(icon),
+                ))
             },
         )
         .with_h_anchor(HAnchor::STRETCH)

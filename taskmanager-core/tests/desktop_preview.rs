@@ -213,3 +213,53 @@ fn changing_meter_channels_moves_from_the_visible_layout_even_on_reversal() {
     select(MeterIcon::All);
     assert!(pixels(&mut h) == all);
 }
+
+#[test]
+fn meter_visibility_reverses_from_the_painted_frame_and_obeys_motion_off() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.enable_desktop(None);
+    state.set_page(Page::Settings);
+    state.edit_settings(|p| {
+        p.motion = Motion::Fps60;
+        p.tray = MeterIcon::Both;
+    });
+    let mut h = Harness::with_state(state.clone());
+    h.size = Size::new(1100., 700.);
+    h.frame();
+    h.click("jump-desktop");
+    let wait = |ms| clock::advance(Duration::from_millis(ms));
+    wait(500);
+    let full = pixels(&mut h);
+    let menu = h.rect("pref-tray");
+    state.edit_settings(|p| p.tray = MeterIcon::Off);
+    assert!(
+        pixels(&mut h) == full,
+        "meter disappeared on the first frame"
+    );
+    wait(90);
+    let partial = pixels(&mut h);
+    assert!(partial != full);
+    state.edit_settings(|p| p.tray = MeterIcon::Both);
+    assert!(pixels(&mut h) == partial, "reversal jumped");
+    wait(220);
+    assert!(pixels(&mut h) == full);
+    state.edit_settings(|p| p.tray = MeterIcon::Off);
+    h.frame();
+    wait(220);
+    h.frame();
+    assert!(!h.visible("pref-tray-preview"));
+    state.edit_settings(|p| p.tray = MeterIcon::Both);
+    let empty = pixels(&mut h);
+    assert!(empty != full && empty != partial);
+    wait(80);
+    let incoming = pixels(&mut h);
+    assert!(incoming != empty && incoming != full);
+    state.edit_settings(|p| p.motion = Motion::Off);
+    assert!(pixels(&mut h) == full);
+    assert_eq!(h.rect("pref-tray"), menu);
+    state.edit_settings(|p| p.tray = MeterIcon::Off);
+    h.frame();
+    assert!(!h.visible("pref-tray-preview"));
+}

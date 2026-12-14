@@ -282,7 +282,11 @@ impl Panel {
         // or resource tabs. Keep the panel live even between samples.
         let position = self.navigation.0.borrow();
         let scroll = position.slide.as_ref().and_then(Transition::deadline);
-        scroll.into_iter().chain(position.preview.deadline()).min()
+        scroll
+            .into_iter()
+            .chain(position.preview.deadline())
+            .chain(self.controls.meter_deadline())
+            .min()
     }
 
     fn buttons(&mut self, icons: bool) {
