@@ -1,0 +1,171 @@
+//! Only existing per-account logon tasks have a verified Windows switch.
+//! Registry and Startup folder listings keep their source and Settings link.
+use super::Report;
+use taskmanager_core::platform::inventory::{StartupChange, StartupItem, StartupSource};
+
+const UNAVAILABLE: &str = "Logon tasks unavailable. Other entries use Windows Settings.";
+const CHANGED: &str = "Startup entry changed. Refresh and try again.";
+const UNCERTAIN: &str = "Could not verify startup change. Refresh to check.";
+
+fn merge(mut report: Report, text: &str) -> Result<Report, String> {
+    let mut lines = text.trim_start_matches('\u{feff}').lines();
+    if lines.next_back() != Some("TM-END") {
+        return Err(UNAVAILABLE.into());
+    }
+    let sources = report.startup_sources.get_or_insert_with(Vec::new);
+    if sources.len() != report.rows.len() {
+        return Err(UNAVAILABLE.into());
+    }
+    let mut seen = report
+        .rows
+        .iter()
+        .map(|r| r[3].to_lowercase())
+        .collect::<std::collections::HashSet<_>>();
+    for line in lines {
+        let fields: Vec<_> = line.split('\t').collect();
+        let [path, account, command, state, token] = fields[..] else {
+            return Err(UNAVAILABLE.into());
+        };
+        let name = path.rsplit('\\').next().ok_or(UNAVAILABLE)?;
+        if !path.starts_with('\\')
+            || path[1..].split('\\').any(|c| matches!(c, "" | "." | ".."))
+            || path.to_ascii_lowercase().starts_with("\\microsoft\\")
+            || account.is_empty()
+            || command.is_empty()
+            || !seen.insert(path.to_lowercase())
+            || token.len() != 64
+            || !token.is_ascii()
+            || !matches!(state, "1" | "0")
+        {
+            return Err(UNAVAILABLE.into());
+        }
+        let mut revision = [0; 32];
+        for (i, b) in revision.iter_mut().enumerate() {
+            *b = u8::from_str_radix(&token[i * 2..i * 2 + 2], 16).map_err(|_| UNAVAILABLE)?;
+        }
+        report
+            .rows
+            .push([name.into(), account.into(), command.into(), path.into()]);
+        sources.push(StartupSource::LogonTask);
+        report.startup.insert(
+            path.into(),
+            StartupItem {
+                enabled: state == "1",
+                editable: true,
+                revision,
+            },
+        );
+    }
+    if !report.startup.is_empty() && report.note != super::packaged::PARTIAL {
+        report.note = "Manage logon tasks here and other entries in Windows Settings.".into();
+    }
+    Ok(report)
+}
+
+fn verified(report: &Report, change: &StartupChange) -> bool {
+    let mut rows = report
+        .rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row[3].eq_ignore_ascii_case(&change.row[3]));
+    let Some((i, row)) = rows.next() else {
+        return false;
+    };
+    rows.next().is_none()
+        && row == &change.row
+        && report.startup_sources.as_ref().and_then(|s| s.get(i)) == Some(&StartupSource::LogonTask)
+}
+
+fn apply(
+    change: StartupChange,
+    mut read: impl FnMut() -> Result<Report, String>,
+    write: impl FnOnce(&StartupChange) -> Result<(), String>,
+) -> Result<Report, String> {
+    let before = read()?;
+    if !verified(&before, &change) || !change.matches(&before) {
+        return Err(CHANGED.into());
+    }
+    write(&change)?;
+    let after = read().map_err(|_| UNCERTAIN)?;
+    if !verified(&after, &change)
+        || !after
+            .startup
+            .get(&change.row[3])
+            .is_some_and(|s| s.enabled == change.enabled)
+    {
+        return Err(UNCERTAIN.into());
+    }
+    Ok(after)
+}
+
+#[cfg(windows)]
+fn invoke(change: Option<&StartupChange>) -> Result<String, String> {
+    use std::{os::windows::process::CommandExt, process::Command};
+    let root = std::env::var_os("SystemRoot").ok_or(UNAVAILABLE)?;
+    let system = std::path::PathBuf::from(root).join("System32");
+    let mut cmd = Command::new(system.join(r"WindowsPowerShell\v1.0\powershell.exe"));
+    let action = if let Some(item) = change {
+        let token = item
+            .revision
+            .iter()
+            .map(|b| format!("{b:02X}"))
+            .collect::<String>();
+        cmd.env("TM_LOGON_PATH", &item.row[3])
+            .env("TM_LOGON_STATE", if item.enabled { "on" } else { "off" })
+            .env("TM_LOGON_REVISION", token);
+        "Update-ReviewedTask"
+    } else {
+        "Read-Inventory"
+    };
+    let script = concat!(
+        include_str!("logon/tasks.ps1"),
+        "\n",
+        include_str!("logon/local.ps1"),
+        "\n"
+    )
+    .to_owned()
+        + action;
+    let out = cmd
+        .current_dir(system)
+        .creation_flags(0x08000000)
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .map_err(|_| UNAVAILABLE)?;
+    if !out.status.success() {
+        return Err(UNAVAILABLE.into());
+    }
+    String::from_utf8(out.stdout).map_err(|_| UNAVAILABLE.into())
+}
+
+#[cfg(windows)]
+pub(super) fn list(mut desktop: Report) -> Report {
+    match invoke(None).and_then(|text| merge(desktop.clone(), &text)) {
+        Ok(report) => report,
+        Err(_) => {
+            desktop.note = UNAVAILABLE.into();
+            desktop
+        }
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn change(item: StartupChange) -> Result<Report, String> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = LOCK.try_lock().map_err(|_| "Startup changes unavailable")?;
+    apply(
+        item,
+        || super::local(super::Request::Startup),
+        |change| {
+            if invoke(Some(change))
+                .is_ok_and(|s| s.trim_start_matches('\u{feff}').trim() == "TM-UPDATED")
+            {
+                Ok(())
+            } else {
+                Err(UNCERTAIN.into())
+            }
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests;

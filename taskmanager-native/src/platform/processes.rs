@@ -179,11 +179,13 @@ impl ProcessSampler {
         let refresh = ProcessRefreshKind::nothing()
             .with_cpu()
             .with_memory()
-            .with_disk_usage()
             .with_exe(UpdateKind::OnlyIfNotSet)
             .with_user(UpdateKind::OnlyIfNotSet)
             // Threads come from the OS module; sysinfo's per-task walk (Linux) is costly.
             .without_tasks();
+        // macOS and Windows read I/O counters with the process details.
+        #[cfg(target_os = "linux")]
+        let refresh = refresh.with_disk_usage();
         sys.refresh_processes_specifics(ProcessesToUpdate::All, true, refresh);
         if sys.processes().is_empty() {
             return Err("process listing failed".into());
@@ -207,11 +209,17 @@ impl ProcessSampler {
                 continue;
             }
             let pid = pid.as_u32();
+            #[cfg(target_os = "linux")]
+            let mut counters = super::proc_task::Counters::default();
+            #[cfg(target_os = "linux")]
+            let read = |pid| os::read_task(pid, Some(&mut counters));
+            #[cfg(not(target_os = "linux"))]
+            let read = os::read_identity;
             let identity = self.identities.lookup(
                 pid,
                 process.start_time(),
                 process.accumulated_cpu_time(),
-                os::read_identity,
+                read,
             );
             let (key, stamp_threads, stamp_uid) = match identity {
                 Ok(identity) => (
@@ -227,16 +235,17 @@ impl ProcessSampler {
                     (key, None, None)
                 }
             };
-            let threads =
-                stamp_threads.or_else(|| per_pid_threads.and_then(|m| m.get(&pid).copied()));
-            thread_sum = thread_sum.zip(threads).map(|(sum, n)| sum + u64::from(n));
-
+            let details = per_pid_threads.and_then(|m| m.get(&pid));
+            let threads = stamp_threads.or_else(|| details.map(|d| d.count));
             let mut row = ProcessRow::new(key, process.name().to_string_lossy());
             row.parent = process.parent().map(|p| Pid(p.as_u32()));
             row.exe = process.exe().map(|p| p.to_string_lossy().into_owned());
             row.user = user_name(process, stamp_uid, users, &mut self.names);
             row.status = status(process.status());
             row.threads = threads.into();
+            row.priority = details.map(|d| d.priority).into();
+            #[cfg(target_os = "linux")]
+            counters.apply(&mut row);
             row.kind = if self
                 .classifier
                 .is_application(pid, row.exe.as_deref(), &row.name)
@@ -246,9 +255,18 @@ impl ProcessSampler {
                 ProcessKind::Background
             };
             if process.start_time() > 0 {
+                row.uptime_secs = Reading::Value(process.run_time());
                 row.started_unix_ms = Reading::Value(process.start_time().saturating_mul(1000));
             }
             self.fill_usage(&mut row, process, elapsed, logical_cpus);
+            // The generic total and the OS breakdown may be sampled at
+            // different instants. Use one source for all displayed times.
+            if let Some(times) = row.cpu_split {
+                row.cpu_time = times.user.checked_add(times.kernel).into();
+            }
+            thread_sum = thread_sum
+                .zip(row.threads.into_value())
+                .map(|(sum, n)| sum + u64::from(n));
             rows.push(row);
         }
         Ok(ProcessListing {
@@ -271,7 +289,6 @@ impl ProcessSampler {
     ) {
         let cpu_ms = process.accumulated_cpu_time();
         let memory = process.memory();
-        let disk = process.disk_usage();
         let denied = os::ZERO_USAGE_MEANS_DENIED && cpu_ms == 0 && memory == 0;
         if denied {
             return;
@@ -280,17 +297,22 @@ impl ProcessSampler {
         row.cpu_pct = cpu_share(self.cpu_ms.delta(key, cpu_ms), elapsed, logical_cpus);
         row.cpu_time = Reading::Value(Duration::from_millis(cpu_ms));
         row.memory = Reading::Value(memory);
-        // sysinfo reports 0 bytes for I/O counters it could not read; only a readable
-        // counter is a measurement.
-        if !os::disk_io_readable(row.key.pid.0) {
+        #[cfg(any(target_os = "macos", windows))]
+        let Some((read, written)) = os::sample_task(row) else {
             return;
-        }
-        row.disk_read_bps = self.disk_read.rate(key, disk.total_read_bytes, elapsed);
-        row.disk_write_bps = self
-            .disk_written
-            .rate(key, disk.total_written_bytes, elapsed);
-        row.disk_total_read = Reading::Value(disk.total_read_bytes);
-        row.disk_total_written = Reading::Value(disk.total_written_bytes);
+        };
+        #[cfg(target_os = "linux")]
+        let (read, written) = {
+            if !os::disk_io_readable(row.key.pid.0) {
+                return;
+            }
+            let disk = process.disk_usage();
+            (disk.total_read_bytes, disk.total_written_bytes)
+        };
+        row.disk_read_bps = self.disk_read.rate(key, read, elapsed);
+        row.disk_write_bps = self.disk_written.rate(key, written, elapsed);
+        row.disk_total_read = Reading::Value(read);
+        row.disk_total_written = Reading::Value(written);
     }
 }
 

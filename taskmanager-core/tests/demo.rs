@@ -284,6 +284,7 @@ fn every_series_stays_plausible_for_an_hour() {
             let ok = match sensor.kind {
                 SensorKind::Temperature => (30.0..=95.0).contains(&v),
                 SensorKind::Power => (0.0..=30.0).contains(&v),
+                SensorKind::Fan => (1400.0..=8100.0).contains(&v) && v.fract() == 0.,
                 SensorKind::Clock => (300.0..=5000.0).contains(&v),
                 _ => (0.0..=100.0).contains(&v),
             };
@@ -300,6 +301,16 @@ fn every_series_stays_plausible_for_an_hour() {
     assert!(pressure_normal * 10 > n * 8, "pressure mostly normal");
     assert!(npu_idle * 10 > n * 8, "neural engine mostly idle");
     assert!(npu_idle < n, "but not never used");
+    // Both sides of a short inference job should be visible in the first
+    // minute of the seeded demo, including the default screenshot gallery.
+    let active = later[..59]
+        .iter()
+        .filter(|s| value(s.npus[0].active_pct, "npu") > 0.)
+        .count();
+    assert!(
+        (2..=15).contains(&active),
+        "first minute has {active} active seconds"
+    );
     assert!(rx_sum > tx_sum, "receive above send");
     assert!(max_read > 10e6, "disk reads are spiky (max {max_read})");
 }

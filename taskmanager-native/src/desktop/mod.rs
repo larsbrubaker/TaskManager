@@ -1,0 +1,229 @@
+//! Native status items live on the window thread. Event callbacks only enqueue
+//! commands and wake the shell, never re-enter window or widget dispatch.
+use agg_gui_shell::winit::window::Window;
+use global_hotkey::{
+    hotkey::{Code, HotKey, Modifiers},
+    GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState,
+};
+use std::sync::{mpsc, Arc};
+use taskmanager_core::{
+    language::Language,
+    settings::MeterIcon,
+    ui::instruments::indicator::{menu_labels, Readings},
+    AppState,
+};
+mod dock;
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod tray;
+#[cfg(not(target_os = "linux"))]
+mod tray;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Command {
+    Show,
+    Summary,
+    Settings,
+    Quit,
+    Shortcut,
+}
+
+#[derive(Clone)]
+struct Sender {
+    tx: mpsc::Sender<Command>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+}
+impl Sender {
+    fn send(&self, cmd: Command) {
+        if self.tx.send(cmd).is_ok() {
+            (self.wake)();
+        }
+    }
+}
+fn key() -> HotKey {
+    HotKey::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::Escape)
+}
+
+fn register() -> Result<GlobalHotKeyManager, String> {
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("DISPLAY").is_none() || std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        return Err("Global shortcuts require an X11 desktop".into());
+    }
+    let manager =
+        GlobalHotKeyManager::new().map_err(|e| format!("Global shortcuts unavailable · {e}"))?;
+    manager
+        .register(key())
+        .map_err(|e| format!("Control + Shift + Escape unavailable · {e}"))?;
+    Ok(manager)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Close {
+    Exit,
+    Hide,
+    Minimize,
+}
+fn closing(hide: bool, can_restore: bool) -> Close {
+    match (hide, can_restore) {
+        (false, _) => Close::Exit,
+        (true, true) => Close::Hide,
+        (true, false) => Close::Minimize,
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Indicators {
+    tray: (MeterIcon, Readings),
+    dock: (MeterIcon, Readings),
+    language: Language,
+}
+
+pub struct Desktop {
+    window: Arc<Window>,
+    rx: mpsc::Receiver<Command>,
+    shortcut: Option<Result<GlobalHotKeyManager, String>>,
+    tray: Option<tray::Tray>,
+    tray_error: Option<String>,
+    dock: dock::Dock,
+    dock_error: Option<String>,
+    last: Option<Indicators>,
+    hidden: bool,
+}
+impl Desktop {
+    pub fn new(window: Arc<Window>) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let queue = agg_gui::ui_thread::current_queue();
+        let sender = Sender {
+            tx,
+            wake: Arc::new(move || {
+                queue.signal_async_state_change();
+            }),
+        };
+        tray::listen(sender.clone());
+        let id = key().id();
+        GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
+            if event.id == id && event.state == HotKeyState::Pressed {
+                sender.send(Command::Shortcut);
+            }
+        }));
+        Self {
+            window,
+            rx,
+            shortcut: None,
+            tray: None,
+            tray_error: None,
+            dock: Default::default(),
+            dock_error: None,
+            last: None,
+            hidden: false,
+        }
+    }
+    fn show(&mut self) {
+        if self.hidden {
+            self.window.set_visible(true);
+            self.hidden = false;
+        }
+        self.window.set_minimized(false);
+        self.window.focus_window();
+        self.window.request_redraw();
+    }
+    pub fn close(&mut self, state: &AppState) -> bool {
+        let can_restore = self.tray.as_ref().is_some_and(|t| t.ready());
+        match closing(state.settings().hide_on_close, can_restore) {
+            Close::Exit => return true,
+            Close::Hide => {
+                self.hidden = true;
+                self.window.set_visible(false);
+            }
+            Close::Minimize => self.window.set_minimized(true),
+        }
+        false
+    }
+
+    /// Returns true only on explicit Quit, which bypasses hide-on-close.
+    pub fn sync(&mut self, state: &AppState) -> bool {
+        if state.take_quit_request() {
+            return true;
+        }
+        let prefs = state.settings();
+        let mut changed = false;
+        if prefs.global_shortcut != self.shortcut.is_some() {
+            self.shortcut = prefs.global_shortcut.then(register);
+            changed = true;
+        }
+        let live = state.desktop_readings();
+        let next = Indicators {
+            tray: (prefs.tray, live.selected(prefs.tray)),
+            dock: (prefs.live_icon, live.selected(prefs.live_icon)),
+            language: prefs.language,
+        };
+        if self.last != Some(next) {
+            let prior = self.last.replace(next).unwrap_or_default();
+            if prior.tray.0 != prefs.tray {
+                self.tray_error = None;
+            }
+            if prefs.tray == MeterIcon::Off {
+                self.tray = None;
+            } else if self.tray_error.is_none()
+                && (prior.tray != next.tray || prior.language != next.language)
+            {
+                let result = match &mut self.tray {
+                    Some(t) => t.update(prefs.tray, live, prefs.language),
+                    None => tray::Tray::new(prefs.tray, live, prefs.language)
+                        .map(|t| self.tray = Some(t)),
+                };
+                if let Err(e) = result {
+                    self.tray_error = Some(e);
+                    self.tray = None;
+                }
+            }
+            if prior.dock != next.dock {
+                self.dock_error = self.dock.apply(&self.window, prefs.live_icon, live).err();
+            }
+            changed = true;
+        }
+        if let Some(e) = self.tray.as_ref().and_then(|t| t.failure()) {
+            self.tray_error = Some(e);
+            self.tray = None;
+            changed = true;
+        }
+        // Never leave a window hidden after losing its only restore control.
+        if self.hidden && !self.tray.as_ref().is_some_and(|t| t.ready()) {
+            self.show();
+        }
+        if changed {
+            let errors = [
+                self.shortcut.as_ref().and_then(|s| s.as_ref().err()),
+                self.tray_error.as_ref(),
+                self.dock_error.as_ref(),
+            ];
+            let message = errors
+                .into_iter()
+                .flatten()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(" · ");
+            state.set_desktop_notice((!message.is_empty()).then_some(message));
+        }
+        while let Ok(cmd) = self.rx.try_recv() {
+            match cmd {
+                Command::Quit => return true,
+                Command::Shortcut if !matches!(self.shortcut, Some(Ok(_))) => continue,
+                Command::Summary => state.show_summary(),
+                Command::Settings => state.show_settings(),
+                _ => {}
+            }
+            self.show();
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn close_only_hides_with_a_working_return_path() {
+    assert_eq!(closing(true, true), Close::Hide);
+    assert_eq!(closing(true, false), Close::Minimize);
+    assert_eq!(closing(false, true), Close::Exit);
+    assert_eq!(closing(false, false), Close::Exit);
+}

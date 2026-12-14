@@ -130,10 +130,19 @@ impl SampleProducer {
         self.generation += 1;
         snapshot.generation = self.generation;
         snapshot.health = self.provider.health();
+        snapshot.process_count = snapshot.processes.as_ref().map(|table| table.live_count());
         let previous_table = self.previous.as_ref().and_then(|p| p.processes.value());
         if let Some(previous) = previous_table {
             match &mut snapshot.processes {
                 Reading::Value(table) => {
+                    // A carried-forward listing keeps totals for display only.
+                    if let Some(last) = self
+                        .previous
+                        .as_ref()
+                        .filter(|s| s.process_count.is_value())
+                    {
+                        table.event_rates(previous, now.saturating_duration_since(last.taken_at));
+                    }
                     table.merge_exited(previous, now, EXITED_PROCESS_RETENTION);
                 }
                 Reading::Unavailable | Reading::Unsupported => {
@@ -175,6 +184,12 @@ mod tests {
                     .iter()
                     .map(|&pid| ProcessRow {
                         cpu_pct: Reading::Value(1.0),
+                        page_faults: Reading::Value(u64::MAX - 1000 + self.calls as u64),
+                        context_switches: Reading::Value(u64::MAX - 1000 + self.calls as u64),
+                        fault_detail: Some(crate::process::FaultDetail::new(
+                            crate::process::FaultKind::Major,
+                            u64::MAX - 1000 + self.calls as u64,
+                        )),
                         status: ProcessStatus::Running,
                         ..ProcessRow::new(ProcessKey::new(pid, 1), "p")
                     })
@@ -271,12 +286,42 @@ mod tests {
     }
 
     #[test]
+    fn process_fault_rate_skips_failed_listings_and_preserves_small_deltas() {
+        let mut p = producer(vec![
+            Some(vec![1]),
+            Some(vec![1]),
+            None,
+            Some(vec![1]),
+            Some(vec![1]),
+            Some(vec![]),
+        ]);
+        let start = Instant::now();
+        let mut rate = |t| {
+            let s = p.force_sample(start + secs(t));
+            let row = &table(&s).rows()[0];
+            assert_eq!(row.switches_per_sec, row.faults_per_sec);
+            assert_eq!(
+                row.fault_detail.unwrap().per_sec,
+                row.faults_per_sec.into_value()
+            );
+            row.faults_per_sec
+        };
+        assert_eq!(rate(0.), Reading::Unavailable);
+        assert_eq!(rate(0.5), Reading::Value(2.));
+        assert_eq!(rate(1.), Reading::Unavailable);
+        assert_eq!(rate(2.), Reading::Unavailable);
+        assert_eq!(rate(4.), Reading::Value(0.5));
+        assert_eq!(rate(5.), Reading::Unavailable);
+    }
+
+    #[test]
     fn exited_processes_are_retained_then_dropped() {
         let mut p = producer(vec![Some(vec![1, 2]), Some(vec![1])]);
         let t0 = Instant::now();
         let gone = ProcessKey::new(2, 1);
         p.tick(t0);
         let s = p.tick(t0 + secs(1.0)).expect("due");
+        assert_eq!(s.process_count, Reading::Value(1));
         assert!(table(&s).get(&gone).is_some_and(|r| r.is_exited()));
         let s = p.tick(t0 + secs(3.0)).expect("due");
         assert!(table(&s).get(&gone).is_some());
@@ -292,6 +337,7 @@ mod tests {
         p.tick(t0);
         for i in 1..=2 {
             let s = p.tick(t0 + secs(f64::from(i))).expect("due");
+            assert_eq!(s.process_count, Reading::Unavailable);
             let t = table(&s);
             assert_eq!(t.len(), 2, "rows kept, not exited");
             assert!(t.iter().all(|r| !r.is_exited()));

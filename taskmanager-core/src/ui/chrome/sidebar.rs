@@ -9,11 +9,14 @@
 //! agg-gui `Clickable` around an icon cell and a label, so every icon sits centred in the
 //! same column and every label starts at the same x whatever the glyph's width.
 
+mod highlight;
+mod reveal;
+pub(in crate::ui) use reveal::Reveal;
 use std::sync::Arc;
 
 use agg_gui::{
-    current_visuals, Button, Clickable, Color, Container, FlexColumn, FlexRow, HAnchor, Insets,
-    Label, LabelAlign, Rebuilder, Separator, SizedBox, Spacer, VAnchor, Widget,
+    current_visuals, Button, Clickable, Container, FlexColumn, FlexRow, HAnchor, Insets, Label,
+    LabelAlign, Separator, SizedBox, Spacer, VAnchor, Widget,
 };
 
 use agg_gui::widgets::ButtonTheme;
@@ -66,29 +69,14 @@ const FOOTER_LINE_INSET: f64 = 7.0;
 /// Build the sidebar for the current look.
 pub fn build(state: &AppState, fonts: &Fonts) -> Box<dyn Widget> {
     let v = current_visuals();
-    let (key, rows_state, rows_fonts) = (state.clone(), state.clone(), fonts.clone());
-    let rows = Rebuilder::new(
-        move || key.page_version(),
-        move || nav_rows(&rows_state, &rows_fonts),
-    )
-    .with_h_anchor(HAnchor::STRETCH);
+    let rows = highlight::Rows::new(state, fonts);
+    let footer = footer(state, fonts, rows.footer_opacity.clone());
     let column = FlexColumn::new()
         .with_gap(0.0)
         .with_h_anchor(HAnchor::STRETCH)
         .with_v_anchor(VAnchor::STRETCH)
-        .add(Box::new(rows))
-        .add_flex(Box::new(Spacer::new()), 1.0)
-        .add(Box::new(
-            Separator::horizontal()
-                .with_line_inset(0.0)
-                .with_h_anchor(HAnchor::STRETCH),
-        ))
-        .add(Box::new(
-            Logo::new(Arc::clone(&fonts.ui))
-                .with_margin(Insets::from_sides(0.0, 0.0, LOGO_PADDING, LOGO_PADDING))
-                .with_name(LOGO_ID),
-        ))
-        .add(footer(state, fonts));
+        .add_flex(Box::new(rows), 1.)
+        .add(footer);
     let panel = Container::new()
         .with_background(v.panel_fill)
         .with_border_sides(v.separator, Insets::from_sides(0.0, LINE, 0.0, 0.0))
@@ -104,8 +92,26 @@ pub fn build(state: &AppState, fonts: &Fonts) -> Box<dyn Widget> {
     )
 }
 
+// Use whole pixel row heights to keep the icon and label baselines aligned.
+#[derive(Clone, Copy, PartialEq)]
+struct RowLayout {
+    height: f64,
+    logo: bool,
+}
+
+impl RowLayout {
+    fn fit(available: f64) -> Self {
+        let rows = Page::SIDEBAR.len() as f64;
+        let room = available - TOP_PADDING - DIVIDER_HEIGHT - rows * ROW_GAP;
+        Self {
+            height: (room / rows).floor().clamp(28., ROW_HEIGHT),
+            logo: room >= rows * ROW_HEIGHT + super::logo::LOGO_HEIGHT + 2. * LOGO_PADDING + LINE,
+        }
+    }
+}
+
 /// The page rows with the MORE divider, for the current page.
-fn nav_rows(state: &AppState, fonts: &Fonts) -> Box<dyn Widget> {
+fn nav_rows(state: &AppState, fonts: &Fonts, layout: RowLayout) -> Box<dyn Widget> {
     let mut column = FlexColumn::new()
         .with_gap(0.0)
         .with_inner_padding(Insets::from_sides(0.0, 0.0, TOP_PADDING, 0.0))
@@ -116,22 +122,36 @@ fn nav_rows(state: &AppState, fonts: &Fonts) -> Box<dyn Widget> {
             group = page.group();
             column.push(more_divider(fonts), 0.0);
         }
-        column.push(nav_row(state, fonts, page), 0.0);
+        column.push(nav_row(state, fonts, page, layout.height), 0.0);
+    }
+    column = column
+        .add_flex(Box::new(Spacer::new()), 1.)
+        .with_v_anchor(VAnchor::STRETCH);
+    if layout.logo {
+        column = column
+            .add(Box::new(
+                Separator::horizontal()
+                    .with_line_inset(0.0)
+                    .with_h_anchor(HAnchor::STRETCH),
+            ))
+            .add(Box::new(
+                Logo::new(Arc::clone(&fonts.ui))
+                    .with_margin(Insets::from_sides(0.0, 0.0, LOGO_PADDING, LOGO_PADDING))
+                    .with_name(LOGO_ID),
+            ));
     }
     Box::new(column)
 }
 
 /// One page's row: icon cell and label, on the selection pill when it is the current page.
-fn nav_row(state: &AppState, fonts: &Fonts, page: Page) -> Box<dyn Widget> {
-    let v = current_visuals();
-    let selected = state.page() == page;
+fn nav_row(state: &AppState, fonts: &Fonts, page: Page, height: f64) -> Box<dyn Widget> {
     let icon = Label::new(page.icon().to_string(), Arc::clone(&fonts.icons))
         .with_font_size(SIDEBAR_ICON_SIZE)
         .with_align(LabelAlign::Center)
         .with_h_anchor(HAnchor::CENTER)
         .with_v_anchor(VAnchor::CENTER);
     let label = Label::new(
-        page.sidebar_label(state.processor_brand()),
+        fonts.tr(page.sidebar_label(state.processor_brand())),
         Arc::clone(&fonts.ui),
     )
     .with_font_size(SIDEBAR_FONT_SIZE)
@@ -145,23 +165,17 @@ fn nav_row(state: &AppState, fonts: &Fonts, page: Page) -> Box<dyn Widget> {
         .add(Box::new(
             SizedBox::new()
                 .with_width(ICON_CELL)
-                .with_height(ROW_HEIGHT)
+                .with_height(height)
                 .with_child(Box::new(icon)),
         ))
         .add(Box::new(label));
-    let pill = if selected {
-        selection_fill(&v)
-    } else {
-        Color::rgba(0.0, 0.0, 0.0, 0.0)
-    };
     let click_state = state.clone();
     Box::new(
         Clickable::new(Box::new(
             SizedBox::new()
-                .with_height(ROW_HEIGHT)
+                .with_height(height)
                 .with_child(Box::new(content)),
         ))
-        .with_background(pill)
         .with_corner_radius(PILL_RADIUS)
         .with_focus_on_click(false)
         .on_click(move || click_state.set_page(page))
@@ -186,7 +200,7 @@ fn more_divider(fonts: &Fonts) -> Box<dyn Widget> {
             .with_color(line_color)
             .with_v_anchor(VAnchor::CENTER)
     };
-    let label = Label::new(MORE_LABEL, Arc::clone(&fonts.ui))
+    let label = Label::new(fonts.tr(MORE_LABEL), Arc::clone(&fonts.ui))
         .with_font_size(DIVIDER_FONT_SIZE)
         .with_strong(true)
         .with_color(v.accent)
@@ -219,12 +233,16 @@ fn more_divider(fonts: &Fonts) -> Box<dyn Widget> {
 }
 
 /// The footer: Settings | theme button, on the bar colour, under a separator line.
-fn footer(state: &AppState, fonts: &Fonts) -> Box<dyn Widget> {
+fn footer(
+    state: &AppState,
+    fonts: &Fonts,
+    opacity: std::rc::Rc<std::cell::Cell<f64>>,
+) -> Box<dyn Widget> {
     let v = current_visuals();
     let settings_state = state.clone();
     let active_state = state.clone();
     let settings = Button::new(
-        Page::Settings.sidebar_label(state.processor_brand()),
+        fonts.tr(Page::Settings.sidebar_label(state.processor_brand())),
         Arc::clone(&fonts.ui),
     )
     .with_font_size(SIDEBAR_FONT_SIZE)
@@ -232,13 +250,34 @@ fn footer(state: &AppState, fonts: &Fonts) -> Box<dyn Widget> {
     .with_ghost()
     .with_theme(pill_theme())
     .with_label_align(LabelAlign::Left)
-    .with_active_fn(move || active_state.page() == Page::Settings)
+    .with_active_fn(move || {
+        active_state.page() == Page::Settings || active_state.settings_window().get()
+    })
     .with_focus_on_click(false)
-    .on_click(move || settings_state.set_page(Page::Settings))
+    .with_tooltip(crate::ui::chrome::shortcut_hint(
+        state,
+        fonts.tr("Settings"),
+        ",",
+    ))
+    .on_click(move || settings_state.open_settings())
     .with_h_anchor(HAnchor::STRETCH)
     .with_v_anchor(VAnchor::STRETCH)
-    .with_margin(Insets::all(FOOTER_BUTTON_INSET))
     .with_name(SETTINGS_BUTTON_ID);
+    // Keep the hit target, icon and label at full opacity during the handoff.
+    let fill = Container::new()
+        .with_background(selection_fill(&v))
+        .with_corner_radius(PILL_RADIUS)
+        .with_h_anchor(HAnchor::STRETCH)
+        .with_v_anchor(VAnchor::STRETCH);
+    let highlight = agg_gui::widgets::Opacity::new(opacity, Box::new(fill))
+        .with_h_anchor(HAnchor::STRETCH)
+        .with_v_anchor(VAnchor::STRETCH);
+    let settings = agg_gui::Stack::new()
+        .with_margin(Insets::all(FOOTER_BUTTON_INSET))
+        .with_h_anchor(HAnchor::STRETCH)
+        .with_v_anchor(VAnchor::STRETCH)
+        .add(Box::new(highlight))
+        .add(Box::new(settings));
     let row = FlexRow::new()
         .with_gap(0.0)
         .with_h_anchor(HAnchor::STRETCH)
@@ -285,7 +324,7 @@ fn theme_button(state: &AppState, fonts: &Fonts) -> Box<dyn Widget> {
     };
     let toggle_state = state.clone();
     Box::new(
-        Button::new(label, Arc::clone(&fonts.ui))
+        Button::new(fonts.tr(label), Arc::clone(&fonts.ui))
             .with_font_size(SIDEBAR_FONT_SIZE)
             .with_icon_sized(icon, Arc::clone(&fonts.icons), SIDEBAR_ICON_SIZE)
             .with_ghost()
@@ -296,16 +335,15 @@ fn theme_button(state: &AppState, fonts: &Fonts) -> Box<dyn Widget> {
             .with_h_anchor(HAnchor::STRETCH)
             .with_v_anchor(VAnchor::STRETCH)
             .with_margin(Insets::all(FOOTER_BUTTON_INSET))
-            .with_tooltip(tip)
+            .with_tooltip(fonts.tr(tip))
             .with_name(THEME_BUTTON_ID),
     )
 }
 
-/// A ghost button's look when active: the selection pill under ordinary text, as the
-/// sidebar rows show the current page.
+/// Let the animated background show through the active button.
 fn pill_theme() -> ButtonTheme {
     let v = current_visuals();
-    let fill = selection_fill(&v);
+    let fill = v.accent.with_alpha(0.);
     ButtonTheme {
         background: fill,
         background_hovered: fill,

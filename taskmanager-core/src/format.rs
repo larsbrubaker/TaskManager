@@ -13,6 +13,17 @@
 
 use std::time::Duration;
 
+/// Keep long, exact counters readable without rounding away individual events.
+pub fn format_count(value: u64) -> String {
+    let mut digits = value.to_string();
+    let mut end = digits.len();
+    while end > 3 {
+        end -= 3;
+        digits.insert(end, ' ');
+    }
+    digits
+}
+
 /// Size units above bytes, each 1024× the previous.
 const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
 
@@ -70,6 +81,25 @@ pub fn format_bytes(bytes: u64) -> String {
     format!("{value:.1} {}", UNITS[unit])
 }
 
+/// Decimal link rates use bits. Keep sub-megabit links and fractional
+/// gigabit speeds distinct from byte throughput in the transfer charts.
+pub fn format_link_speed(bps: u64) -> String {
+    let mut value = bps as f64;
+    let mut unit = "b/s";
+    for next in ["kb/s", "Mb/s", "Gb/s", "Tb/s"] {
+        if value < 1000. {
+            break;
+        }
+        value /= 1000.;
+        unit = next;
+    }
+    let text = format!("{value:.3}");
+    format!(
+        "{} {unit}",
+        text.trim_end_matches('0').trim_end_matches('.')
+    )
+}
+
 /// A transfer rate in bytes per second: whole bytes below one kilobyte (`"0 B/sec"`,
 /// `"512 B/sec"`), then three significant figures (`"9.93 KB/sec"`, `"35.8 KB/sec"`,
 /// `"142 KB/sec"`, `"73.4 MB/sec"`). A value that would print as 1000 or more moves to the
@@ -83,6 +113,12 @@ pub fn format_rate(bytes_per_sec: f64) -> String {
     if bytes_per_sec.round() < RATE_UNIT_LIMIT {
         return format!("{:.0} B/sec", bytes_per_sec.round());
     }
+    let (value, unit) = scaled_rate(bytes_per_sec);
+    let decimals = significant3_decimals(value);
+    format!("{value:.decimals$} {unit}/sec")
+}
+
+fn scaled_rate(bytes_per_sec: f64) -> (f64, &'static str) {
     let mut value = bytes_per_sec / KB;
     let mut unit = 0;
     while unit + 1 < UNITS.len() && round_to(value, significant3_decimals(value)) >= RATE_UNIT_LIMIT
@@ -90,8 +126,21 @@ pub fn format_rate(bytes_per_sec: f64) -> String {
         value /= KB;
         unit += 1;
     }
-    let decimals = significant3_decimals(value);
-    format!("{value:.decimals$} {}/sec", UNITS[unit])
+    (value, UNITS[unit])
+}
+
+/// Scale the axis once using its ceiling (always at least 1 KB/s).
+pub(crate) fn rate_tick(top: f64, level: f64) -> String {
+    let (limit, unit) = scaled_rate(top);
+    let value = limit * level;
+    let decimals = if value == 0. {
+        0
+    } else if round_to(value, 3) < 1. {
+        3
+    } else {
+        significant3_decimals(value)
+    };
+    format!("{value:.decimals$} {unit}/s")
 }
 
 /// A percentage with one decimal: `15.8` → `"15.8%"`. Non-finite input prints
@@ -104,7 +153,10 @@ pub fn format_percent(percent: f64) -> String {
 }
 
 /// The unit temperatures are shown in (a setting; sensors always report Celsius).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
 pub enum TemperatureUnit {
     #[default]
     Celsius,
@@ -132,6 +184,18 @@ pub fn format_temperature(celsius: f64, unit: TemperatureUnit) -> String {
         TemperatureUnit::Fahrenheit => celsius * 9.0 / 5.0 + 32.0,
     };
     format!("{:.1} {}", zero_if_rounds_to_zero(value), unit.symbol())
+}
+
+/// Elapsed recording time, to hundredths of a second.
+pub(crate) fn trace_stamp(duration: Duration) -> String {
+    let time = duration.as_millis() / 10;
+    format!(
+        "{:02}:{:02}:{:02}.{:02}",
+        time / 360000,
+        time / 6000 % 60,
+        time / 100 % 60,
+        time % 100
+    )
 }
 
 /// An uptime as `days:hours:minutes:seconds`, the fields after days zero-padded:
@@ -164,6 +228,14 @@ mod tests {
 
     const MB: u64 = 1024 * 1024;
     const GB: u64 = 1024 * MB;
+
+    #[test]
+    fn link_speeds_are_decimal_bits() {
+        assert_eq!(format_link_speed(800_000), "800 kb/s");
+        assert_eq!(format_link_speed(1_200_000_000), "1.2 Gb/s");
+        assert_eq!(format_link_speed(100_000_000), "100 Mb/s");
+        assert_eq!(format_link_speed(2_500_000_000), "2.5 Gb/s");
+    }
 
     #[test]
     fn sizes_below_a_kilobyte_are_whole_bytes() {
@@ -201,6 +273,15 @@ mod tests {
         assert_eq!(format_rate(0.6), "1 B/sec");
         assert_eq!(format_rate(512.0), "512 B/sec");
         assert_eq!(format_rate(999.4), "999 B/sec");
+    }
+
+    #[test]
+    fn rate_ticks_keep_the_unit_of_the_highest_tick() {
+        let top = 2.5 * MB as f64;
+        assert_eq!(rate_tick(top, 0.25), "0.625 MB/s");
+        assert_eq!(rate_tick(top, 0.), "0 MB/s");
+        assert_eq!(rate_tick(top, 1.), "2.50 MB/s");
+        assert_eq!(rate_tick(1024., 0.5), "0.500 KB/s");
     }
 
     #[test]

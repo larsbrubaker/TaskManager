@@ -12,7 +12,10 @@ use agg_gui::theme::Visuals;
 use agg_gui::Color;
 
 /// Which look the app uses. Match System by default.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
 pub enum ThemeChoice {
     /// Follow the OS appearance; light where the shell cannot tell.
     #[default]

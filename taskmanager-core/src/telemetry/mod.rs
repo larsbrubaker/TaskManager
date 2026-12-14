@@ -23,8 +23,8 @@ pub mod state;
 
 pub use history::{History, DEFAULT_HISTORY_CAPACITY, MAX_COMPRESSION_REGIONS};
 pub use machine::{
-    processor_brand, CoreClass, CpuInfo, DiskInfo, DiskKind, GpuInfo, MachineInfo, MemoryInfo,
-    NetInfo, NetKind, NpuInfo,
+    processor_brand, CacheGroup, CoreClass, CpuInfo, DiskInfo, DiskKind, GpuInfo, MachineInfo,
+    MemoryInfo, NetInfo, NetKind, NpuInfo, SensorInfo,
 };
 pub use producer::{
     SampleProducer, DEFAULT_SAMPLE_INTERVAL, EXITED_PROCESS_RETENTION, MAX_SAMPLE_INTERVAL,
@@ -33,7 +33,26 @@ pub use producer::{
 pub use sampler::Sampler;
 pub use series::{snapshot_series, HistoryStore, SeriesId};
 pub use snapshot::{
-    CoreSample, CpuSample, DiskSample, GpuSample, MemorySample, NetSample, NpuSample, PowerSample,
-    PowerSource, PressureLevel, SensorKind, SensorSample, Snapshot, ThermalState,
+    CoreSample, CpuDemand, CpuSample, DiskSample, EngineClass, FreePages, GpuEngines, GpuSample,
+    MemorySample, NetSample, NpuSample, PacketSample, PageBacking, PageFaults, PageLists,
+    PowerSample, PowerSource, PressureLevel, SensorKind, SensorSample, Snapshot, Stall,
+    ThermalState,
 };
 pub use state::TelemetryState;
+
+/// State residency is independent of video queue utilization. Only accept
+/// explicitly identified media channels, including numbered blocks.
+pub fn media_floor_name(key: &str) -> Option<&'static str> {
+    let base = key.trim_end_matches(|c: char| c.is_ascii_digit());
+    match base {
+        "AVD" => Some("Video decode"),
+        "AVE" => Some("Video encode"),
+        "PRORES" => Some("ProRes"),
+        _ => None,
+    }
+}
+
+pub fn media_floor_key(id: &str) -> Option<&str> {
+    let key = id.strip_prefix("media/floor/")?;
+    media_floor_name(key).map(|_| key)
+}

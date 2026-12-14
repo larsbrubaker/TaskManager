@@ -27,7 +27,9 @@ use super::tree::TableIndex;
 use crate::reading::Reading;
 
 /// What the scheduler says the process is doing.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+    serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash,
+)]
 pub enum ProcessStatus {
     Running,
     Sleeping,
@@ -40,7 +42,9 @@ pub enum ProcessStatus {
 }
 
 /// Which group the Processes page lists the process under.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+    serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash,
+)]
 pub enum ProcessKind {
     /// Has a window / is a user-facing app.
     Application,
@@ -48,8 +52,49 @@ pub enum ProcessKind {
     Background,
 }
 
+/// Lifetime CPU times for the process itself, excluding children.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CpuSplit {
+    pub user: Duration,
+    pub kernel: Duration,
+}
+
+impl CpuSplit {
+    /// No split percentage exists until the task has accumulated CPU time.
+    pub fn kernel_pct(self) -> Option<f32> {
+        let total = self.user.checked_add(self.kernel)?;
+        (!total.is_zero()).then(|| (100. * self.kernel.as_secs_f64() / total.as_secs_f64()) as f32)
+    }
+}
+
+/// The meaning follows the recorded provider, including on another OS.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FaultKind {
+    CopyOnWrite,
+    Major,
+}
+
+/// An optional subset of lifetime page faults and its sampled rate.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct FaultDetail {
+    pub kind: FaultKind,
+    pub total: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub per_sec: Option<f64>,
+}
+
+impl FaultDetail {
+    pub fn new(kind: FaultKind, total: u64) -> Self {
+        Self {
+            kind,
+            total,
+            per_sec: None,
+        }
+    }
+}
+
 /// One process.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct ProcessRow {
     pub key: ProcessKey,
     /// Parent pid as the OS reports it (it may since have been recycled; see the tree).
@@ -93,8 +138,14 @@ pub struct ProcessRow {
     pub energy_score: Reading<f32>,
     /// Total CPU time consumed.
     pub cpu_time: Reading<Duration>,
+    /// Absent for older recordings and total-only providers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_split: Option<CpuSplit>,
     /// Start time, Unix milliseconds.
     pub started_unix_ms: Reading<u64>,
+    /// Elapsed wall time at capture, in whole seconds. Older recordings omit it.
+    #[serde(default)]
+    pub uptime_secs: Reading<u64>,
     pub kind: ProcessKind,
     /// "arm64", "x86_64", "x86_64 (Rosetta)", …
     pub arch: Reading<String>,
@@ -102,7 +153,30 @@ pub struct ProcessRow {
     pub priority: Reading<i32>,
     /// Page faults since the process started.
     pub page_faults: Reading<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fault_detail: Option<FaultDetail>,
+    /// Change in the cumulative fault count per elapsed second, captured before replay.
+    #[serde(default, skip_serializing_if = "Reading::is_unavailable")]
+    pub faults_per_sec: Reading<f64>,
+    /// Context switches across all threads since the process started.
+    #[serde(default, skip_serializing_if = "Reading::is_unavailable")]
+    pub context_switches: Reading<u64>,
+    /// Switches per second across consecutive samples of this process.
+    #[serde(default, skip_serializing_if = "Reading::is_unavailable")]
+    pub switches_per_sec: Reading<f64>,
+    /// Interrupt wakeups since launch. Only present for providers that report them.
+    #[serde(default, skip_serializing_if = "Reading::is_unavailable")]
+    pub interrupt_wakeups: Reading<u64>,
+    /// Interrupt wakeups per elapsed second across consecutive samples.
+    #[serde(default, skip_serializing_if = "Reading::is_unavailable")]
+    pub wakeups_per_sec: Reading<f64>,
+    /// CPU package idle wakeups attributed to this task since launch.
+    #[serde(default, skip_serializing_if = "Reading::is_unavailable")]
+    pub idle_wakeups: Reading<u64>,
+    #[serde(default, skip_serializing_if = "Reading::is_unavailable")]
+    pub idle_wakeups_per_sec: Reading<f64>,
     /// When the process was first seen gone (set by [`ProcessTable::merge_exited`]).
+    #[serde(skip)]
     pub exited_at: Option<Instant>,
 }
 
@@ -136,6 +210,13 @@ impl ProcessRow {
         self.net_rx_bps = Reading::Unavailable;
         self.net_tx_bps = Reading::Unavailable;
         self.energy_score = Reading::Unavailable;
+        self.faults_per_sec = Reading::Unavailable;
+        if let Some(detail) = &mut self.fault_detail {
+            detail.per_sec = None;
+        }
+        self.switches_per_sec = Reading::Unavailable;
+        self.wakeups_per_sec = Reading::Unavailable;
+        self.idle_wakeups_per_sec = Reading::Unavailable;
     }
 
     /// Turn this into the retained row of a process that exited at `at`.
@@ -160,10 +241,11 @@ pub struct ProcessGroups<'a> {
 }
 
 /// Every process in one snapshot.
-#[derive(Clone, Default)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Default)]
 pub struct ProcessTable {
     rows: Vec<ProcessRow>,
     /// Built on first lookup; dropped by every mutation.
+    #[serde(skip)]
     index: OnceLock<TableIndex>,
 }
 
@@ -187,6 +269,43 @@ impl ProcessTable {
             rows,
             index: OnceLock::new(),
         }
+    }
+
+    /// Estimate relative demand within this sample. CPU is required. Add
+    /// measured GPU percent and decimal MB/s of disk and network activity
+    /// using the same weights on the demo machine and the native worker.
+    /// A score of 100 identifies the busiest process, never a share of watts.
+    pub fn estimate_energy(mut self) -> Self {
+        let mut peak = 0_f32;
+        for p in &mut self.rows {
+            let score = || {
+                if p.is_exited() {
+                    return None;
+                }
+                let valid = |v: &f64| v.is_finite() && *v >= 0.;
+                let cpu = f64::from(p.cpu_pct.into_value()?);
+                if !valid(&cpu) {
+                    return None;
+                }
+                let optional = |v: Reading<f64>| v.into_value().filter(valid).unwrap_or_default();
+                let weight = cpu
+                    + 0.6 * optional(p.gpu_pct.map(f64::from))
+                    + 0.4 * (optional(p.disk_read_bps) + optional(p.disk_write_bps)) / 1e6
+                    + 0.6 * (optional(p.net_rx_bps) + optional(p.net_tx_bps)) / 1e6;
+                let score = weight as f32;
+                score.is_finite().then_some(score)
+            };
+            p.energy_score = score().into();
+            if let Reading::Value(v) = p.energy_score {
+                peak = peak.max(v);
+            }
+        }
+        if peak > 0. {
+            for p in &mut self.rows {
+                p.energy_score = p.energy_score.map(|v| v / peak * 100.);
+            }
+        }
+        self
     }
 
     /// The rows, in provider order (exited rows appended).
@@ -269,6 +388,40 @@ impl ProcessTable {
         }
     }
 
+    /// Only compare consecutive successful listings. Subtract in integer space
+    /// before converting large cumulative counters to floating point.
+    pub(crate) fn event_rates(&mut self, previous: &Self, elapsed: Duration) {
+        if elapsed.is_zero() {
+            return;
+        }
+        for row in &mut self.rows {
+            let Some(old) = previous
+                .get(&row.key)
+                .filter(|old| !old.is_exited() && !row.is_exited())
+            else {
+                continue;
+            };
+            let rate = |before: Reading<u64>, now: Reading<u64>| {
+                now.into_value()
+                    .zip(before.into_value())
+                    .and_then(|(n, base)| n.checked_sub(base))
+                    .map(|n| n as f64 / elapsed.as_secs_f64())
+                    .into()
+            };
+            row.faults_per_sec = rate(old.page_faults, row.page_faults);
+            if let Some(detail) = &mut row.fault_detail {
+                detail.per_sec = old
+                    .fault_detail
+                    .filter(|old| old.kind == detail.kind)
+                    .and_then(|old| detail.total.checked_sub(old.total))
+                    .map(|delta| delta as f64 / elapsed.as_secs_f64());
+            }
+            row.switches_per_sec = rate(old.context_switches, row.context_switches);
+            row.wakeups_per_sec = rate(old.interrupt_wakeups, row.interrupt_wakeups);
+            row.idle_wakeups_per_sec = rate(old.idle_wakeups, row.idle_wakeups);
+        }
+    }
+
     /// Keep processes that vanished since `previous` as `Exited` rows for `keep_for`.
     ///
     /// Call on the new table with the previous snapshot's (already merged) table. A row in
@@ -325,6 +478,81 @@ mod tests {
             status: ProcessStatus::Running,
             ..ProcessRow::new(ProcessKey::new(pid, start), format!("p{pid}"))
         }
+    }
+
+    #[test]
+    fn fault_rates_reject_counter_resets_missing_values_and_reused_pids() {
+        let process = |pid, start, value| ProcessRow {
+            page_faults: value,
+            interrupt_wakeups: value,
+            idle_wakeups: value,
+            context_switches: value,
+            ..row(pid, start, Reading::Unavailable)
+        };
+        use Reading::{Unavailable, Value};
+        let old = ProcessTable::new((1..=4).map(|pid| process(pid, 1, Value(25))).collect());
+        let mut current = ProcessTable::new(vec![
+            process(1, 1, Value(25)),
+            process(2, 1, Value(24)),
+            process(3, 1, Unavailable),
+            process(4, 2, Value(38)),
+        ]);
+        current.event_rates(&old, Duration::from_secs(2));
+        assert_eq!(current.rows()[0].faults_per_sec, Value(0.));
+        assert!(current
+            .iter()
+            .skip(1)
+            .all(|r| r.faults_per_sec == Unavailable));
+        assert!(current
+            .iter()
+            .all(|p| p.wakeups_per_sec == p.faults_per_sec));
+        assert!(current
+            .iter()
+            .all(|p| p.switches_per_sec == p.faults_per_sec));
+        assert!(current
+            .iter()
+            .all(|p| p.idle_wakeups_per_sec == p.faults_per_sec));
+        let json = serde_json::to_value(&current).unwrap();
+        assert!(json["rows"][2].get("idle_wakeups").is_none());
+        assert!(json["rows"][1].get("idle_wakeups_per_sec").is_none());
+        assert!(json["rows"][1].get("switches_per_sec").is_none());
+        assert!(json["rows"][1].get("faults_per_sec").is_none());
+        let decoded: ProcessTable = serde_json::from_value(json).unwrap();
+        assert_eq!(decoded, current);
+    }
+
+    #[test]
+    fn fault_details_preserve_integer_deltas_and_require_the_same_counter_and_identity() {
+        use FaultKind::{CopyOnWrite, Major};
+        let entry = |pid, stamp, kind, total| ProcessRow {
+            fault_detail: Some(FaultDetail::new(kind, total)),
+            ..row(pid, stamp, Reading::Unavailable)
+        };
+        let old = ProcessTable::new(
+            (1..=5)
+                .map(|pid| entry(pid, 1, Major, u64::MAX - 3))
+                .collect(),
+        );
+        let mut new = ProcessTable::new(vec![
+            entry(1, 1, Major, u64::MAX),
+            entry(2, 1, Major, u64::MAX - 3),
+            entry(3, 1, Major, 1),
+            entry(4, 1, CopyOnWrite, u64::MAX),
+            entry(5, 2, Major, u64::MAX),
+            entry(6, 1, Major, 0),
+        ]);
+        new.event_rates(&old, Duration::from_millis(500));
+        let rates: Vec<_> = new
+            .iter()
+            .map(|p| p.fault_detail.unwrap().per_sec)
+            .collect();
+        assert_eq!(rates, [Some(6.), Some(0.), None, None, None, None]);
+        let decoded: ProcessTable =
+            serde_json::from_slice(&serde_json::to_vec(&new).unwrap()).unwrap();
+        assert_eq!(decoded, new);
+        let mut gone = new.rows()[0].clone();
+        gone.clear_live_measurements();
+        assert_eq!(gone.fault_detail, Some(FaultDetail::new(Major, u64::MAX)));
     }
 
     #[test]

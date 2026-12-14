@@ -7,7 +7,9 @@
 //! or OS cannot provide the metric at all, so the UI may hide it. See PLAN §4.1.
 
 /// A measured value, or why there is none.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+    serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash,
+)]
 pub enum Reading<T> {
     /// The metric was measured.
     Value(T),

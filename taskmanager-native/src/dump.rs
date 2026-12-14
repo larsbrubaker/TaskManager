@@ -127,6 +127,14 @@ pub fn machine_text(info: &MachineInfo) -> String {
         info.networks.len(),
         text(&info.primary_ip)
     );
+    for (i, g) in info.gpus.iter().enumerate() {
+        let _ = writeln!(
+            out,
+            "GPU {i}: {} · cores {}",
+            g.name,
+            reading(&g.cores, u32::to_string)
+        );
+    }
     for disk in &info.disks {
         let _ = writeln!(
             out,
@@ -208,6 +216,20 @@ pub fn summary(s: &Snapshot) -> String {
         bytes(&m.app),
         bytes(&m.committed)
     );
+    if let Some(limit) = m.commit_limit {
+        let _ = writeln!(out, "  commit limit {}", bytes(&limit));
+    }
+    if let Some(peak) = m.commit_peak {
+        let _ = writeln!(out, "  peak commit since boot {}", bytes(&peak));
+    }
+    if let Some(original) = m.compressor_original {
+        let _ = writeln!(
+            out,
+            "Compressor: original {} · occupied {}",
+            bytes(&original),
+            bytes(&m.compressed)
+        );
+    }
     let level = |l: &PressureLevel| format!("{l:?}");
     let _ = writeln!(
         out,
@@ -219,6 +241,76 @@ pub fn summary(s: &Snapshot) -> String {
         reading(&m.page_ins, u64::to_string),
         reading(&m.page_outs, u64::to_string)
     );
+    for (label, counts) in [
+        ("swap in/out", m.swap_pages),
+        ("compress/expand", m.compressor_pages),
+        ("reactivated/purged", m.page_reuse),
+    ] {
+        if let Some([a, b]) = counts {
+            let _ = writeln!(
+                out,
+                "  {label} {}/{} pages since last sample",
+                reading(&a, u64::to_string),
+                reading(&b, u64::to_string)
+            );
+        }
+    }
+    if let Some(count) = m.zero_filled {
+        let _ = writeln!(
+            out,
+            "  zero-filled pages {} since last sample",
+            reading(&count, u64::to_string)
+        );
+    }
+    if let Some(faults) = m.page_faults {
+        use taskmanager_core::telemetry::PageFaults;
+        let (kind, [total, subset]) = match faults {
+            PageFaults::CopyOnWrite(pair) => ("copy-on-write", pair),
+            PageFaults::Major(pair) => ("major", pair),
+        };
+        let _ = writeln!(
+            out,
+            "  page faults {} · {kind} {} since last sample",
+            reading(&total, u64::to_string),
+            reading(&subset, u64::to_string)
+        );
+    }
+    for (i, g) in s.gpus.iter().enumerate() {
+        let _ = write!(
+            out,
+            "GPU {i}: {} · {} {}",
+            pct(&g.util_pct),
+            if g.shared_used.is_some() {
+                "dedicated"
+            } else {
+                "memory in use"
+            },
+            bytes(&g.memory_used)
+        );
+        if let Some(shared) = &g.shared_used {
+            let _ = write!(
+                out,
+                " · capacity {} · shared {}",
+                bytes(&g.memory_total),
+                bytes(shared)
+            );
+            if let Some(limit) = g.shared_limit {
+                let _ = write!(out, " / {}", bytes(&Reading::Value(limit)));
+            }
+        }
+        for (class, value) in &g.queues {
+            let _ = write!(out, " · {} {value:.1}%", class.label());
+        }
+        if let Some(e) = &g.engines {
+            let _ = write!(
+                out,
+                " · renderer {} · tiler {}",
+                pct(&e.renderer_pct),
+                pct(&e.tiler_pct)
+            );
+        }
+        out.push('\n');
+    }
     match s.processes.value() {
         Some(table) => {
             let _ = writeln!(out, "Top 10 processes by CPU (key = pid @ start stamp):");
@@ -273,6 +365,22 @@ pub fn summary(s: &Snapshot) -> String {
             bytes(&n.total_rx),
             bytes(&n.total_tx)
         );
+        if let Some(packets) = &n.packets {
+            let [rx, tx] = packets
+                .per_second
+                .each_ref()
+                .map(|r| reading(r, |v| format!("{v:.2}")));
+            let pair = |values: &[Reading<u64>; 2]| {
+                let [rx, tx] = values.each_ref().map(|r| reading(r, u64::to_string));
+                format!("rx {rx} tx {tx}")
+            };
+            let _ = writeln!(
+                out,
+                "  Packets/s rx {rx} tx {tx} (total {}, errors {})",
+                pair(&packets.totals),
+                pair(&packets.errors)
+            );
+        }
     }
     let _ = writeln!(out, "Sensors ({}):", s.sensors.len());
     for sensor in s.sensors.iter().take(MAX_SENSORS) {
@@ -303,6 +411,13 @@ mod tests {
             kernel_pct: Reading::Unavailable,
         }];
         s.memory.compressed = Reading::Unsupported;
+        s.gpus.push(taskmanager_core::telemetry::GpuSample {
+            memory_used: Reading::Value(3 << 30),
+            memory_total: Reading::Value(8 << 30),
+            shared_used: Some(Reading::Value(0)),
+            shared_limit: Some(16 << 30),
+            ..Default::default()
+        });
         let mut row = ProcessRow::new(ProcessKey::new(42, 123_456), "worker");
         row.cpu_pct = Reading::Value(3.0);
         s.processes = Reading::Value(ProcessTable::new(vec![row]));
@@ -315,6 +430,10 @@ mod tests {
 
         let text = summary(&s);
         assert!(text.contains("Generation 7"), "{text}");
+        assert!(
+            text.contains("dedicated 3.0 GB · capacity 8.0 GB · shared 0 B / 16.0 GB"),
+            "{text}"
+        );
         assert!(text.contains("total 12.5% · kernel Unavailable"), "{text}");
         assert!(text.contains("0:50.0%/Unavailable"), "{text}");
         assert!(text.contains("compressed Unsupported"), "{text}");

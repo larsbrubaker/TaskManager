@@ -14,7 +14,7 @@
 //! +16                     Type i32 (0 unified, 1 instruction, 2 data, 3 trace)
 //! ```
 
-use super::sysfs::CacheTotals;
+use super::sysfs::{CacheSums, CacheTotals};
 
 /// `LOGICAL_PROCESSOR_RELATIONSHIP::RelationCache`.
 const RELATION_CACHE: i32 = 2;
@@ -32,42 +32,83 @@ pub fn parse_logical_processor_caches(buf: &[u8]) -> CacheTotals {
     let read_u32 = |at: usize| -> Option<u32> {
         Some(u32::from_le_bytes(buf.get(at..at + 4)?.try_into().ok()?))
     };
-    let mut totals = CacheTotals::default();
+    let mut sums = CacheSums::new();
     let mut offset = 0usize;
-    while offset
-        .checked_add(8)
-        .is_some_and(|header_end| header_end <= buf.len())
-    {
-        let (Some(relationship), Some(size)) = (read_i32(offset), read_u32(offset + 4)) else {
-            break;
+    while offset < buf.len() {
+        let (Some(RELATION_CACHE), Some(size), Some(&level)) =
+            (read_i32(offset), read_u32(offset + 4), buf.get(offset + 8))
+        else {
+            // Without a level there is no way to know which total is partial.
+            return CacheTotals::default();
         };
         let size = size as usize;
-        let record_end = offset.checked_add(size);
-        if size < 8 || record_end.is_none_or(|end| end > buf.len()) {
+        if size < 9 || level == 0 {
+            return CacheTotals::default();
+        }
+        if size < MIN_CACHE_RECORD || size > buf.len() - offset {
+            sums.invalidate(level);
             break;
         }
-        if relationship == RELATION_CACHE && size >= MIN_CACHE_RECORD {
-            let level = buf[offset + 8];
-            let cache_size = read_u32(offset + 12).unwrap_or(0) as u64;
-            let kind = read_i32(offset + 16).unwrap_or(CACHE_TRACE);
-            let slot = match level {
-                1 => Some(&mut totals.l1),
-                2 => Some(&mut totals.l2),
-                3 => Some(&mut totals.l3),
-                _ => None,
-            };
-            if let Some(slot) = slot.filter(|_| kind != CACHE_TRACE) {
-                *slot = Some(slot.unwrap_or(0) + cache_size);
-            }
+        match read_i32(offset + 16) {
+            Some(CACHE_TRACE) => {}
+            Some(0..=2) => sums.add(level, u64::from(read_u32(offset + 12).unwrap_or(0))),
+            _ => sums.invalidate(level),
         }
         offset += size;
     }
-    totals
+    sums.finish()
+}
+
+/// Count complete RelationProcessorPackage records, not affinity masks.
+/// A package can span multiple processor groups. Reject partial inventories
+/// instead of treating a truncated last package as a smaller machine.
+pub fn processor_packages(mut buf: &[u8], pointer_bytes: usize) -> Option<usize> {
+    let affinity_bytes = match pointer_bytes {
+        4 | 8 => pointer_bytes + 8,
+        _ => return None,
+    };
+    let mut count = 0;
+    while !buf.is_empty() {
+        let header = buf.get(..32)?;
+        let relation = i32::from_le_bytes(header[..4].try_into().ok()?);
+        let size = u32::from_le_bytes(header[4..8].try_into().ok()?) as usize;
+        let groups = u16::from_le_bytes(header[30..32].try_into().ok()?) as usize;
+        if relation != 3 || groups == 0 || size < 32 + groups * affinity_bytes {
+            return None;
+        }
+        buf = buf.get(size..)?;
+        count += 1;
+    }
+    (count > 0).then_some(count)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn package_count_is_independent_of_group_count_and_rejects_partial_data() {
+        for width in [4, 8] {
+            let package = |groups: u16| {
+                let size = 32 + usize::from(groups) * (width + 8);
+                let mut r = vec![0; size];
+                r[..4].copy_from_slice(&3i32.to_le_bytes());
+                r[4..8].copy_from_slice(&(size as u32).to_le_bytes());
+                r[30..32].copy_from_slice(&groups.to_le_bytes());
+                r
+            };
+            let mut data = [package(2), package(1)].concat();
+            assert_eq!(processor_packages(&data, width), Some(2));
+            data.pop();
+            assert_eq!(processor_packages(&data, width), None);
+            let mut invalid = package(1);
+            invalid[30] = 2;
+            assert_eq!(processor_packages(&invalid, width), None);
+            assert_eq!(processor_packages(&package(0), width), None);
+            assert_eq!(processor_packages(&record(1, 4096, 0), width), None);
+            assert_eq!(processor_packages(&[], width), None);
+        }
+    }
 
     /// One cache record as Windows lays it out (48 bytes, like the real thing).
     fn record(level: u8, size: u32, kind: i32) -> Vec<u8> {
@@ -97,6 +138,21 @@ mod tests {
         assert_eq!(totals.l1, Some(2 * (48 + 32) * 1024));
         assert_eq!(totals.l2, Some(2 * 1280 * 1024));
         assert_eq!(totals.l3, Some(24 << 20));
+    }
+
+    #[test]
+    fn truncated_or_empty_last_instance_cannot_leave_a_partial_total() {
+        let prefix = [record(1, 32768, 2), record(2, 4 << 20, 0)].concat();
+        let bad = record(2, 4 << 20, 0);
+        for tail in [&bad[..10], &bad[..47], &record(2, 0, 0)[..]] {
+            let totals = parse_logical_processor_caches(&[&prefix[..], tail].concat());
+            assert_eq!(totals.l2, None);
+            assert_eq!(totals.l1, Some(32768));
+        }
+        assert_eq!(
+            parse_logical_processor_caches(&[&prefix[..], &bad[..8]].concat()),
+            CacheTotals::default()
+        );
     }
 
     #[test]

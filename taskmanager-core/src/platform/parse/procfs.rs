@@ -1,6 +1,6 @@
 //! Parsers for Linux `/proc` text the native Linux platform samples each tick: per-CPU
-//! times (`/proc/stat`), memory composition (`/proc/meminfo`), memory pressure stall
-//! information (`/proc/pressure/memory`) and the system thread count (`/proc/loadavg`).
+//! times (`/proc/stat`), memory composition (`/proc/meminfo`), resource pressure stall
+//! information (`/proc/pressure/*`) and the system thread count (`/proc/loadavg`).
 //!
 //! The native side (`taskmanager-native/src/platform/linux.rs`) reads the files; these
 //! functions are pure so they are tested on every OS from fixture text.
@@ -56,6 +56,9 @@ impl CpuTimes {
 /// The `cpu` lines of `/proc/stat`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProcStatCpus {
+    /// Running and ready threads reported separately from blocked I/O.
+    pub runnable: Option<u32>,
+    pub blocked: Option<u32>,
     /// The aggregate `cpu` line.
     pub total: Option<CpuTimes>,
     /// `cpuN` lines as (N, times), in file order. Offline CPUs have no line.
@@ -69,6 +72,14 @@ pub fn parse_proc_stat_cpus(text: &str) -> ProcStatCpus {
     for line in text.lines() {
         let mut words = line.split_whitespace();
         let Some(label) = words.next() else { continue };
+        if label == "procs_running" {
+            out.runnable = words.next().and_then(|n| n.parse().ok());
+            continue;
+        }
+        if label == "procs_blocked" {
+            out.blocked = words.next().and_then(|n| n.parse().ok());
+            continue;
+        }
         let Some(suffix) = label.strip_prefix("cpu") else {
             continue;
         };
@@ -148,6 +159,7 @@ pub fn parse_psi(text: &str) -> Option<Psi> {
         line.split_whitespace()
             .find_map(|w| w.strip_prefix("avg10="))
             .and_then(|v| v.parse::<f32>().ok())
+            .filter(|v| (0.0..=100.0).contains(v))
     };
     let mut some = None;
     let mut full = None;
@@ -226,13 +238,17 @@ btime 1700000000
     fn meminfo_values_become_bytes() {
         let info = parse_meminfo(
             "MemTotal:       16303428 kB\nCached:          4021464 kB\n\
-             SwapCached:            0 kB\nHugePages_Total:       0\nbogus line\n",
+             SwapCached:            0 kB\nCommitLimit: 100000 kB\nCommitted_AS: 180000 kB\nZswap: 64 kB\nZswapped: 192 kB\nHugePages_Total:       0\nbogus line\n",
         );
         assert_eq!(info.get("MemTotal"), Some(&(16_303_428 * 1024)));
         assert_eq!(info.get("Cached"), Some(&(4_021_464 * 1024)));
         assert_eq!(info.get("SwapCached"), Some(&0));
+        assert_eq!(info.get("CommitLimit"), Some(&(100000 * 1024)));
+        assert_eq!(info.get("Committed_AS"), Some(&(180000 * 1024)));
         assert_eq!(info.get("HugePages_Total"), Some(&0));
-        assert_eq!(info.len(), 4);
+        assert_eq!(info.get("Zswap"), Some(&(64 * 1024)));
+        assert_eq!(info.get("Zswapped"), Some(&(192 * 1024)));
+        assert_eq!(info.len(), 8);
     }
 
     #[test]
@@ -254,6 +270,9 @@ btime 1700000000
         };
         assert_eq!(stalled.level(), PressureLevel::Critical);
         assert_eq!(parse_psi("full avg10=1.0\n"), None);
+        for invalid in ["NaN", "inf", "-0.1", "100.1"] {
+            assert!(parse_psi(&format!("some avg10={invalid}")).is_none());
+        }
     }
 
     #[test]

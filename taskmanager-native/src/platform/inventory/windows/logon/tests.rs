@@ -1,0 +1,98 @@
+//! No test connects to the host scheduler. Fixture objects have only the
+//! properties needed for inventory, approval and readback.
+use super::*;
+const PATH: &str = r"\Studio\Cloud Sync";
+fn read(enabled: bool) -> Report {
+    let desktop = taskmanager_core::platform::parse::reports::windows_startup(
+        "Notes\tMorgan\tNotes.exe\tHKCU\\Run",
+    )
+    .unwrap();
+    let text = format!(
+        "{PATH}\tPC\\Morgan\tC:\\Program Files\\Sync.exe\t{}\t{}\r\nTM-END\r\n",
+        u8::from(enabled),
+        "ab".repeat(32)
+    );
+    merge(desktop, &text).unwrap()
+}
+fn change_request() -> StartupChange {
+    StartupChange {
+        row: read(true).rows[1].clone(),
+        enabled: false,
+        revision: [0xab; 32],
+    }
+}
+#[test]
+fn merge_preserves_sources_and_requires_complete_distinct_entries() {
+    let r = read(true);
+    assert_eq!(
+        r.startup_sources.unwrap(),
+        [StartupSource::Registry, StartupSource::LogonTask]
+    );
+    assert_eq!(r.rows[1][0], "Cloud Sync");
+    assert_eq!(r.startup.len(), 1);
+    let line = format!("{PATH}\tPC\\Morgan\tSync.exe\t1\t{}\n", "ab".repeat(32));
+    for bad in [
+        line.clone(),
+        format!("{line}{line}TM-END"),
+        format!("{}TM-END", line.replace(PATH, "HKCU\\Run")),
+        format!("{}TM-END", line.replace("abab", "xxxx")),
+        format!("{}TM-END", line.replace("\t1\t", "\t?\t")),
+    ] {
+        assert!(merge(Report::default(), &bad).is_err());
+    }
+}
+#[test]
+fn stale_choices_never_reach_the_scheduler_and_success_requires_readback() {
+    let mut old = change_request();
+    old.revision = [1; 32];
+    assert!(apply(old, || Ok(read(true)), |_| panic!()).is_err());
+    assert!(apply(change_request(), || Ok(read(false)), |_| panic!()).is_err());
+    let mut mismatch = read(true);
+    mismatch.startup_sources.as_mut().unwrap()[1] = StartupSource::Registry;
+    assert!(apply(change_request(), || Ok(mismatch.clone()), |_| panic!()).is_err());
+    let mut replies = [Ok(read(true)), Err("unavailable".into())].into_iter();
+    assert_eq!(
+        apply(change_request(), || replies.next().unwrap(), |_| Ok(()))
+            .err()
+            .as_deref(),
+        Some(UNCERTAIN)
+    );
+    assert!(apply(change_request(), || Ok(read(true)), |_| Ok(())).is_err());
+    assert!(apply(
+        change_request(),
+        || Ok(read(true)),
+        |_| Err("denied".into())
+    )
+    .is_err());
+    let mut answers = [read(true), read(false)].into_iter();
+    let r = apply(
+        change_request(),
+        || Ok(answers.next().unwrap()),
+        |change| {
+            assert_eq!(change.row[3], PATH);
+            assert!(!change.enabled);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(!r.startup[PATH].enabled);
+}
+#[test]
+fn scheduler_fixture_exercises_policy_before_switching() {
+    let Some(shell) = super::super::test_shell() else {
+        return;
+    };
+    let code = include_str!("tasks.ps1").to_owned() + "\n" + include_str!("fixture.ps1");
+    let out = std::process::Command::new(shell)
+        .args(["-NoProfile", "-NonInteractive", "-Command", &code])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report = merge(Report::default(), &String::from_utf8(out.stdout).unwrap()).unwrap();
+    assert_eq!(report.rows.len(), 1);
+    assert!(!report.startup[PATH].enabled);
+}

@@ -34,7 +34,7 @@ use taskmanager_core::telemetry::{
 use taskmanager_core::{ActionError, ProcessKey, Reading};
 
 use super::os_api::{Identity, KernelSplit, StampError, ThreadInfo};
-use super::rates::delta_between;
+use super::paging::Pair;
 use super::unix;
 pub use super::unix::{process_cpu_time, sysinfo_uid};
 
@@ -232,11 +232,17 @@ pub fn end_verified(key: ProcessKey, force: bool) -> Result<(), ActionError> {
     unix::signal(key.pid.0, force)
 }
 
-/// Whether process `pid`'s disk I/O counters are readable: sysinfo's macOS I/O counters come with the task info it reads; processes it may not
-/// inspect are already blanked through `ZERO_USAGE_MEANS_DENIED`.
-pub fn disk_io_readable(_pid: u32) -> bool {
-    true
-}
+mod cache;
+mod cpu;
+pub(super) mod link;
+pub(super) mod registry;
+pub(super) mod residency;
+#[cfg(test)]
+mod reuse;
+pub(super) mod smc;
+pub(super) mod storage;
+mod task;
+pub(crate) use self::task::sample_task;
 
 /// Whether `mount` is the volume macOS boots from.
 pub fn is_system_mount(mount: &std::path::Path) -> bool {
@@ -338,7 +344,12 @@ fn cpu_ticks(host: libc::mach_port_t) -> Result<Vec<[u32; 4]>, String> {
 pub struct MemoryExtras {
     host: PortRight,
     page_size: Option<u64>,
-    previous_pages: Option<(u64, u64)>,
+    pages: Pair,
+    swap: Pair,
+    compression: Pair,
+    faults: Pair,
+    reuse: Pair,
+    zero_filled: Option<u64>,
 }
 
 impl MemoryExtras {
@@ -346,7 +357,12 @@ impl MemoryExtras {
         Self {
             host: PortRight::host(),
             page_size: sysctl_u64("hw.pagesize"),
-            previous_pages: None,
+            pages: Pair::default(),
+            swap: Pair::default(),
+            compression: Pair::default(),
+            faults: Pair::default(),
+            reuse: Pair::default(),
+            zero_filled: None,
         }
     }
 
@@ -367,24 +383,89 @@ impl MemoryExtras {
             memory.pressure_pct = Reading::Value((100 - free_pct) as f32);
         }
         let page = self.page_size.ok_or("hw.pagesize unreadable")?;
-        let stats = vm_statistics(self.host.port())?;
+        let stats = vm_statistics(self.host.port()).inspect_err(|_| {
+            self.pages = Pair::default();
+            self.swap = Pair::default();
+            self.compression = Pair::default();
+            self.faults = Pair::default();
+            self.reuse = Pair::default();
+            self.zero_filled = None;
+        })?;
         let pages = |count: u32| Reading::Value(u64::from(count) * page);
+        // Mach includes speculative pages in free_count. Split them as vm_stat does.
+        memory.free_pages = Some(taskmanager_core::telemetry::FreePages {
+            free: stats
+                .free_count
+                .checked_sub(stats.speculative_count)
+                .map(pages)
+                .unwrap_or_default(),
+            speculative: pages(stats.speculative_count),
+        });
+        memory.page_lists = Some(taskmanager_core::telemetry::PageLists {
+            active: pages(stats.active_count),
+            inactive: pages(stats.inactive_count),
+        });
         memory.wired = pages(stats.wire_count);
         memory.compressed = pages(stats.compressor_page_count);
+        memory.compressor_original = Some(
+            stats
+                .total_uncompressed_pages_in_compressor
+                .checked_mul(page)
+                .into(),
+        );
+        memory.backing = Some(taskmanager_core::telemetry::PageBacking {
+            anonymous: pages(stats.internal_page_count),
+            file_backed: pages(stats.external_page_count),
+        });
+        memory.purgeable = Some(pages(stats.purgeable_count));
         memory.cached = pages(
             stats
                 .external_page_count
                 .saturating_add(stats.purgeable_count),
         );
-        memory.app = pages(
-            stats
-                .internal_page_count
-                .saturating_sub(stats.purgeable_count),
+        // Match the RAM definitions used by sysinfo, but take all terms
+        // from this sample. Mach's free count already includes speculative pages.
+        let app = stats
+            .internal_page_count
+            .saturating_sub(stats.purgeable_count);
+        memory.app = pages(app);
+        let used = [app, stats.wire_count, stats.compressor_page_count]
+            .map(u64::from)
+            .into_iter()
+            .sum::<u64>();
+        memory.used = memory
+            .total
+            .and_then(|total| used.checked_mul(page).map(|n| n.min(total)).into());
+        memory.available = [stats.active_count, stats.inactive_count, stats.free_count]
+            .map(u64::from)
+            .into_iter()
+            .sum::<u64>()
+            .checked_mul(page)
+            .into();
+        [memory.page_ins, memory.page_outs] = self
+            .pages
+            .sample([Some(stats.pageins), Some(stats.pageouts)]);
+        memory.swap_pages = Some(
+            self.swap
+                .sample([Some(stats.swapins), Some(stats.swapouts)]),
         );
-        let (ins, outs) = (stats.pageins, stats.pageouts);
-        let previous = self.previous_pages.replace((ins, outs));
-        memory.page_ins = delta_between(previous.map(|p| p.0), ins);
-        memory.page_outs = delta_between(previous.map(|p| p.1), outs);
+        memory.page_faults = Some(taskmanager_core::telemetry::PageFaults::CopyOnWrite(
+            self.faults
+                .sample([Some(stats.faults), Some(stats.cow_faults)]),
+        ));
+        let filled = stats.zero_fill_count;
+        memory.zero_filled = Some(super::rates::delta_between(
+            self.zero_filled.replace(filled),
+            filled,
+        ));
+        memory.page_reuse = Some(
+            self.reuse
+                .sample([Some(stats.reactivations), Some(stats.purges)]),
+        );
+        memory.compressor_pages = Some(
+            self.compression
+                .sample([Some(stats.compressions), Some(stats.decompressions)]),
+        );
         Ok(())
     }
 }
@@ -404,6 +485,15 @@ fn vm_statistics(host: libc::mach_port_t) -> Result<libc::vm_statistics64, Strin
     };
     if kr != libc::KERN_SUCCESS {
         return Err(format!("host_statistics64 failed ({kr})"));
+    }
+    // Rev 1 ends with total_uncompressed_pages_in_compressor. Older replies
+    // lack the activity counters and would otherwise appear permanently idle.
+    let required = std::mem::offset_of!(
+        libc::vm_statistics64,
+        total_uncompressed_pages_in_compressor
+    ) + size_of::<u64>();
+    if count as usize * size_of::<libc::integer_t>() < required {
+        return Err("incomplete VM statistics".into());
     }
     // SAFETY: zero-initialised plain data, (partly) overwritten by the kernel.
     Ok(unsafe { stats.assume_init() })
@@ -478,13 +568,14 @@ pub fn machine_extras(info: &mut MachineInfo) {
     // sysinfo names the kernel ("Darwin"); the product is macOS.
     info.os_name = Reading::Value("macOS".into());
     info.cpu.core_classes = core_classes(info.cpu.logical_cores);
-    let (l1, l2, l3) = cache_totals();
-    info.cpu.l1 = l1;
-    info.cpu.l2 = l2;
-    info.cpu.l3 = l3;
-    info.cpu.is_vm =
-        sysctl_u64("kern.hv_vmm_present").map_or(Reading::Unavailable, |v| Reading::Value(v != 0));
+    cache::inventory(&mut info.cpu, sysctl_u64, sysctl_string);
+    cpu::inventory(&mut info.cpu);
     refine_networks(&mut info.networks, &hardware_ports());
+    for net in &mut info.networks {
+        if matches!(net.kind, NetKind::WiFi | NetKind::Ethernet) {
+            net.link_speed_bps = link::speed(&net.id).into();
+        }
+    }
 }
 
 /// Core classes from `hw.perflevelN` (level 0 is the fastest). Assumes the kernel numbers
@@ -517,42 +608,6 @@ fn core_classes(logical: usize) -> Vec<CoreClass> {
     } else {
         Vec::new()
     }
-}
-
-/// Total L1 (data + instruction), L2 and L3 bytes across the package.
-fn cache_totals() -> (Reading<u64>, Reading<u64>, Reading<u64>) {
-    let read = |name: &str| sysctl_u64(name).filter(|v| *v > 0);
-    let levels = read("hw.nperflevels").unwrap_or(0);
-    if levels > 0 {
-        let (mut l1, mut l2) = (0u64, 0u64);
-        for level in 0..levels {
-            let key = |field: &str| read(&format!("hw.perflevel{level}.{field}"));
-            let cores = key("physicalcpu").unwrap_or(0);
-            let logical = key("logicalcpu").unwrap_or(0);
-            l1 += (key("l1dcachesize").unwrap_or(0) + key("l1icachesize").unwrap_or(0)) * cores;
-            if let (Some(size), Some(per)) = (key("l2cachesize"), key("cpusperl2")) {
-                l2 += size * logical.div_ceil(per);
-            }
-        }
-        let l3 = read("hw.l3cachesize");
-        let value = |v: u64| {
-            if v > 0 {
-                Reading::Value(v)
-            } else {
-                Reading::Unavailable
-            }
-        };
-        return (value(l1), value(l2), l3.into());
-    }
-    // Intel Macs: per-core L1/L2, one shared L3 per package.
-    let cores = read("hw.physicalcpu");
-    let l1 = match (read("hw.l1dcachesize"), read("hw.l1icachesize"), cores) {
-        (Some(d), Some(i), Some(c)) => Some((d + i) * c),
-        _ => None,
-    };
-    let l2 = read("hw.l2cachesize").zip(cores).map(|(s, c)| s * c);
-    let l3 = read("hw.l3cachesize").map(|s| s * read("hw.packages").unwrap_or(1));
-    (l1.into(), l2.into(), l3.into())
 }
 
 /// `networksetup -listallhardwareports`, or nothing if it cannot run.
@@ -681,6 +736,7 @@ mod tests {
             let mut sample = MemorySample::default();
             assert!(memory.fill(&mut sample).is_ok());
             assert!(sample.wired.is_value());
+            assert!(sample.compressor_original.is_some_and(|n| n.is_value()));
             assert!(Threads::new().sample().is_ok_and(|t| t.total.is_value()));
         }
     }

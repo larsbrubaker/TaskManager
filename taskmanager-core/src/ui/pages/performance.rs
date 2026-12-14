@@ -1,0 +1,604 @@
+//! A persistent device list with live thumbnails and a detail pane. The two
+//! scroll views outlive the sampling rebuilds, keeping the user's position.
+
+mod cards;
+pub(super) mod cpu;
+pub(super) mod demand;
+mod energy;
+pub(super) mod gpu;
+mod header;
+pub(super) mod load;
+pub(super) mod memory;
+mod neural;
+pub(super) mod paging;
+mod stats;
+mod thermals;
+pub(super) mod transfer;
+use super::{
+    devices::{devices, Device},
+    *,
+};
+use crate::state::CpuMode as Mode;
+use crate::telemetry::CpuInfo;
+use crate::ui::instruments::{Display, LinkedCursor, TraceGraph};
+use crate::{SeriesId as Id, TelemetryState};
+use agg_gui::{LabelAlign, Rebuilder, ScrollView, SizedBox};
+use std::{cell::Cell, rc::Rc};
+
+pub(in crate::ui::pages) struct DevicePlot {
+    pub title: &'static str,
+    pub name: &'static str,
+    pub channel: Channel,
+    pub graph: TraceGraph,
+    pub reading: String,
+}
+
+pub fn build(state: &AppState, fonts: &Fonts) -> View {
+    use cards::STEP;
+    let slide = Rc::new(std::cell::RefCell::new(navigation::Slide::default()));
+    let viewport = slide.clone();
+    let list = live(state, fonts, false, move |state, data, fonts, all| {
+        let device = state.device();
+        let active = all.iter().position(|d| d.id == device).unwrap_or_default();
+        let rows = all
+            .iter()
+            .enumerate()
+            .map(|(i, d)| cards::device_row(state, data, fonts, d, i, slide.clone()))
+            .collect();
+        navigation::list(
+            rows,
+            active,
+            navigation::RowStyle::Device(STEP),
+            slide.clone(),
+            state.settings().motion,
+            "device-marker",
+        )
+    });
+    let (key, state, fonts) = (state.clone(), state.clone(), fonts.clone());
+    let mounted = Cell::new(false);
+    let right = Rebuilder::new(
+        move || key.device_version(),
+        move || {
+            let views = cpu::Views::default();
+            let cursor = LinkedCursor::default();
+            let ranking = energy::Rankings::new(&state);
+            // Keep the newest sample and its hover target clear of the thumb.
+            let content = Box::new(
+                vertical_scroll(live(
+                    &state,
+                    &fonts,
+                    true,
+                    move |state, data, fonts, all| {
+                        detail(state, data, fonts, all, &ranking, &views, &cursor)
+                    },
+                ))
+                .with_bar_visibility(agg_gui::ScrollBarVisibility::AlwaysVisible),
+            ) as View;
+            // Only navigation replaces this wrapper. A live sample cannot
+            // restart the fade or steal the user's scroll position.
+            if !mounted.replace(true) {
+                return content;
+            }
+            let mode = state.settings().motion;
+            let prefs = state.clone();
+            let fade = std::cell::RefCell::new(
+                crate::ui::instruments::transition::Transition::navigation(0.56, 1., mode),
+            );
+            Box::new(
+                agg_gui::widgets::Opacity::from_fn(
+                    move || {
+                        if prefs.settings().motion == crate::settings::Motion::Off {
+                            1.
+                        } else {
+                            fade.borrow_mut().tick()
+                        }
+                    },
+                    content,
+                )
+                .with_h_anchor(HAnchor::STRETCH)
+                .with_v_anchor(VAnchor::STRETCH),
+            )
+        },
+    )
+    .with_h_anchor(HAnchor::STRETCH)
+    .with_v_anchor(VAnchor::STRETCH);
+    Box::new(
+        row()
+            .with_padding(12.)
+            .with_gap(16.)
+            .with_v_anchor(VAnchor::STRETCH)
+            .add(Box::new(
+                SizedBox::new()
+                    .with_width(218.)
+                    .with_v_anchor(VAnchor::STRETCH)
+                    .with_child(navigation::scrolling(list, viewport, STEP)),
+            ))
+            .add_flex(Box::new(right), 1.),
+    )
+}
+
+fn selected<'a>(state: &AppState, all: &'a [Device]) -> &'a Device {
+    let id = state.device();
+    all.iter().find(|d| d.id == id).unwrap_or(&all[0])
+}
+
+pub(super) fn scroll(child: View) -> View {
+    Box::new(vertical_scroll(child))
+}
+
+fn vertical_scroll(child: View) -> ScrollView {
+    ScrollView::new(child)
+        .horizontal(false)
+        .vertical(true)
+        .with_h_anchor(HAnchor::STRETCH)
+        .with_v_anchor(VAnchor::STRETCH)
+}
+
+fn live(
+    state: &AppState,
+    fonts: &Fonts,
+    detail_pane: bool,
+    render: impl Fn(&AppState, &TelemetryState, &Fonts, &[Device]) -> View + 'static,
+) -> View {
+    let (key, state, fonts) = (state.clone(), state.clone(), fonts.clone());
+    Box::new(
+        Rebuilder::new(
+            revision_of(move || {
+                let height = if detail_pane
+                    && matches!(
+                        key.device(),
+                        Id::DiskRead(_) | Id::NetRx(_) | Id::MemoryUsed
+                    ) {
+                    agg_gui::widget::current_viewport().height.round() as u64
+                } else {
+                    0
+                };
+                (
+                    key.device_version(),
+                    key.settings_version(),
+                    (detail_pane && key.device() == Id::CpuTotal).then(|| {
+                        let mode = key.cpu_mode().get();
+                        (
+                            mode,
+                            (mode == Mode::Logical).then(|| cpu::column_limit(&key)),
+                        )
+                    }),
+                    key.telemetry().map(|t| t.generation()),
+                    height,
+                )
+            }),
+            move || {
+                if let Some(data) = state.telemetry() {
+                    if let Some(s) = data.latest() {
+                        return render(&state, &data, &fonts, &devices(&data, s, state.settings()));
+                    }
+                }
+                Box::new(label(&fonts, fonts.tr("Waiting for data…"), 14.))
+            },
+        )
+        .with_h_anchor(HAnchor::STRETCH),
+    )
+}
+
+fn line(fonts: &Fonts, text: &str, size: f64, color: Color) -> View {
+    Box::new(
+        label(fonts, text, size)
+            .with_color(color)
+            .with_h_anchor(HAnchor::STRETCH)
+            .with_ellipsis_if_clipped(true)
+            .with_tooltip(text),
+    )
+}
+pub(super) fn fixed(height: f64, child: View) -> View {
+    Box::new(
+        SizedBox::new()
+            .with_height(height)
+            .with_h_anchor(HAnchor::STRETCH)
+            .with_child(child),
+    )
+}
+
+fn device_name<'a>(fonts: &Fonts, d: &'a Device) -> &'a str {
+    match d.id {
+        Id::MemoryUsed | Id::SystemPower | Id::Hotspot | Id::Sensor(_) => fonts.tr(&d.name),
+        _ => &d.name,
+    }
+}
+fn device_subtitle<'a>(fonts: &Fonts, d: &'a Device) -> &'a str {
+    match d.id {
+        Id::CpuTotal | Id::MemoryUsed | Id::SystemPower | Id::Hotspot | Id::Sensor(_) => {
+            fonts.tr(&d.subtitle)
+        }
+        Id::DiskRead(_) if d.subtitle == "Virtual disk" => fonts.tr(&d.subtitle),
+        _ => &d.subtitle,
+    }
+}
+
+// A peak across two directions requires both samples. When only one
+// arrives, identify it explicitly and leave the other direction empty.
+fn device_value(fonts: &Fonts, d: &Device, compact: bool) -> String {
+    if let Some([rx, tx]) = d.link {
+        if rx.level.is_value() != tx.level.is_value() {
+            let (name, rate) = &d.stats[usize::from(tx.level.is_value())];
+            return if compact {
+                rate.clone()
+            } else {
+                format!("{} · {rate}", fonts.tr(name))
+            };
+        }
+    }
+    fonts.tr(&d.value).to_owned()
+}
+
+fn detail(
+    state: &AppState,
+    data: &TelemetryState,
+    fonts: &Fonts,
+    all: &[Device],
+    ranking: &Rc<energy::Rankings>,
+    views: &cpu::Views,
+    cursor: &LinkedCursor,
+) -> View {
+    let d = selected(state, all);
+    let mut body = FlexColumn::new()
+        .with_h_anchor(HAnchor::STRETCH)
+        .with_gap(if d.id == Id::MemoryUsed { 8. } else { 10. })
+        .with_padding(6.);
+    let heading = header::title(fonts, state.settings(), d);
+    if d.id == Id::SystemPower {
+        return energy::detail(body.add(heading), state, data, fonts, d, ranking, cursor);
+    }
+    body = body.add(heading);
+    // The two directional meters already show utilization. A third bar
+    // would measure the same traffic against the adaptive chart scale.
+    if d.link.is_none() {
+        body = body.add(Box::new(
+            Display::meter(d.channel, d.level, false)
+                .with_sample_transition(
+                    d.previous_level(data),
+                    state.settings().motion,
+                    data.sampled_at,
+                )
+                .with_name("performance-meter")
+                .with_tooltip(d.meter_scale(fonts)),
+        ));
+    }
+    if matches!(&d.id, Id::Hotspot | Id::Sensor(_)) {
+        return thermals::detail(body, state, data, fonts, d, all);
+    }
+    let cpu = d.id == Id::CpuTotal;
+    let selection = state.cpu_mode();
+    let classes = &data.machine().cpu.core_classes;
+
+    let mut subtitle = header::flow();
+    if d.id != Id::MemoryUsed {
+        let text = device_subtitle(fonts, d);
+        // GPU name and time range both stretch. Each must fit half of
+        // the row before they can share it.
+        let minimum = if matches!(d.id, Id::GpuUtil(_)) {
+            header::WINDOW_WIDTH
+        } else if cpu {
+            74.
+        } else {
+            178.
+        };
+        subtitle.add_child(Box::new(
+            label(fonts, text, 15.)
+                .with_min_size(agg_gui::Size::new(minimum, 0.))
+                .with_h_anchor(HAnchor::STRETCH)
+                .with_name("performance-subtitle")
+                .with_tooltip(text)
+                .with_ellipsis_if_clipped(true),
+        ));
+    }
+    if cpu {
+        let nodes = data.machine().cpu.numa_count();
+        if (selection.get() == Mode::Classes && classes.len() < 2)
+            || (selection.get() == Mode::Numa && nodes < 2)
+        {
+            selection.set(Mode::Overall);
+        }
+        subtitle.add_child(cpu::controls(
+            fonts,
+            selection.clone(),
+            classes.len() > 1,
+            nodes > 1,
+            views.tabs.clone(),
+            state.settings().motion,
+        ));
+    }
+    let destination = match &d.id {
+        Id::DiskRead(_) => Some(("Disk Space", "storage-details", crate::Page::DiskSpace)),
+        Id::NetRx(_) => Some((
+            "Connections",
+            "connection-details",
+            crate::Page::Connections,
+        )),
+        _ => None,
+    };
+    if let Some((title, id, page)) = destination {
+        let open = state.clone();
+        subtitle.add_child(Box::new(
+            agg_gui::Button::new(fonts.tr(title), fonts.ui.clone())
+                .with_subtle()
+                .with_outlined()
+                .with_name(id)
+                .on_click(move || open.set_page(page)),
+        ));
+    }
+    if matches!(d.id, Id::GpuUtil(_)) {
+        subtitle.add_child(header::window(fonts, d, state.settings(), "gpu-window"));
+    }
+    let subtitle: View = if d.id == Id::MemoryUsed {
+        memory::header(d, fonts, &data.machine().memory, state.settings())
+    } else {
+        Box::new(subtitle)
+    };
+    body = body.add(subtitle);
+    if matches!(d.id, Id::DiskRead(_) | Id::NetRx(_)) {
+        body = body.add(transfer::charts(data, fonts, state.settings(), d, cursor));
+    } else if let Id::GpuUtil(id) = &d.id {
+        let engines = gpu_engines(state, data, fonts, id, cursor);
+        let height = match engines.len() {
+            0 => 286.,
+            1 => 204.,
+            _ => 154.,
+        };
+        body = body.add(gpu::overview(
+            data,
+            fonts,
+            state.settings(),
+            d,
+            id,
+            cursor,
+            height,
+        ));
+        for row in engines {
+            body = body.add(row);
+        }
+    } else if cpu {
+        body = body.add(views.panel(state, data, fonts, d, cursor));
+    } else if d.id == Id::MemoryUsed {
+        let style = state.settings();
+        let activity = paging::charts(data, fonts, style, cursor);
+        let height = memory::plot_height(data, activity.as_ref().map_or(0, |(_, rows)| *rows));
+        let graph = d
+            .graph(data, style)
+            .inspect(fonts, &data.timeline, data.history().get(&d.id))
+            .link_cursor(cursor, 0, None, None)
+            .with_name("memory-plot");
+        body = body.add(fixed(height, Box::new(graph)));
+        if let Some(summary) = memory::summary(d, fonts, style) {
+            body = body.add(summary);
+        }
+        if let Some((activity, _)) = activity {
+            body = body.add(activity);
+        }
+        if let Some(plot) = pressure::chart(data, fonts, style, cursor) {
+            body = body.add(plot);
+        }
+        for comparison in memory::Comparison::ALL {
+            if let Some(plot) = comparison.chart(data, fonts, style, cursor) {
+                body = body.add(plot);
+            }
+        }
+    } else {
+        let mut legend = header::flow();
+        for (_, c, name) in &d.traces {
+            legend.add_child(Box::new(
+                label(fonts, fonts.tr(name), 13.)
+                    .with_margin(agg_gui::Insets::symmetric(4., 0.))
+                    .with_color(ink(*c)),
+            ));
+        }
+        legend.add_child(header::window(
+            fonts,
+            d,
+            state.settings(),
+            "performance-window",
+        ));
+        body = body.add(Box::new(legend));
+        let graph = if matches!(d.id, Id::NpuActive(_)) {
+            d.npu_graph(data, state.settings(), fonts, cursor)
+                .with_name("npu-active-plot")
+        } else {
+            d.graph(data, state.settings())
+        };
+        let neural = matches!(d.id, Id::NpuActive(_))
+            .then(|| neural::power(data, fonts, state.settings(), cursor))
+            .flatten();
+        if let Some(plot) = neural {
+            body = body
+                .add(fixed(160., Box::new(graph.percent_above_counts(fonts))))
+                .add(plot);
+        } else {
+            body = body.add(fixed(262., Box::new(graph)));
+        }
+    }
+    let stats = if matches!(d.id, Id::DiskRead(_) | Id::NetRx(_)) {
+        &d.stats[2..]
+    } else {
+        d.stats.as_slice()
+    };
+    if let Some([rx, tx]) = d.link {
+        use crate::fonts::fa;
+        let mut meters = agg_gui::widgets::WeightedWrapRow::new(254., 63., 7.);
+        // The two transfer rates move into the capacity meters.
+        let rates = &d.stats[..2];
+        for ((name, rate), (arrow, id, direction, channel)) in rates.iter().zip([
+            (fa::ARROW_DOWN, "link-receive", rx, Channel::Network),
+            (fa::ARROW_UP, "link-send", tx, Channel::Thermals),
+        ]) {
+            let speed = crate::format::format_link_speed(direction.speed);
+            let usage = super::devices::link_percent(direction.level);
+            let value = format!("{speed}  ·  {}", fonts.tr(&usage));
+            let caption = if direction.level.is_value() {
+                fonts.tr(rate)
+            } else {
+                // The right side already describes the missing reading.
+                fonts.tr(name)
+            };
+            let title = row()
+                .with_gap(6.)
+                .add(Box::new(
+                    label(fonts, arrow.to_string(), 12.)
+                        .with_color(ink(channel))
+                        .with_tooltip(fonts.tr(name)),
+                ))
+                .add_flex(
+                    Box::new(
+                        label(fonts, caption, 13.)
+                            .with_name(format!("{id}-rate"))
+                            .with_h_anchor(HAnchor::STRETCH)
+                            .with_ellipsis_if_clipped(true)
+                            .with_tooltip(caption),
+                    ),
+                    1.,
+                )
+                .add(Box::new(
+                    readout(fonts, state.settings(), value, 13.)
+                        .with_color(ink(channel))
+                        .with_name(id),
+                ));
+            let bar = Display::meter(channel, direction.level, false).with_sample_transition(
+                direction.previous,
+                state.settings().motion,
+                data.sampled_at,
+            );
+            meters.push(
+                card(
+                    column()
+                        .with_gap(5.)
+                        .add(Box::new(title))
+                        .add(Box::new(bar)),
+                ),
+                1.,
+            );
+        }
+        body = body.add(Box::new(meters));
+    }
+    stats::grid(body, state, data, fonts, d, stats)
+}
+
+pub(super) struct EnginePlot<'a> {
+    pub history: &'a crate::History,
+    pub title: &'static str,
+    pub widget: String,
+    pub channel: Channel,
+    pub media: bool,
+}
+
+// Keep each observed engine in place through gaps in the driver readings.
+pub(super) fn engine_series<'a>(data: &'a TelemetryState, id: &str) -> Vec<EnginePlot<'a>> {
+    use crate::telemetry::EngineClass;
+    let mut plots = Vec::new();
+    for key in data.history().ids() {
+        let (title, widget, ch) = match key {
+            Id::GpuRenderer(g) if g == id => ("Renderer", "gpu-renderer".into(), Channel::Gpu),
+            Id::GpuTiler(g) if g == id => ("Tiler", "gpu-tiler".into(), Channel::Npu),
+            Id::GpuQueue(g, kind) if g == id => (
+                kind.label(),
+                format!("gpu-{kind:?}"),
+                match kind {
+                    EngineClass::Graphics => Channel::Gpu,
+                    EngineClass::Compute => Channel::Npu,
+                    EngineClass::Copy => Channel::Disk,
+                    EngineClass::Decode => Channel::Network,
+                    EngineClass::Encode => Channel::Cpu,
+                    EngineClass::Video => Channel::Memory,
+                    EngineClass::Other => Channel::Energy,
+                },
+            ),
+            _ => continue,
+        };
+        if let Some(history) = data.history().get(key) {
+            plots.push(EnginePlot {
+                history,
+                title,
+                widget,
+                channel: ch,
+                media: matches!(key,Id::GpuQueue(_,kind) if kind.is_media()),
+            });
+        }
+    }
+    plots
+}
+
+fn gpu_engines(
+    state: &AppState,
+    data: &TelemetryState,
+    fonts: &Fonts,
+    id: &str,
+    cursor: &LinkedCursor,
+) -> Vec<View> {
+    let plots = engine_series(data, id);
+    let mut panel = 3;
+    plots
+        .chunks(2)
+        .map(|pair| {
+            let height = if plots.len() > 2 { 100. } else { 128. };
+            let mut charts = agg_gui::widgets::WeightedWrapRow::new(238., height, 10.);
+            for &EnginePlot {
+                history,
+                title,
+                ref widget,
+                channel: ch,
+                ..
+            } in pair
+            {
+                let value = percent(history.latest().unwrap_or_default());
+                let heading = row()
+                    .add_flex(
+                        Box::new(
+                            label(fonts, fonts.tr(title), 14.)
+                                .with_name(format!("{widget}-caption"))
+                                .with_h_anchor(HAnchor::STRETCH)
+                                .with_ellipsis_if_clipped(true)
+                                .with_tooltip(fonts.tr(title)),
+                        ),
+                        1.,
+                    )
+                    .add(Box::new(
+                        readout(fonts, state.settings(), fonts.tr(&value), 14.)
+                            .with_color(ink(ch))
+                            .with_name(widget.as_str()),
+                    ));
+                let graph = TraceGraph::new(ch)
+                    .styled(state.settings())
+                    .sampled(data.sampled_at)
+                    .with_trace(ch, Some(history), 100.)
+                    .inspect(fonts, &data.timeline, Some(history))
+                    .link_cursor(cursor, panel, Some(Box::new(percent)), None)
+                    .with_name(format!("{widget}-plot"));
+                panel += 1;
+                charts.push(
+                    Box::new(
+                        column()
+                            .with_gap(5.)
+                            .add(Box::new(heading))
+                            .add_flex(Box::new(graph), 1.),
+                    ),
+                    1.,
+                );
+            }
+            Box::new(charts) as View
+        })
+        .collect()
+}
+
+/// Stable IDs and screenshot names for every device the user can select.
+pub fn device_choices(state: &AppState) -> Vec<(crate::SeriesId, String)> {
+    let Some(data) = state.telemetry() else {
+        return vec![];
+    };
+    let Some(snapshot) = data.latest() else {
+        return vec![];
+    };
+    devices(&data, snapshot, state.settings())
+        .into_iter()
+        .map(|d| {
+            let key = d.key();
+            (d.id, key)
+        })
+        .collect()
+}

@@ -1,0 +1,201 @@
+//! Apply preferences synchronously and persist only deliberate edits.
+//! Loading a profile or supplying a launch override never writes to storage.
+use super::*;
+use crate::settings::{Motion, Settings, SettingsStore};
+#[derive(Default)]
+pub(super) struct Preferences {
+    current: Cell<Settings>,
+    system_motion: Cell<Motion>,
+    store: RefCell<Option<Box<dyn SettingsStore>>>,
+    notice: RefCell<Option<(&'static str, String)>>,
+    desktop_notice: RefCell<Option<String>>,
+    version: Cell<u64>,
+    pid: Cell<Option<crate::Pid>>,
+    pinned_theme: Cell<Option<crate::ThemeChoice>>,
+    desktop: Cell<bool>,
+    quit_requested: Cell<bool>,
+    window: Rc<Cell<bool>>,
+    title: Rc<RefCell<String>>,
+}
+
+impl AppState {
+    pub(crate) fn appearance_version(&self) -> u64 {
+        (self.theme_version() << 1) | self.settings().language as u64
+    }
+    pub(crate) fn settings_title(&self) -> Rc<RefCell<String>> {
+        let title = self.inner.preferences.title.clone();
+        *title.borrow_mut() = self.settings().language.text("Settings").to_owned();
+        title
+    }
+    pub(crate) fn settings_window(&self) -> Rc<Cell<bool>> {
+        self.inner.preferences.window.clone()
+    }
+    pub fn open_settings(&self) {
+        let visible = self.settings_window();
+        if visible.get() {
+            visible.set(false);
+        } else if self.settings().floating_settings && self.page() != Page::Settings {
+            visible.set(true);
+        } else {
+            self.set_page(Page::Settings);
+        }
+        agg_gui::animation::request_draw();
+    }
+    /// Escape leaves the underlying page in place for floating Settings.
+    pub(crate) fn dismiss_settings(&self) {
+        if !self.settings_window().replace(false) && self.page() == Page::Settings {
+            self.set_page(self.inner.before_settings.get());
+        }
+        agg_gui::animation::request_draw();
+    }
+    pub fn settings(&self) -> Settings {
+        self.inner.preferences.current.get()
+    }
+    pub fn settings_version(&self) -> u64 {
+        self.inner.preferences.version.get()
+    }
+    pub fn settings_notice(&self) -> Option<String> {
+        let p = &self.inner.preferences;
+        let language = self.settings().language;
+        let storage = p.notice.borrow().as_ref().map(|(action, detail)| {
+            format!("{} · {}", language.text(action), language.text(detail))
+        });
+        match (storage, p.desktop_notice.borrow().clone()) {
+            (Some(a), Some(b)) => Some(format!("{a} · {b}")),
+            (a, b) => a.or(b),
+        }
+    }
+    pub fn set_desktop_notice(&self, notice: Option<String>) {
+        let p = &self.inner.preferences;
+        if *p.desktop_notice.borrow() != notice {
+            *p.desktop_notice.borrow_mut() = notice;
+            Self::changed(&p.version);
+        }
+    }
+    /// Selecting Settings twice from a native menu should keep the panel open.
+    pub fn show_settings(&self) {
+        if !self.settings_window().get() {
+            self.open_settings();
+        }
+    }
+    /// Menu navigation also dismisses an open floating settings panel.
+    pub fn show_summary(&self) {
+        self.settings_window().set(false);
+        self.set_page(Page::Summary);
+        agg_gui::animation::request_draw();
+    }
+    pub fn enable_desktop(&self, pid: Option<crate::Pid>) {
+        self.inner.preferences.pid.set(pid);
+        self.inner.preferences.desktop.set(true);
+    }
+    pub(crate) fn request_quit(&self) {
+        if self.is_desktop() {
+            self.inner.preferences.quit_requested.set(true);
+            agg_gui::animation::request_draw();
+        }
+    }
+    pub fn take_quit_request(&self) -> bool {
+        self.inner.preferences.quit_requested.take()
+    }
+    pub fn is_desktop(&self) -> bool {
+        self.inner.preferences.desktop.get()
+    }
+    pub(crate) fn hidden_pid(&self) -> Option<crate::Pid> {
+        if self.replaying() || self.settings().show_self {
+            None
+        } else {
+            self.inner.preferences.pid.get()
+        }
+    }
+    pub(crate) fn process_scale(&self) -> f32 {
+        if !self.settings().per_core {
+            return 1.;
+        }
+        self.telemetry()
+            .map_or(1., |t| t.machine().cpu.logical_cores.max(1) as f32)
+    }
+    pub fn load_settings(&self, store: Box<dyn SettingsStore>, theme: Option<crate::ThemeChoice>) {
+        let p = &self.inner.preferences;
+        let result = store.load().and_then(|text| match text {
+            Some(json) => {
+                let mut saved =
+                    serde_json::from_str::<Settings>(&json).map_err(|e| e.to_string())?;
+                if saved.follow_system_motion {
+                    saved.motion = store.defaults().motion;
+                }
+                Ok(saved)
+            }
+            None => Ok(store.defaults()),
+        });
+        *p.notice.borrow_mut() = result
+            .as_ref()
+            .err()
+            .map(|e| ("Could not read preferences", e.clone()));
+        let mut settings = result.unwrap_or_else(|_| store.defaults());
+        if settings.follow_system_motion {
+            p.system_motion.set(settings.motion);
+        }
+        p.pinned_theme.set(theme.map(|_| settings.theme));
+        if let Some(choice) = theme {
+            settings.theme = choice;
+        }
+        *p.store.borrow_mut() = Some(store);
+        self.install_settings(settings);
+    }
+    fn install_settings(&self, settings: Settings) {
+        self.prepare_theme(settings.theme);
+        let old_language = self.settings().language;
+        let changed_language = old_language != settings.language;
+        self.inner.preferences.current.set(settings);
+        if changed_language {
+            self.settings_title();
+            self.refresh_monitor_language(old_language);
+        }
+        self.apply_theme_if_changed();
+        Self::changed(&self.inner.preferences.version);
+    }
+    /// Update the effective rate in place without persisting an OS event.
+    pub fn set_reduced_motion(&self, reduced: bool) {
+        let rate = if reduced {
+            Motion::Off
+        } else {
+            Motion::default()
+        };
+        self.inner.preferences.system_motion.set(rate);
+        let mut prefs = self.settings();
+        if prefs.follow_system_motion && prefs.motion != rate {
+            prefs.motion = rate;
+            self.install_settings(prefs);
+        }
+    }
+
+    pub fn edit_settings(&self, edit: impl FnOnce(&mut Settings)) {
+        let mut next = self.settings();
+        edit(&mut next);
+        if next.follow_system_motion {
+            if self.settings().follow_system_motion && next.motion != self.settings().motion {
+                // Direct rate edits from the host are explicit overrides too.
+                next.follow_system_motion = false;
+            } else {
+                next.motion = self.inner.preferences.system_motion.get();
+            }
+        }
+        if self.settings() == next {
+            return;
+        }
+        let p = &self.inner.preferences;
+        if next.theme != self.theme() {
+            p.pinned_theme.set(None);
+        }
+        self.install_settings(next);
+        if let Some(saved) = p.pinned_theme.get() {
+            next.theme = saved;
+        }
+        if let Some(store) = p.store.borrow().as_ref() {
+            let result = serde_json::to_string_pretty(&next)
+                .map_err(|e| e.to_string())
+                .and_then(|json| store.save(&json));
+            *p.notice.borrow_mut() = result.err().map(|e| ("Could not save preferences", e));
+        }
+    }
+}

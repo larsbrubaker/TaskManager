@@ -1,0 +1,159 @@
+use super::*;
+
+/// Opt in with a directly attached system drive and working physical counters.
+#[test]
+fn physical_storage_reaches_performance() {
+    if std::env::var_os("TASKMANAGER_CHECK_DISK").is_none() {
+        return;
+    }
+    use agg_gui::{ui_thread, widget::find_widget_by_id, Framebuffer, GfxCtx, Label, Size};
+    use taskmanager_core::{build_app, install_theme_and_fonts, AppState, SeriesId, ThemeChoice};
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let (provider, services) = native_platform();
+    let mut producer = taskmanager_core::SampleProducer::new(Box::new(provider));
+    let gap = producer.set_interval(GAP);
+    let mut machine = (*producer.machine_info()).clone();
+    machine.primary_ip = Reading::Unavailable;
+    machine.machine_name = Reading::Unavailable;
+    let drive = machine.system_disk().expect("physical system disk").clone();
+    #[cfg(windows)]
+    assert!(drive.id.starts_with("PhysicalDrive"), "{drive:?}");
+    #[cfg(target_os = "macos")]
+    assert!(drive.id.starts_with("disk"), "{drive:?}");
+    assert!(drive.model.is_value() && drive.capacity.value().is_some_and(|n| *n > 0));
+    eprintln!("Physical storage {drive:?}");
+    let state = AppState::new();
+    state.set_services(Arc::new(services));
+    state.start_native(Arc::new(machine));
+    state.set_theme(ThemeChoice::Dark);
+    state.show_performance(SeriesId::DiskRead(drive.id.clone()));
+    let mut app = build_app(&state, &install_theme_and_fonts(1.).expect("fonts"));
+    let mut fb = Framebuffer::new(1100, 700);
+    let preview = std::env::var_os("TASKMANAGER_DISK_PREVIEW");
+    let mut measured = 0;
+    let mut last = None;
+    for i in 0..if preview.is_some() { 61 } else { 10 } {
+        if i > 0 {
+            sleep(gap);
+        }
+        let snapshot = producer.tick(Instant::now()).expect("sample due");
+        let disk = snapshot.disk(&drive.id).expect("stable identity");
+        let total = *disk.total_read.value().expect("bytes read");
+        if let Some(previous) = last {
+            #[cfg(target_os = "macos")]
+            {
+                let expected = (total - previous) as f64 / snapshot.elapsed.as_secs_f64();
+                assert_eq!(disk.read_bps, Reading::Value(expected));
+            }
+            #[cfg(windows)]
+            {
+                // PDH times its own collection interval.
+                let rate = *disk.read_bps.value().expect("read rate");
+                assert!(rate.is_finite() && rate >= 0.);
+                assert!(total >= previous);
+                assert_eq!(rate > 0., total > previous);
+                assert!(disk
+                    .active_pct
+                    .value()
+                    .is_some_and(|v| (0. ..=100.).contains(v)));
+            }
+        } else {
+            assert!(disk.read_bps.is_unavailable() && disk.response_ms.is_unavailable());
+        }
+        last = Some(total);
+        #[cfg(windows)]
+        let activity = disk.active_pct;
+        let ms = disk.response_ms;
+        let ops = disk.iops.expect("operation counts");
+        #[cfg(target_os = "macos")]
+        let counters = [
+            (["Read errors", "Write errors"], disk.errors),
+            (["Read retries", "Write retries"], disk.retries),
+        ];
+        state.ingest(snapshot);
+        app.layout(Size::new(1100., 700.));
+        app.paint(&mut GfxCtx::new(&mut fb));
+        #[cfg(windows)]
+        if let Reading::Value(value) = activity {
+            let label = find_widget_by_id(app.root(), "disk-activity")
+                .and_then(|w| w.as_any())
+                .and_then(|a| a.downcast_ref::<Label>())
+                .expect("live disk activity");
+            assert_eq!(
+                label.text_str(),
+                taskmanager_core::format::format_percent(value.into())
+            );
+        }
+        #[cfg(target_os = "macos")]
+        for (names, pair) in counters {
+            for (name, value) in names.into_iter().zip(pair.expect("driver statistics")) {
+                let shown = find_widget_by_id(app.root(), &format!("stat-{name}"))
+                    .and_then(|w| w.as_any())
+                    .and_then(|a| a.downcast_ref::<Label>())
+                    .expect("driver counter label");
+                assert_eq!(
+                    shown.text_str(),
+                    taskmanager_core::format::format_count(*value.value().expect("counter"))
+                );
+            }
+        }
+        assert!(find_widget_by_id(app.root(), "disk-iops-plot").is_some());
+        for (series, rate) in [
+            SeriesId::DiskReadIops(drive.id.clone()),
+            SeriesId::DiskWriteIops(drive.id.clone()),
+        ]
+        .into_iter()
+        .zip(ops)
+        {
+            assert_eq!(
+                state
+                    .telemetry()
+                    .unwrap()
+                    .history()
+                    .get(&series)
+                    .unwrap()
+                    .latest(),
+                Some(rate.map(|n| n as f32))
+            );
+        }
+        if let Reading::Value(value) = ms {
+            assert!(value.is_finite() && value >= 0.);
+            let label = find_widget_by_id(app.root(), "disk-response")
+                .and_then(|w| w.as_any())
+                .and_then(|a| a.downcast_ref::<Label>())
+                .expect("live disk response time");
+            assert_eq!(label.text_str(), format!("{value:.2} ms"));
+            for (key, rate) in ["stat-Read IOPS", "stat-Write IOPS"].into_iter().zip(ops) {
+                let shown = find_widget_by_id(app.root(), key)
+                    .and_then(|w| w.as_any())
+                    .and_then(|a| a.downcast_ref::<Label>())
+                    .unwrap();
+                assert_eq!(shown.text_str(), format!("{:.1}", rate.value().unwrap()));
+            }
+            measured += 1;
+        }
+    }
+    assert!(measured > 0, "no timed I/O observed");
+    eprintln!("{measured} response readings verified");
+    if let Some(path) = std::env::var_os("TASKMANAGER_STORAGE_STATS") {
+        sleep(Duration::from_millis(380));
+        let mut tall = Framebuffer::new(1100, 1100);
+        app.layout(Size::new(1100., 1100.));
+        app.paint(&mut GfxCtx::new(&mut tall));
+        std::fs::write(
+            path,
+            agg_gui::screenshot::encode_png_rgba(&tall.pixels_flipped(), 1100, 1100).unwrap(),
+        )
+        .unwrap();
+    }
+    if let Some(path) = preview {
+        sleep(Duration::from_millis(380));
+        app.layout(Size::new(1100., 700.));
+        app.paint(&mut GfxCtx::new(&mut fb));
+        std::fs::write(
+            path,
+            agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 1100, 700).unwrap(),
+        )
+        .unwrap();
+    }
+}

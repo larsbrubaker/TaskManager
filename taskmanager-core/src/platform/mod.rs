@@ -33,7 +33,10 @@
 //! - [`demo`] — the seeded simulated machine (`demo_platform(seed)`), on every target.
 //! - [`parse`] — pure parsers for the OS formats the native platform reads.
 
+pub mod benchmark;
 pub mod demo;
+pub mod disk;
+pub mod inventory;
 pub mod parse;
 
 use std::fmt;
@@ -44,7 +47,7 @@ use crate::process::ProcessKey;
 use crate::telemetry::{MachineInfo, Snapshot};
 
 /// Whether a telemetry provider is working fully.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub enum ProviderHealth {
     #[default]
     Healthy,
@@ -112,8 +115,78 @@ impl std::error::Error for ActionError {}
 /// confirmation flow) behind an `Arc`; share state with the provider as described in
 /// the module docs.
 pub trait PlatformServices: Send + Sync {
+    fn process_icons(&self) -> Option<inventory::apps::ProcessIcons> {
+        None
+    }
+    fn start_scan(&self, target: disk::Target) -> Result<disk::Job, String> {
+        if self.is_demo() {
+            disk::demo(target)
+        } else {
+            Err("Folder scanning is unavailable".into())
+        }
+    }
+    fn uninstall(&self, _removal: inventory::apps::Removal, reply: inventory::Reply) {
+        let _ = reply.send(Err("Uninstall unavailable".into()));
+    }
+    fn change_service(&self, _change: inventory::ServiceChange, reply: inventory::Reply) {
+        let _ = reply.send(Err("Service controls unavailable".into()));
+    }
+    /// Open the host's own application controls. No command or path from a
+    /// listing is passed to the operating system.
+    fn supports_inventory_settings(&self, _page: inventory::Request) -> bool {
+        false
+    }
+    fn open_inventory_settings(
+        &self,
+        _page: inventory::Request,
+        reply: std::sync::mpsc::Sender<bool>,
+    ) {
+        let _ = reply.send(false);
+    }
+    fn change_startup(&self, _change: inventory::StartupChange, reply: inventory::Reply) {
+        let _ = reply.send(Err("Startup changes unavailable".into()));
+    }
+    fn request_inventory(&self, request: inventory::Request, reply: inventory::Reply) {
+        let _ = reply.send(if self.is_demo() {
+            Ok(inventory::sample(request))
+        } else {
+            Err("Inventory unavailable on this platform".into())
+        });
+    }
     /// Whether this is the simulated demo machine (the web build, or `--demo`).
     fn is_demo(&self) -> bool;
+
+    /// Reveal only a verified executable in the desktop file manager.
+    fn supports_reveal(&self) -> bool {
+        false
+    }
+    fn reveal_driver(
+        &self,
+        _identifier: String,
+        _path: String,
+        reply: std::sync::mpsc::Sender<Result<(), ActionError>>,
+    ) {
+        let _ = reply.send(Err(ActionError::Unsupported));
+    }
+    fn reveal_executable(
+        &self,
+        _key: ProcessKey,
+        _path: String,
+        reply: std::sync::mpsc::Sender<Result<(), ActionError>>,
+    ) {
+        let _ = reply.send(Err(ActionError::Unsupported));
+    }
+
+    /// A normal exit asks one application window to close. Background
+    /// processes without a window cannot accept this request.
+    fn closes_window(&self) -> bool {
+        false
+    }
+
+    /// Whether this provider can request a normal exit separately from a forced quit.
+    fn supports_graceful_exit(&self) -> bool {
+        true
+    }
 
     /// End the process `key` names: politely (`force == false`: SIGTERM / WM_CLOSE) or
     /// forcibly (SIGKILL / TerminateProcess).

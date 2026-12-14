@@ -53,3 +53,31 @@ fn chrome_frames_the_page_like_the_reference_window() {
         "{page:?}"
     );
 }
+
+#[test]
+fn short_sidebar_keeps_settings_theme_and_every_page_reachable() {
+    use taskmanager_core::Page;
+    let mut h = Harness::new();
+    for height in [600., 700., 560., 640., 600.] {
+        h.size = agg_gui::Size::new(800., height);
+        h.frame();
+        let mut top = height;
+        for page in Page::SIDEBAR {
+            let r = h.rect(&format!("nav-{}", page.id()));
+            assert!(
+                r.height >= 28. && r.y + r.height <= top && r.y >= BAR_HEIGHT,
+                "{height} {r:?}"
+            );
+            top = r.y;
+        }
+        for name in ["settings-button", "theme-toggle"] {
+            let r = h.rect(name);
+            assert!(
+                r.y >= 0. && r.y + r.height <= BAR_HEIGHT && r.height >= 24.,
+                "{height} {name} {r:?}"
+            );
+        }
+    }
+    h.click("settings-button");
+    assert_eq!(h.state.page(), Page::Settings);
+}

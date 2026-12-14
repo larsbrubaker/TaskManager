@@ -7,6 +7,7 @@
 //! one strip across the bottom of the window.
 
 pub mod logo;
+mod sample_dot;
 pub mod sidebar;
 pub mod status_bar;
 pub mod title_row;
@@ -60,4 +61,16 @@ pub fn page_content_id(page_id: &str) -> String {
 pub fn selection_fill(v: &Visuals) -> Color {
     let alpha = if v.is_dark() { 0.38 } else { 0.24 };
     v.accent.with_alpha(alpha)
+}
+
+/// Match the keyboard conventions of the host that owns this window.
+pub(super) fn shortcut_hint(state: &crate::AppState, label: &str, key: &str) -> String {
+    if state.is_desktop() {
+        format!(
+            "{label}  ·  {}+{key}",
+            agg_gui::platform::primary_modifier_label()
+        )
+    } else {
+        label.to_owned()
+    }
 }

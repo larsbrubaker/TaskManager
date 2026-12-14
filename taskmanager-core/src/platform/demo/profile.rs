@@ -13,8 +13,8 @@
 
 use crate::reading::Reading;
 use crate::telemetry::{
-    CoreClass, CpuInfo, DiskInfo, DiskKind, GpuInfo, MachineInfo, MemoryInfo, NetInfo, NetKind,
-    NpuInfo,
+    CacheGroup, CoreClass, CpuInfo, DiskInfo, DiskKind, GpuInfo, MachineInfo, MemoryInfo, NetInfo,
+    NetKind, NpuInfo, SensorInfo, SensorKind,
 };
 
 use super::rng::hash;
@@ -73,8 +73,8 @@ pub const CLOCK_SENSORS: [(&str, &str); 3] = [
 ];
 /// The utilisation sensors, `(id, display name)`.
 pub const UTILIZATION_SENSORS: [(&str, &str); 2] = [
-    ("cpu/super-active", "Super cluster active"),
-    ("cpu/efficiency-active", "Efficiency cluster active"),
+    ("cpu/residency/Super", "Super cluster active"),
+    ("cpu/residency/Efficiency", "Efficiency cluster active"),
 ];
 
 /// How each of the 18 network interfaces behaves in the simulation.
@@ -166,6 +166,7 @@ fn network_info(seed: u64) -> Vec<NetInfo> {
                 ipv4,
                 ipv6,
                 link_speed_bps: link,
+                tx_link_speed_bps: None,
             }
         })
         .collect()
@@ -173,7 +174,31 @@ fn network_info(seed: u64) -> Vec<NetInfo> {
 
 /// The static facts the demo machine reports.
 pub fn machine_info(seed: u64) -> MachineInfo {
+    let l1_groups = vec![
+        CacheGroup::new("Super", SUPER_CORES as u64, 320 << 10),
+        CacheGroup::new("Efficiency", (LOGICAL_CPUS - SUPER_CORES) as u64, 192 << 10),
+    ];
+    let l2_groups = vec![
+        CacheGroup::new("Super", 1, 16 << 20),
+        CacheGroup::new("Efficiency", 1, 6 << 20),
+    ];
     MachineInfo {
+        sensors: [
+            (SensorKind::Temperature, TEMPERATURE_SENSORS.as_slice()),
+            (SensorKind::Fan, &[("system/fan-0", "Fan 1")][..]),
+            (SensorKind::Power, POWER_SENSORS.as_slice()),
+            (SensorKind::Clock, CLOCK_SENSORS.as_slice()),
+            (SensorKind::Utilization, UTILIZATION_SENSORS.as_slice()),
+        ]
+        .into_iter()
+        .flat_map(|(kind, sensors)| {
+            sensors.iter().map(move |&(id, name)| SensorInfo {
+                id: id.into(),
+                name: name.into(),
+                kind,
+            })
+        })
+        .collect(),
         machine_name: Reading::Value(MACHINE_NAME.to_string()),
         model: Reading::Value("MacBook Pro (14-inch)".to_string()),
         os_name: Reading::Value("macOS".to_string()),
@@ -184,6 +209,7 @@ pub fn machine_info(seed: u64) -> MachineInfo {
             physical_cores: Reading::Value(LOGICAL_CPUS),
             logical_cores: LOGICAL_CPUS,
             sockets: Reading::Value(1),
+            numa_nodes: vec![],
             core_classes: vec![
                 CoreClass {
                     name: "Super".to_string(),
@@ -196,11 +222,14 @@ pub fn machine_info(seed: u64) -> MachineInfo {
             ],
             // Apple silicon publishes no base clock or L3 to user space.
             base_mhz: Reading::Unavailable,
-            l1: Reading::Value(192 * 1024),
-            l2: Reading::Value(6 * 1024 * 1024),
+            l1: CacheGroup::total(&l1_groups),
+            l2: CacheGroup::total(&l2_groups),
+            l1_groups,
+            l2_groups,
             l3: Reading::Unavailable,
-            virtualization: Reading::Value("Apple Hypervisor supported".to_string()),
+            virtualization: Reading::Value(CpuInfo::APPLE_HV_SUPPORTED.to_string()),
             is_vm: Reading::Value(false),
+            ..CpuInfo::default()
         },
         memory: MemoryInfo {
             total: Reading::Value(MEMORY_TOTAL),

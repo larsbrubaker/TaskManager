@@ -9,8 +9,7 @@
 //! ```
 //!
 //! `--dump-snapshot` is the headless check of the native platform ([`crate::dump`]).
-//! `--demo` is accepted now so the screenshot recipe in CLAUDE.md keeps working; the
-//! window shows no telemetry from either platform until the UI is wired to them (M1.4).
+//! `--demo` runs the same simulated machine as the browser app.
 
 /// Text printed for `--help` and after a usage error.
 pub const USAGE: &str = "\
@@ -29,6 +28,7 @@ pub const DEFAULT_DUMP_SAMPLES: u32 = 2;
 pub enum Command {
     /// The windowed app.
     App,
+    Demo,
     /// Sample headless `samples` times and print a summary.
     DumpSnapshot {
         samples: u32,
@@ -67,7 +67,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             "--dump-snapshot samples this machine; it cannot be combined with --demo".into(),
         );
     }
-    Ok(command)
+    Ok(if demo { Command::Demo } else { command })
 }
 
 /// A `--dump-snapshot` sample count: a whole number, at least 1.
@@ -91,7 +91,7 @@ mod tests {
     #[test]
     fn no_arguments_or_demo_open_the_app() {
         assert_eq!(parse(&args(&[])), Ok(Command::App));
-        assert_eq!(parse(&args(&["--demo"])), Ok(Command::App));
+        assert_eq!(parse(&args(&["--demo"])), Ok(Command::Demo));
         assert_eq!(parse(&args(&["-psn_0_1234567"])), Ok(Command::App));
     }
 

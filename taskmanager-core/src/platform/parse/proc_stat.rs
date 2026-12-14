@@ -24,6 +24,14 @@ pub struct ProcPidStat {
     pub state: char,
     /// Field 4.
     pub ppid: u32,
+    /// Fields 10 + 12, excluding child processes.
+    pub page_faults: Option<u64>,
+    /// Field 12 alone, excluding faults charged to children.
+    pub major_faults: Option<u64>,
+    /// Fields 14 and 15, in clock ticks. Do not include child times.
+    pub cpu_ticks: Option<(u64, u64)>,
+    /// Field 18, the signed scheduler priority (distinct from nice).
+    pub priority: Option<i32>,
     /// Field 20.
     pub num_threads: u32,
     /// Field 22: start time in clock ticks after boot.
@@ -48,6 +56,13 @@ pub fn parse_proc_pid_stat(text: &str) -> Option<ProcPidStat> {
         return None;
     }
     let ppid = rest.get(4 - 3)?.parse().ok()?;
+    // Counter errors must not prevent a valid identity check.
+    let counter = |field: usize| rest.get(field - 3)?.parse::<u64>().ok();
+    let major_faults = counter(12);
+    let page_faults = counter(10)
+        .zip(major_faults)
+        .and_then(|(a, b)| a.checked_add(b));
+    let priority = rest.get(18 - 3)?.parse().ok();
     let num_threads = rest.get(20 - 3)?.parse().ok()?;
     let start_ticks = rest.get(22 - 3)?.parse().ok()?;
     Some(ProcPidStat {
@@ -55,9 +70,27 @@ pub fn parse_proc_pid_stat(text: &str) -> Option<ProcPidStat> {
         comm,
         state,
         ppid,
+        page_faults,
+        major_faults,
+        cpu_ticks: counter(14).zip(counter(15)),
+        priority,
         num_threads,
         start_ticks,
     })
+}
+
+/// Linux reports the high-water mark of resident memory in KiB. Kernel
+/// threads may have no such entry in their status file.
+pub fn peak_resident_bytes(status: &str) -> Option<u64> {
+    let field = status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmHWM:"))?;
+    let mut words = field.split_ascii_whitespace();
+    let kib = words.next()?.parse::<u64>().ok()?;
+    if words.next()? != "kB" || words.next().is_some() {
+        return None;
+    }
+    kib.checked_mul(1024)
 }
 
 #[cfg(test)]
@@ -79,6 +112,10 @@ mod tests {
                 comm: "systemd".into(),
                 state: 'S',
                 ppid: 0,
+                priority: Some(20),
+                page_faults: Some(86_042),
+                major_faults: Some(104),
+                cpu_ticks: Some((350, 410)),
                 num_threads: 1,
                 start_ticks: 12,
             }
@@ -120,5 +157,45 @@ mod tests {
         assert_eq!(parse_proc_pid_stat(") 12 (sleep"), None);
         let bad_state = SYSTEMD.replacen(") S ", ") SS ", 1);
         assert_eq!(parse_proc_pid_stat(&bad_state), None);
+    }
+
+    #[test]
+    fn signed_priority_and_own_faults_exclude_children() {
+        let text = SYSTEMD
+            .replace("85938 9273546 104 4185", "0 77 0 23")
+            .replace("6447 20", "6447 -51");
+        let stat = parse_proc_pid_stat(&text).unwrap();
+        assert_eq!(stat.priority, Some(-51));
+        assert_eq!(stat.page_faults, Some(0));
+        for pair in ["bad 0 0", "18446744073709551615 0 1"] {
+            let text = text.replace("0 77 0", pair).replace("-51", "bad");
+            let stat = parse_proc_pid_stat(&text).unwrap();
+            assert_eq!(stat.start_ticks, 12);
+            assert_eq!(stat.page_faults, None);
+            assert_eq!(stat.priority, None);
+        }
+    }
+
+    #[test]
+    fn peak_resident_size_requires_exact_units_and_checked_bytes() {
+        assert_eq!(
+            peak_resident_bytes(
+                "Name: test
+VmHWM:	1234 kB
+VmRSS: 1024 kB"
+            ),
+            Some(1234 * 1024)
+        );
+        assert_eq!(peak_resident_bytes("VmHWM: 0 kB"), Some(0));
+        for text in [
+            "VmRSS: 44 kB",
+            "VmHWM: 1",
+            "VmHWM: 10 MB",
+            "VmHWM: -1 kB",
+            "VmHWM: 18446744073709551615 kB",
+            "VmHWM: 55 kB 1",
+        ] {
+            assert_eq!(peak_resident_bytes(text), None);
+        }
     }
 }

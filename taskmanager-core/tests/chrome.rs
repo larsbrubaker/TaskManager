@@ -174,6 +174,9 @@ fn a_page_change_rebuilds_the_page_host_title_and_rows_but_not_the_status_bar() 
 #[test]
 fn sidebar_toggle_hides_and_shows_the_sidebar() {
     let mut h = Harness::new();
+    h.state
+        .edit_settings(|s| s.motion = taskmanager_core::settings::Motion::Off);
+    h.frame();
     assert!(h.visible(SIDEBAR_ID));
     h.click(SIDEBAR_TOGGLE_ID);
     assert!(!h.state.sidebar_visible());
@@ -210,4 +213,80 @@ fn page_ids_parse_back_to_their_pages() {
     assert_eq!(Page::from_id("pro"), None);
     assert_eq!(Page::from_id(""), None);
     assert!(Page::id_list().starts_with("summary, performance"));
+}
+
+#[test]
+fn sidebar_slides_with_the_page_and_reverses_across_a_theme_change() {
+    use agg_gui::clock;
+    use std::time::Duration;
+    let _clock = clock::scoped_virtual(None);
+    let mut h = Harness::new();
+    let page = page_content_id("summary");
+    h.mark(&page);
+    let start = h.rect(PAGE_TITLE_ID).x;
+    h.click(SIDEBAR_TOGGLE_ID);
+    assert_eq!(h.rect(PAGE_TITLE_ID).x, start);
+    clock::advance(Duration::from_millis(100));
+    h.frame();
+    let mid = h.rect(&page).x;
+    assert!(mid > 0. && mid < SIDEBAR_WIDTH);
+    assert!(h.is_marked(&page));
+    let rail = h.rect(SIDEBAR_ID);
+    assert_eq!(rail.width, SIDEBAR_WIDTH);
+    assert_eq!(rail.x + rail.width, mid);
+    h.state.set_theme(ThemeChoice::Dark);
+    h.frame();
+    assert_eq!(h.rect(&page).x, mid);
+    h.click(SIDEBAR_TOGGLE_ID);
+    assert_eq!(h.rect(&page).x, mid);
+    clock::advance(Duration::from_millis(65));
+    h.frame();
+    assert!(h.rect(&page).x > mid && h.rect(&page).x < SIDEBAR_WIDTH);
+    clock::advance(Duration::from_millis(250));
+    h.frame();
+    assert_eq!(h.rect(PAGE_TITLE_ID).x, start);
+    h.click(SIDEBAR_TOGGLE_ID);
+    clock::advance(Duration::from_millis(300));
+    h.frame();
+    assert!(!h.visible(SIDEBAR_ID));
+    assert_eq!(h.rect(&page).x, 0.);
+    h.click(SIDEBAR_TOGGLE_ID);
+    clock::advance(Duration::from_millis(80));
+    h.frame();
+    assert!(h.rect(&page).x > 0. && h.rect(&page).x < SIDEBAR_WIDTH);
+    h.state
+        .edit_settings(|s| s.motion = taskmanager_core::settings::Motion::Off);
+    h.frame();
+    assert_eq!(h.rect(&page).x, SIDEBAR_WIDTH);
+}
+
+#[test]
+fn sidebar_tooltip_stays_with_the_button_after_it_moves() {
+    use agg_gui::{
+        clock,
+        widgets::tooltip::{controller, tooltip_timings},
+    };
+    use std::time::Duration;
+    let _time = clock::scoped_virtual(None);
+    let mut h = Harness::new();
+    h.click(SIDEBAR_TOGGLE_ID);
+    for _ in 0..16 {
+        clock::advance(Duration::from_millis(17));
+        h.frame();
+    }
+    clock::advance(tooltip_timings().initial_delay);
+    h.frame();
+    assert_eq!(controller::visible_text(), None);
+    let r = h.rect(SIDEBAR_TOGGLE_ID);
+    h.app.on_mouse_move(600., 300.);
+    h.frame();
+    h.app
+        .on_mouse_move(r.x + r.width / 2., h.size.height - r.y - r.height / 2.);
+    h.frame();
+    clock::advance(tooltip_timings().initial_delay);
+    h.frame();
+    assert_eq!(
+        controller::visible_text().as_deref(),
+        Some(SIDEBAR_SHOW_TIP)
+    );
 }

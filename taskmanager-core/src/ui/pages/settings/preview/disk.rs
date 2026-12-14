@@ -1,0 +1,71 @@
+//! Each drive keeps its throughput view even if timing counters disappear.
+use super::*;
+
+#[derive(Default, PartialEq)]
+pub(super) struct Sources {
+    pub entries: picker::Entries,
+    measured: Vec<SeriesId>,
+    pub single: bool,
+}
+
+fn observed(data: &TelemetryState) -> impl Iterator<Item = &SeriesId> {
+    data.history().ids().filter(|key| {
+        matches!(key, SeriesId::DiskActive(_) | SeriesId::DiskResponse(_))
+            && data
+                .history()
+                .get(key)
+                .is_some_and(|h| h.values().rev().any(f32::is_finite))
+    })
+}
+
+impl Sources {
+    pub fn matches(&self, data: &TelemetryState) -> bool {
+        self.measured.iter().eq(observed(data))
+    }
+    pub fn new(data: &TelemetryState) -> Self {
+        let mut drives = data.machine().disks.iter().collect::<Vec<_>>();
+        drives.sort_by_key(|d| !d.is_system);
+        let measured = observed(data).cloned().collect::<Vec<_>>();
+        let mut entries = Vec::new();
+        for d in &drives {
+            entries.push((format!("overview:{}", d.id), d.name.clone()));
+            if measured.iter().any(|series| match series {
+                SeriesId::DiskActive(key) | SeriesId::DiskResponse(key) => key == &d.id,
+                _ => false,
+            }) {
+                entries.push((format!("timing:{}", d.id), d.name.clone()));
+            }
+        }
+        Self {
+            entries,
+            measured,
+            single: drives.len() == 1,
+        }
+    }
+    pub fn caption(&self, f: &Fonts, key: &str, name: &str) -> String {
+        let Some((view, id)) = key.split_once(':') else {
+            return name.into();
+        };
+        let metric = if view == "timing" {
+            let mut titles = Vec::new();
+            if self.measured.contains(&SeriesId::DiskActive(id.into())) {
+                titles.push(f.tr("Active time"));
+            }
+            if self.measured.contains(&SeriesId::DiskResponse(id.into())) {
+                titles.push(f.tr("Response time"));
+            }
+            titles.join(" / ")
+        } else {
+            format!("{} / {}", f.tr("Read"), f.tr("Write"))
+        };
+        if self.single {
+            return metric;
+        }
+        let drive = if name.is_empty() || name == id {
+            id.into()
+        } else {
+            format!("{name} · {id}")
+        };
+        format!("{drive} · {metric}")
+    }
+}

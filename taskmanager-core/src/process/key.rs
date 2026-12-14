@@ -9,7 +9,19 @@
 use std::fmt;
 
 /// An OS process id.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    serde::Serialize,
+    serde::Deserialize,
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+)]
 pub struct Pid(pub u32);
 
 impl fmt::Display for Pid {
@@ -32,7 +44,19 @@ impl fmt::Display for Pid {
 /// sufficient: a pid recycled within the same second would keep the key. The value is
 /// only compared for equality and ordering within one provider and one boot. Keys order
 /// by pid, then start time.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    serde::Serialize,
+    serde::Deserialize,
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+)]
 pub struct ProcessKey {
     pub pid: Pid,
     pub start_time: u64,

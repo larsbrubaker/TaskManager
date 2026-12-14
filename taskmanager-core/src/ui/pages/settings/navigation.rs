@@ -1,0 +1,585 @@
+//! The navigation bar owns both the highlight and the programmatic scroll.
+//! Buttons and preferences stay mounted as the viewport moves.
+use super::*;
+use crate::ui::instruments::transition::Transition;
+use agg_gui::{DrawCtx, Event, EventResult, Rect, ScrollView, Size};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+const GAP: f64 = 12.;
+const PAD: f64 = 14.;
+const WIDTH: f64 = 780.;
+const HEIGHT: f64 = 40.;
+pub(super) const PREVIEW: f64 = 126.;
+pub(super) struct Section {
+    pub name: &'static str,
+    pub icon: char,
+    pub height: f64,
+    pub heading: View,
+    pub body: FlexColumn,
+}
+
+/// Keep storage and desktop diagnostics on the same margins as the cards.
+pub(super) fn notice(f: &Fonts, message: String) -> View {
+    let accent = current_visuals().accent;
+    let line = row()
+        .with_v_anchor(VAnchor::STRETCH)
+        .add(Box::new(
+            label(f, fa::INFO_CIRCLE.to_string(), 15.).with_color(accent),
+        ))
+        .add_flex(
+            Box::new(
+                label(f, &message, 13.)
+                    .with_name("settings-error")
+                    .with_h_anchor(HAnchor::STRETCH)
+                    .with_ellipsis_if_clipped(true)
+                    .with_tooltip(message),
+            ),
+            1.,
+        );
+    let banner = Container::new()
+        .with_h_anchor(HAnchor::STRETCH)
+        .with_v_anchor(VAnchor::STRETCH)
+        .with_corner_radius(8.)
+        .with_background(accent.with_alpha(0.10))
+        .with_border(accent.with_alpha(0.28), 1.)
+        .with_padding(8.)
+        .add(Box::new(line));
+    fixed(
+        46.,
+        Box::new(
+            column().add(Box::new(
+                column()
+                    .with_h_anchor(HAnchor::CENTER)
+                    .with_max_size(Size::new(WIDTH, 46.))
+                    .with_inner_padding(agg_gui::Insets::from_sides(PAD, PAD, 8., 0.))
+                    .add_flex(Box::new(banner), 1.),
+            )),
+        ),
+    )
+}
+
+struct Stop {
+    name: &'static str,
+    icon: char,
+    top: f64,
+}
+
+pub(super) fn build(
+    controls: Controls,
+    f: &Fonts,
+    groups: Vec<Section>,
+    floating: bool,
+    navigation: Navigation,
+) -> View {
+    let mut stops = Vec::new();
+    let mut body = FlexColumn::new()
+        .with_h_anchor(HAnchor::STRETCH)
+        .with_padding(PAD)
+        .with_gap(GAP);
+    let mut top = 0.;
+    for (i, group) in groups.into_iter().enumerate() {
+        stops.push(Stop {
+            name: group.name,
+            icon: group.icon,
+            top,
+        });
+        if group.name == "Graphs" {
+            body = body.add(navigation.preview().chart(&controls.state, f));
+            top += PREVIEW + GAP;
+        }
+        let card = navigation.card(i, group.body);
+        let section = column().with_gap(6.).add(group.heading).add_flex(card, 1.);
+        body = body.add(fixed(group.height, Box::new(section)));
+        top += group.height + GAP;
+    }
+    let content: View = if floating {
+        Box::new(body)
+    } else {
+        Box::new(
+            FlexColumn::new()
+                .with_h_anchor(HAnchor::STRETCH)
+                .add(Box::new(
+                    body.with_h_anchor(HAnchor::CENTER)
+                        .with_max_size(Size::new(WIDTH, f64::MAX)),
+                )),
+        )
+    };
+    let offset = navigation.0.borrow().offset.clone();
+    let scroll = ScrollView::new(content)
+        .vertical(true)
+        .horizontal(false)
+        .with_offset_cell(offset)
+        .with_h_anchor(HAnchor::STRETCH)
+        .with_v_anchor(VAnchor::STRETCH);
+    Box::new(Panel {
+        controls,
+        floating,
+        fonts: f.clone(),
+        bounds: Rect::default(),
+        stops,
+        content_height: top - GAP + 2. * PAD,
+        navigation,
+        request: Rc::default(),
+        icons: false,
+        children: vec![Box::new(scroll)],
+    })
+}
+
+// Owned by the root, separately for page and window. Keep the sample clock
+// and the exact progress of the transition when replacing localized widgets.
+#[derive(Clone, Default)]
+pub(in crate::ui) struct Navigation(Rc<RefCell<Position>>);
+
+impl Navigation {
+    pub(super) fn preview(&self) -> preview::Preview {
+        self.0.borrow().preview.clone()
+    }
+
+    // The last few sections often share a scroll offset. Highlight the actual
+    // destination under the controls so the border never intercepts input.
+    fn card(&self, index: usize, body: FlexColumn) -> View {
+        let accent = current_visuals().accent;
+        let position = self.0.clone();
+        focus_card(
+            body,
+            accent.with_alpha(0.055),
+            accent.with_alpha(0.6),
+            move || {
+                let p = position.borrow();
+                p.highlights.get(index).map_or(0., |h| h.level)
+            },
+        )
+    }
+}
+
+struct Highlight {
+    level: f64,
+    start: f64,
+}
+
+struct Panel {
+    floating: bool,
+    controls: Controls,
+    fonts: Fonts,
+    bounds: Rect,
+    stops: Vec<Stop>,
+    content_height: f64,
+    navigation: Navigation,
+    request: Rc<Cell<Option<usize>>>,
+    icons: bool,
+    children: Vec<View>,
+}
+
+#[derive(Default)]
+struct Position {
+    preview: preview::Preview,
+    offset: Rc<Cell<f64>>,
+    expected: f64,
+    limit: f64,
+    pinned: bool,
+    highlights: Vec<Highlight>,
+    active: usize,
+    position: f64,
+    scroll_start: f64,
+    clipped_at: f64,
+    position_start: f64,
+    slide: Option<Transition>,
+}
+impl Position {
+    // One eased fraction drives the scroll, underline and every visible fade.
+    // Retarget from the last painted positions, including a third jump mid-fade.
+    fn select(&mut self, index: usize, distance: f64, mode: Motion) {
+        self.active = index;
+        self.scroll_start = self.offset.get();
+        self.clipped_at = 0.;
+        self.position_start = self.position;
+        for h in &mut self.highlights {
+            h.start = h.level;
+        }
+        let remaining = if self.slide.is_some() {
+            1. - self.highlights[index].level
+        } else {
+            1.
+        };
+        self.slide = Some(Transition::section(distance, remaining, mode));
+    }
+    fn advance(&mut self, stops: &[Stop], request: Option<usize>, limit: f64, mode: Motion) {
+        if self.highlights.len() != stops.len() {
+            self.highlights = (0..stops.len())
+                .map(|i| Highlight {
+                    level: f64::from(i == self.active),
+                    start: 0.,
+                })
+                .collect();
+        }
+        let current = self.offset.get();
+        let resized = self.limit != limit;
+        self.limit = limit;
+        if self.active >= stops.len() {
+            self.select(0, 0., mode);
+            self.pinned = false;
+        }
+        // Repeated clicks on the pinned section keep the original deadline.
+        let moved = (self.expected - current).abs() > 0.01;
+        if let Some(index) = request.filter(|&i| !self.pinned || moved || i != self.active) {
+            self.pinned = true;
+            let target = stops[index].top.min(limit);
+            self.select(index, target - current, mode);
+        } else if moved {
+            // Wheel, thumb drag or keyboard navigation wins over a section jump.
+            self.pinned = false;
+            let index = if limit > 0. && current >= limit - 1. {
+                stops.len() - 1
+            } else {
+                stops
+                    .iter()
+                    .rposition(|s| s.top <= current + 32.)
+                    .unwrap_or(0)
+            };
+            if index != self.active {
+                self.select(index, 0., mode);
+            }
+        } else if resized && self.pinned && self.slide.is_none() {
+            // A running slide already follows the new limit on each tick.
+            self.offset.set(stops[self.active].top.round().min(limit));
+        }
+        if let Some(slide) = &mut self.slide {
+            let t = if mode == Motion::Off {
+                1.
+            } else {
+                slide.tick()
+            };
+            let mix = |start: f64, end: f64| start * (1. - t) + end * t;
+            if self.pinned {
+                let target = stops[self.active].top.min(limit);
+                // Rebase only if a resize clips the current frame. Otherwise
+                // the viewport follows the underline even as its target moves.
+                let progress = (t - self.clipped_at) / (1. - self.clipped_at);
+                let offset = self.scroll_start + (target - self.scroll_start) * progress;
+                if offset > limit {
+                    self.scroll_start = limit;
+                    self.clipped_at = t;
+                }
+                self.offset.set(offset.round().min(limit));
+            }
+            self.position = mix(self.position_start, self.active as f64);
+            for (i, h) in self.highlights.iter_mut().enumerate() {
+                h.level = mix(h.start, f64::from(i == self.active));
+            }
+            if t >= 1. {
+                self.slide = None;
+            }
+        }
+        self.expected = self.offset.get();
+    }
+}
+impl Panel {
+    fn slide_deadline(&self) -> Option<web_time::Instant> {
+        self.navigation
+            .0
+            .borrow()
+            .slide
+            .as_ref()
+            .and_then(Transition::deadline)
+    }
+
+    fn buttons(&mut self, icons: bool) {
+        if self.icons == icons && self.children.len() > 1 {
+            return;
+        }
+        self.icons = icons;
+        self.children.truncate(1);
+        self.children
+            .extend(self.stops.iter().enumerate().map(|(i, stop)| {
+                let request = self.request.clone();
+                let title = self.fonts.tr(stop.name);
+                let text = if icons {
+                    stop.icon.to_string()
+                } else {
+                    title.to_string()
+                };
+                Box::new(
+                    Button::new(text, self.fonts.ui.clone())
+                        .with_ghost()
+                        .with_compact()
+                        .with_active_fn(|| false)
+                        .with_font_size(if icons { 16. } else { 13. })
+                        .with_h_anchor(HAnchor::STRETCH)
+                        .with_name(format!("jump-{}", stop.name.to_ascii_lowercase()))
+                        .with_tooltip(title)
+                        .on_click(move || {
+                            request.set(Some(i));
+                            agg_gui::animation::request_draw();
+                        }),
+                ) as View
+            }));
+    }
+    fn track(&self, w: f64) -> (f64, f64) {
+        let span = (w.min(WIDTH) - 2. * PAD).max(0.);
+        ((w - span) / 2., span / self.stops.len() as f64)
+    }
+}
+
+fn menu_open(widget: &dyn Widget) -> bool {
+    widget.is_visible()
+        && (widget
+            .as_any()
+            .and_then(|w| w.downcast_ref::<ComboBox>())
+            .is_some_and(ComboBox::is_open)
+            || widget.children().iter().any(|c| menu_open(c.as_ref())))
+}
+
+impl Widget for Panel {
+    fn type_name(&self) -> &'static str {
+        "SettingsNavigation"
+    }
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+    fn set_bounds(&mut self, r: Rect) {
+        self.bounds = r;
+    }
+    fn children(&self) -> &[View] {
+        &self.children
+    }
+    fn children_mut(&mut self) -> &mut Vec<View> {
+        &mut self.children
+    }
+    fn h_anchor(&self) -> HAnchor {
+        HAnchor::STRETCH
+    }
+    fn v_anchor(&self) -> VAnchor {
+        VAnchor::STRETCH
+    }
+    fn needs_draw(&self) -> bool {
+        self.slide_deadline()
+            .is_some_and(|t| agg_gui::clock::now() >= t)
+            || self.children.iter().any(|c| c.needs_draw())
+    }
+    fn next_draw_deadline(&self) -> Option<web_time::Instant> {
+        crate::ui::instruments::transition::earliest_frame(self.slide_deadline(), &self.children)
+    }
+    fn layout(&mut self, size: Size) -> Size {
+        let height = (size.height - HEIGHT).max(0.);
+        let limit = (self.content_height - height).max(0.);
+        self.controls.sync();
+        self.navigation
+            .preview()
+            .advance(&self.controls.state, size.width);
+        self.navigation.0.borrow_mut().advance(
+            &self.stops,
+            self.request.take(),
+            limit,
+            self.controls.state.settings().motion,
+        );
+        self.children[0].layout(Size::new(size.width, height));
+        self.children[0].set_bounds(Rect::new(0., 0., size.width, height));
+        let (x, step) = self.track(size.width);
+        self.buttons(step < 96.);
+        for (i, button) in self.children[1..].iter_mut().enumerate() {
+            let measured = button.layout(Size::new((step - 4.).max(0.), HEIGHT));
+            button.set_bounds(Rect::new(
+                x + step * i as f64 + 2.,
+                height + (HEIGHT - measured.height) / 2.,
+                measured.width,
+                measured.height,
+            ));
+        }
+        size
+    }
+    fn paint(&mut self, ctx: &mut dyn DrawCtx) {
+        let (x, step) = self.track(self.bounds.width);
+        if step < 17. {
+            return;
+        }
+        let v = ctx.visuals();
+        let (accent, line) = (v.accent, v.separator);
+        ctx.save();
+        ctx.translate(0., (self.bounds.height - HEIGHT).max(0.));
+        ctx.begin_path();
+        ctx.rect(x, 0., step * self.stops.len() as f64, 1.);
+        ctx.set_fill_color(line);
+        ctx.fill();
+        let left = x + step * self.navigation.0.borrow().position;
+        ctx.begin_path();
+        ctx.rounded_rect(left + 2., 6., step - 4., 28., 7.);
+        ctx.set_fill_color(accent.with_alpha(0.16));
+        ctx.fill();
+        ctx.begin_path();
+        ctx.rounded_rect(left + 8., 0., step - 16., 2.5, 1.25);
+        ctx.set_fill_color(accent);
+        ctx.fill();
+        ctx.restore();
+    }
+    fn on_unconsumed_key(&mut self, key: &agg_gui::Key, mods: agg_gui::Modifiers) -> EventResult {
+        use agg_gui::Key;
+        let state = &self.controls.state;
+        // A closing window remains in the tree until its last fade frame.
+        if self.floating != state.settings_window().get() || mods != Default::default() {
+            return EventResult::Ignored;
+        }
+        let active = self
+            .request
+            .get()
+            .unwrap_or_else(|| self.navigation.0.borrow().active);
+        let last = self.stops.len() - 1;
+        let next = match key {
+            Key::PageUp => active.saturating_sub(1),
+            Key::PageDown => (active + 1).min(last),
+            Key::Home => 0,
+            Key::End => last,
+            Key::Escape => {
+                state.dismiss_settings();
+                return EventResult::Consumed;
+            }
+            _ => return EventResult::Ignored,
+        };
+        // Keep an open drop-down anchored to its control until dismissed.
+        if !menu_open(self) {
+            agg_gui::focus::request_blur();
+            self.request.set(Some(next));
+        }
+        EventResult::Consumed
+    }
+    fn on_event(&mut self, _: &Event) -> EventResult {
+        EventResult::Ignored
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn shared_scroll_destination_crossfades_without_jumping_or_losing_the_selection() {
+        let _time = agg_gui::clock::scoped_virtual(None);
+        let stops = ["Appearance", "Window", "About"].map(|name| Stop {
+            name,
+            icon: fa::INFO_CIRCLE,
+            top: if name == "Appearance" { 0. } else { 500. },
+        });
+        let mut p = Position::default();
+        p.advance(&stops, Some(1), 400., Motion::Off);
+        assert_eq!(p.highlights[1].level, 1.);
+        p.advance(&stops, Some(2), 400., Motion::Fps60);
+        agg_gui::clock::advance(Duration::from_millis(70));
+        p.advance(&stops, None, 400., Motion::Fps60);
+        let mid = p.highlights[2].level;
+        assert!(mid > 0. && mid < 1.);
+        assert!((p.highlights[1].level + mid - 1.).abs() < 1e-6);
+        p.advance(&stops, Some(1), 400., Motion::Fps60);
+        assert_eq!(p.highlights[2].level, mid);
+        assert_eq!(p.offset.get(), 400.);
+        p.advance(&stops, None, 400., Motion::Off);
+        assert_eq!(p.highlights[1].level, 1.);
+        assert_eq!(p.highlights[2].level, 0.);
+        assert_eq!(p.position, 1.);
+        assert!(p.slide.is_none());
+    }
+    #[test]
+    fn section_indicator_and_card_track_the_viewport_even_on_reversal() {
+        let _time = agg_gui::clock::scoped_virtual(None);
+        let stops = ["Appearance", "Desktop"].map(|name| Stop {
+            name,
+            icon: fa::INFO_CIRCLE,
+            top: if name == "Appearance" { 0. } else { 930. },
+        });
+        let mut p = Position::default();
+        for target in [1, 0] {
+            p.advance(&stops, Some(target), 1000., Motion::Fps120);
+            agg_gui::clock::advance(Duration::from_millis(85));
+            p.advance(&stops, None, 1000., Motion::Fps120);
+            assert!(p.position > 0. && p.position < 1.);
+            assert!((p.offset.get() - p.position * 930.).abs() <= 1.);
+            assert!((p.highlights[1].level - p.position).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn short_reversals_settle_quickly_at_every_rate() {
+        let _time = agg_gui::clock::scoped_virtual(None);
+        for mode in [Motion::Fps30, Motion::Fps60, Motion::Fps120] {
+            for top in [0., 1200.] {
+                let stops = ["Appearance", "Desktop"].map(|name| Stop {
+                    name,
+                    icon: fa::INFO_CIRCLE,
+                    top: if name == "Appearance" { 0. } else { top },
+                });
+                let mut p = Position::default();
+                p.advance(&stops, Some(1), 1200., mode);
+                agg_gui::clock::advance(Duration::from_millis(34));
+                p.advance(&stops, None, 1200., mode);
+                let before = (p.position, p.offset.get());
+                p.advance(&stops, Some(0), 1200., mode);
+                assert_eq!(before, (p.position, p.offset.get()));
+                agg_gui::clock::advance(Duration::from_millis(35));
+                p.advance(&stops, None, 1200., mode);
+                assert!(p.position > 0. && p.position < before.0);
+                agg_gui::clock::advance(Duration::from_millis(115));
+                p.advance(&stops, None, 1200., mode);
+                assert!(
+                    p.slide.is_none(),
+                    "still moving at {mode:?}, distance {top}"
+                );
+                assert_eq!(
+                    (p.position, p.offset.get(), p.highlights[0].level),
+                    (0., 0., 1.)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn resizing_during_a_return_to_appearance_never_scrolls_back_down() {
+        let _time = agg_gui::clock::scoped_virtual(None);
+        let stops = ["Appearance", "About"].map(|name| Stop {
+            name,
+            icon: fa::INFO_CIRCLE,
+            top: if name == "Appearance" { 0. } else { 1200. },
+        });
+        for mode in [Motion::Fps30, Motion::Fps60, Motion::Fps120] {
+            let mut p = Position::default();
+            p.advance(&stops, Some(1), 1200., Motion::Off);
+            p.advance(&stops, Some(0), 1200., mode);
+            agg_gui::clock::advance(Duration::from_millis(68));
+            p.advance(&stops, None, 680., mode);
+            assert_eq!(p.offset.get(), 680.);
+            p.advance(&stops, None, 1200., mode);
+            assert_eq!(p.offset.get(), 680., "rebounded at {mode:?}");
+            agg_gui::clock::advance(Duration::from_millis(34));
+            p.advance(&stops, None, 1200., mode);
+            assert!(p.offset.get() < 680. && p.offset.get() > 0.);
+            agg_gui::clock::advance(Duration::from_millis(245));
+            p.advance(&stops, None, 1200., mode);
+            assert_eq!((p.offset.get(), p.position), (0., 0.));
+            assert!(p.slide.is_none());
+        }
+    }
+
+    #[test]
+    fn section_slide_keeps_its_deadline_during_resize_and_repeat_clicks() {
+        let _time = agg_gui::clock::scoped_virtual(None);
+        let stops = ["Appearance", "Desktop"].map(|name| Stop {
+            name,
+            icon: fa::INFO_CIRCLE,
+            top: if name == "Appearance" { 0. } else { 930. },
+        });
+        for repeat in [false, true] {
+            let mut p = Position::default();
+            p.advance(&stops, Some(1), 700., Motion::Fps60);
+            for frame in 1..=20 {
+                agg_gui::clock::advance(Duration::from_millis(17));
+                let limit = if repeat { 700. } else { 700. + frame as f64 };
+                p.advance(&stops, repeat.then_some(1), limit, Motion::Fps60);
+                assert!((p.offset.get() - limit * p.position).abs() <= 0.5);
+            }
+            assert_eq!(p.position, 1.);
+            assert_eq!(p.highlights[1].level, 1.);
+            assert!(p.slide.is_none());
+        }
+    }
+}

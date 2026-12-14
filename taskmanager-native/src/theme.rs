@@ -20,16 +20,32 @@
 //! stale frame. Releasing the pin there is what [`WindowTheme::sync`] would do next anyway.
 //! (On Windows `Window::theme` always reports the OS, so the probe just reads it.)
 
-use std::sync::Arc;
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
-use agg_gui_shell::winit::window::{Theme as WinitTheme, Window};
+use agg_gui_shell::winit::window::{Theme as WinitTheme, Window, WindowLevel};
 use taskmanager_core::{AppState, ThemeChoice};
 
 /// Keeps the window and the OS appearance in step with the app's theme.
 pub struct WindowTheme {
     window: Arc<Window>,
     /// The choice the window's appearance was last set for.
-    applied: Option<ThemeChoice>,
+    applied: Rc<Cell<Option<ThemeChoice>>>,
+    on_top: bool,
+}
+
+// The probe can release a pin and the user can restore the same choice before
+// the next idle pass. Both paths must track the actual window appearance.
+fn bind_probe(
+    state: &AppState,
+    release_and_read: impl Fn() -> Option<bool> + 'static,
+) -> Rc<Cell<Option<ThemeChoice>>> {
+    let applied = Rc::new(Cell::new(None));
+    let current = applied.clone();
+    state.set_system_appearance_probe(move || {
+        current.set(Some(ThemeChoice::System));
+        release_and_read()
+    });
+    applied
 }
 
 impl WindowTheme {
@@ -38,23 +54,33 @@ impl WindowTheme {
     /// before the first frame and on every idle pass.
     pub fn new(window: Arc<Window>, state: &AppState) -> Self {
         let probe_window = Arc::clone(&window);
-        state.set_system_appearance_probe(move || {
+        let applied = bind_probe(state, move || {
             probe_window.set_theme(None);
             os_dark(&probe_window)
         });
         Self {
             window,
-            applied: None,
+            applied,
+            on_top: false,
         }
     }
 
     /// Pin or release the window's appearance if the choice changed, then report the OS
     /// appearance while the choice is Match System. Cheap enough for every idle pass.
     pub fn sync(&mut self, state: &AppState) {
+        let top = state.settings().always_on_top;
+        if top != self.on_top {
+            self.window.set_window_level(if top {
+                WindowLevel::AlwaysOnTop
+            } else {
+                WindowLevel::Normal
+            });
+            self.on_top = top;
+        }
         let choice = state.theme();
-        if self.applied != Some(choice) {
+        if self.applied.get() != Some(choice) {
             self.window.set_theme(pinned(choice));
-            self.applied = Some(choice);
+            self.applied.set(Some(choice));
         }
         if choice == ThemeChoice::System {
             state.set_system_dark(os_dark(&self.window));
@@ -85,5 +111,21 @@ mod tests {
         assert_eq!(pinned(ThemeChoice::Light), Some(WinitTheme::Light));
         assert_eq!(pinned(ThemeChoice::Dark), Some(WinitTheme::Dark));
         assert_eq!(pinned(ThemeChoice::System), None);
+    }
+
+    #[test]
+    fn releasing_a_pin_between_idle_passes_invalidates_the_previous_choice() {
+        agg_gui::ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+        let state = AppState::new();
+        let applied = bind_probe(&state, || Some(false));
+        for choice in [ThemeChoice::Dark, ThemeChoice::Light] {
+            state.set_theme(choice);
+            applied.set(Some(choice));
+            state.set_theme(ThemeChoice::System);
+            state.set_theme(choice);
+            assert_eq!(applied.get(), Some(ThemeChoice::System));
+            assert_ne!(applied.get(), Some(state.theme()));
+        }
+        agg_gui::ui_thread::unbind_current_thread();
     }
 }

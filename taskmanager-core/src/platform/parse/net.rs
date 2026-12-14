@@ -8,6 +8,54 @@
 
 use crate::telemetry::NetKind;
 
+/// A single driver snapshot, ordered [receive, send] for each metric.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InterfaceCounters {
+    pub bytes: [u64; 2],
+    pub packets: [u64; 2],
+    pub errors: [u64; 2],
+    /// Discards may be unavailable independently on each side.
+    pub drops: [Option<u64>; 2],
+}
+
+/// Linux /proc/net/dev has eight receive columns then eight transmit
+/// columns. Do not include drops or collisions in the error counts.
+pub fn interface_counters(line: &str) -> Option<(&str, InterfaceCounters)> {
+    let (name, row) = line.rsplit_once(':')?;
+    let name = name.trim();
+    let mut fields = row.split_whitespace();
+    let mut values = [0_u64; 16];
+    for value in &mut values {
+        *value = fields.next()?.parse().ok()?;
+    }
+    if name.is_empty() || fields.next().is_some() {
+        return None;
+    }
+    Some((
+        name,
+        InterfaceCounters {
+            bytes: [values[0], values[8]],
+            packets: [values[1], values[9]],
+            errors: [values[2], values[10]],
+            drops: [Some(values[3]), Some(values[11])],
+        },
+    ))
+}
+
+#[test]
+fn network_device_columns_exclude_drops_and_reject_incomplete_lines() {
+    let line = "  eth0:1: 12345678900 20 0 7 0 0 0 1 390 5 3 9 0 0 0 0";
+    let (id, values) = interface_counters(line).unwrap();
+    assert_eq!(id, "eth0:1");
+    assert_eq!(values.bytes, [12345678900, 390]);
+    assert_eq!(values.packets, [20, 5]);
+    assert_eq!(values.errors, [0, 3]);
+    assert_eq!(values.drops, [Some(7), Some(9)]);
+    assert!(interface_counters(&line.replace(" 20 ", " ? ")).is_none());
+    assert!(interface_counters("eth0: 20 1 2").is_none());
+    assert!(interface_counters(&format!("{line} 1")).is_none());
+}
+
 /// Guess an interface's kind from its name (`lo0`, `wlp2s0`, `utun3`, `eth0`, Windows
 /// friendly names such as `Wi-Fi` or `vEthernet (WSL)`). `Other` when unsure.
 pub fn net_kind_from_name(name: &str) -> NetKind {

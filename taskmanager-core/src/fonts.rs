@@ -79,8 +79,45 @@ pub mod fa {
     /// fa-circle — the status bar's status dot.
     pub const CIRCLE: char = '\u{f111}';
 
+    pub const PLUG: char = '\u{f1e6}';
+    pub const BATTERY_FULL: char = '\u{f240}';
+    pub const BOLT: char = '\u{f0e7}';
+    pub const THERMOMETER_HALF: char = '\u{f2c9}';
+    pub const DESKTOP: char = '\u{f108}';
+    pub const TELEVISION: char = '\u{f26c}';
+    pub const CUBES: char = '\u{f1b3}';
+    pub const HDD_O: char = '\u{f0a0}';
+    pub const LAPTOP: char = '\u{f109}';
+
+    pub const DOWNLOAD: char = '\u{f019}';
+    pub const CALENDAR: char = '\u{f073}';
+    pub const COMMENTS: char = '\u{f086}';
+    pub const CODE: char = '\u{f121}';
+    pub const CHECK: char = '\u{f00c}';
+    pub const ARROW_DOWN: char = '\u{f063}';
+    pub const ARROW_UP: char = '\u{f062}';
+    pub const STEP_BACKWARD: char = '\u{f048}';
+    pub const STEP_FORWARD: char = '\u{f051}';
     /// Every code point above, for the coverage test.
-    pub const ALL: [char; 21] = [
+    pub const FILES_O: char = '\u{f0c5}';
+    pub const FOLDER_OPEN: char = '\u{f07c}';
+    pub const STOP: char = '\u{f04d}';
+    pub const TIMES_CIRCLE: char = '\u{f057}';
+    pub const EXCHANGE: char = '\u{f0ec}';
+    pub const ALL: [char; 44] = [
+        EXCHANGE,
+        FILES_O,
+        FOLDER_OPEN,
+        STOP,
+        TIMES_CIRCLE,
+        STEP_BACKWARD,
+        STEP_FORWARD,
+        ARROW_DOWN,
+        ARROW_UP,
+        CALENDAR,
+        COMMENTS,
+        CODE,
+        CHECK,
         TACHOMETER,
         HEARTBEAT,
         LIST_ALT,
@@ -102,6 +139,16 @@ pub mod fa {
         SUN_O,
         MOON_O,
         CIRCLE,
+        PLUG,
+        BATTERY_FULL,
+        BOLT,
+        THERMOMETER_HALF,
+        DESKTOP,
+        TELEVISION,
+        CUBES,
+        HDD_O,
+        LAPTOP,
+        DOWNLOAD,
     ];
 }
 
@@ -112,6 +159,33 @@ pub struct Fonts {
     pub ui: Arc<Font>,
     /// Font Awesome alone, for `Button::with_icon`.
     pub icons: Arc<Font>,
+    pub(crate) mono: Arc<Font>,
+    pub(crate) shared_text_cache: bool,
+    pub(crate) language: crate::language::Language,
+}
+impl Fonts {
+    /// Let a renderer with its own text mask cache reuse labels across
+    /// page rebuilds. Software views keep a bitmap per label by default.
+    pub fn with_shared_text_cache(mut self) -> Self {
+        self.shared_text_cache = true;
+        self
+    }
+
+    pub(crate) fn tr<'a>(&self, text: &'a str) -> &'a str {
+        self.language.text(text)
+    }
+    pub(crate) fn localized(&self, state: &crate::AppState) -> Self {
+        Self {
+            language: state.settings().language,
+            ..self.clone()
+        }
+    }
+    pub(crate) fn display(&self, style: crate::settings::Settings) -> Arc<Font> {
+        match style.display_font {
+            crate::settings::DisplayFont::NotoSans => self.ui.clone(),
+            crate::settings::DisplayFont::CascadiaCode => self.mono.clone(),
+        }
+    }
 }
 
 /// Install the Light look and the UI font for a display at `device_scale`, returning the
@@ -122,7 +196,16 @@ pub fn install_theme_and_fonts(device_scale: f64) -> Result<Fonts, &'static str>
     let ui = Arc::new(standard_ui_font());
     let icons = Arc::new(Font::from_slice(FONT_AWESOME_4_7)?);
     font_settings::set_system_font(Some(Arc::clone(&ui)));
-    Ok(Fonts { ui, icons })
+    let mono = Arc::new(
+        Font::from_slice(include_bytes!("../assets/CascadiaCode.ttf"))?.with_fallback(ui.clone()),
+    );
+    Ok(Fonts {
+        ui,
+        icons,
+        mono,
+        shared_text_cache: false,
+        language: Default::default(),
+    })
 }
 
 #[cfg(test)]

@@ -5,28 +5,31 @@
 //!   fine-grained per-boot stamp `ProcessKey` needs (PLAN §4.4). Protected processes
 //!   (and the Idle process, pid 0) refuse even `PROCESS_QUERY_LIMITED_INFORMATION`; their
 //!   keys fall back to sysinfo's whole-second start time (see `processes.rs`).
-//! - Ending a process: one handle opened with terminate + query rights; the creation time
-//!   is re-checked *on that handle* and `TerminateProcess` called on it, so a recycled pid
-//!   can never be hit. A polite end (`force == false`) also terminates for now: a WM_CLOSE
-//!   path for windowed apps arrives with the Processes page (M5).
+//! - Normal close posts WM_CLOSE to a current top-level application window.
+//!   Force quit alone asks for terminate rights. Both verify the creation stamp.
 //! - Kernel CPU split: `GetSystemTimes` deltas (kernel time includes idle, so kernel share
-//!   = (kernel − idle) / (kernel + user)). Windows has no cheap per-CPU split, so per-core
-//!   kernel shares stay `Unavailable` (PDH counters, M4).
+//!   = (kernel − idle) / (kernel + user)). Per-processor privileged time comes from PDH
+//!   on systems where processor indices are unambiguous.
 //! - Memory composition: `GetPerformanceInfo` (committed = commit total, cached = system
-//!   cache, wired = non-paged kernel pool).
+//!   cache, wired = non-paged kernel pool). PDH provides page I/O and fault totals.
 //! - Thread counts: one Toolhelp32 process snapshot per tick gives every process's thread
-//!   count and the system total.
+//!   count and base priority, plus the system thread total.
 //! - Applications: processes that own a visible, unowned top-level window with a title
 //!   (`EnumWindows`), collected once per tick.
 //! - Machine facts: cache totals from `GetLogicalProcessorInformationEx(RelationCache)`
-//!   (parsed by the core); interface kinds come from their names.
+//!   (parsed by the core); active adapter speeds from GetIfEntry2.
 //!
 //! Every `unsafe` block is a Win32 FFI call and says why it is sound.
+
+pub(crate) mod pdh;
+pub(super) mod storage;
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use taskmanager_core::platform::parse::logical_processor::parse_logical_processor_caches;
+use taskmanager_core::platform::parse::logical_processor::{
+    parse_logical_processor_caches, processor_packages,
+};
 use taskmanager_core::telemetry::{MachineInfo, MemorySample};
 use taskmanager_core::{ActionError, ProcessKey, Reading};
 use windows_sys::core::BOOL;
@@ -39,15 +42,17 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
 };
 use windows_sys::Win32::System::ProcessStatus::{GetPerformanceInfo, PERFORMANCE_INFORMATION};
 use windows_sys::Win32::System::SystemInformation::{
-    GetLogicalProcessorInformationEx, RelationCache, SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
+    GetLogicalProcessorInformationEx, RelationCache, RelationProcessorPackage,
+    LOGICAL_PROCESSOR_RELATIONSHIP, SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
 };
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetExitCodeProcess, GetProcessTimes, GetSystemTimes, OpenProcess,
-    TerminateProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+    GetCurrentProcess, GetExitCodeProcess, GetProcessTimes, GetSystemTimes,
+    IsProcessorFeaturePresent, OpenProcess, TerminateProcess, PF_VIRT_FIRMWARE_ENABLED,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetWindow, GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible,
-    GW_OWNER,
+    PostMessageW, GW_OWNER, WM_CLOSE,
 };
 
 use super::os_api::{Identity, KernelSplit, StampError, ThreadInfo};
@@ -90,6 +95,11 @@ impl OwnedHandle {
 
     /// The process's creation time, 100 ns units since 1601.
     fn creation_time(&self) -> Result<u64, StampError> {
+        self.process_times().map(|t| t[0])
+    }
+
+    /// Creation stamp, user ticks and kernel ticks in one query.
+    fn process_times(&self) -> Result<[u64; 3], StampError> {
         let mut times = [FILETIME {
             dwLowDateTime: 0,
             dwHighDateTime: 0,
@@ -103,7 +113,7 @@ impl OwnedHandle {
                 std::io::Error::last_os_error().to_string(),
             ));
         }
-        Ok(filetime(times[0]))
+        Ok([filetime(times[0]), filetime(times[3]), filetime(times[2])])
     }
 
     /// Whether the process is still running (its handle can outlive it).
@@ -139,23 +149,48 @@ pub fn read_identity(pid: u32) -> Result<Identity, StampError> {
     })
 }
 
-/// Open `key`'s process, re-check its creation time on that handle and terminate it.
-pub fn end_verified(key: ProcessKey, _force: bool) -> Result<(), ActionError> {
-    let handle = OwnedHandle::open(
-        key.pid.0,
-        PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
-    )
-    .map_err(StampError::into_action_error)?;
+/// Keep the verified process handle open throughout window discovery. A normal
+/// close cannot fall through to termination, even when no window accepts it.
+pub fn end_verified(key: ProcessKey, force: bool) -> Result<(), ActionError> {
+    let access = if force {
+        PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE
+    } else {
+        PROCESS_QUERY_LIMITED_INFORMATION
+    };
+    let handle = OwnedHandle::open(key.pid.0, access).map_err(StampError::into_action_error)?;
     if !handle.is_running() {
         return Err(ActionError::NotFound);
     }
-    let stamp = handle
+    if handle
         .creation_time()
-        .map_err(StampError::into_action_error)?;
-    if stamp != key.start_time {
+        .map_err(StampError::into_action_error)?
+        != key.start_time
+    {
         return Err(ActionError::IdentityChanged);
     }
-    terminate(&handle)
+    if force {
+        return terminate(&handle);
+    }
+    let windows = application_windows(Some(key.pid.0)).map_err(ActionError::Failed)?;
+    let hwnd = windows.first.ok_or(ActionError::Unsupported)?;
+    if !handle.is_running() {
+        return Err(ActionError::NotFound);
+    }
+    // A window may disappear or change owners during enumeration.
+    if window_owner(hwnd) != Some(key.pid.0) {
+        return Err(ActionError::Unsupported);
+    }
+    // SAFETY: a non-null HWND just checked above. WM_CLOSE takes no pointers.
+    // Posting lets the app show save dialogs without blocking Task Manager.
+    if unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) } != 0 {
+        return Ok(());
+    }
+    let error = std::io::Error::last_os_error();
+    if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) {
+        Err(ActionError::PermissionDenied)
+    } else {
+        Err(ActionError::Failed(error.to_string()))
+    }
 }
 
 fn terminate(handle: &OwnedHandle) -> Result<(), ActionError> {
@@ -198,11 +233,8 @@ pub fn sysinfo_uid(_uid: u32) -> Option<sysinfo::Uid> {
     None
 }
 
-/// Whether process `pid`'s disk I/O counters are readable: sysinfo's Windows I/O counters come from the process handle it opens; processes it
-/// cannot open are already blanked through `ZERO_USAGE_MEANS_DENIED`.
-pub fn disk_io_readable(_pid: u32) -> bool {
-    true
-}
+mod task;
+pub(crate) use self::task::sample_task;
 
 /// Whether `mount` is the system drive (`%SystemDrive%\`, normally `C:\`).
 pub fn is_system_mount(mount: &Path) -> bool {
@@ -213,17 +245,46 @@ pub fn is_system_mount(mount: &Path) -> bool {
         .eq_ignore_ascii_case(drive.trim_end_matches('\\'))
 }
 
-/// Machine-wide kernel share from `GetSystemTimes` deltas; no per-CPU split.
+/// Machine-wide kernel share and per-logical-processor privileged time.
 pub struct KernelCpu {
+    processors: Option<pdh::Query<2>>,
+    pub(super) demand: Reading<u32>,
     previous: Option<(u64, u64, u64)>,
 }
 
 impl KernelCpu {
     pub fn new() -> Self {
-        Self { previous: None }
+        Self {
+            previous: None,
+            demand: Reading::Unavailable,
+            processors: pdh::Query::new([
+                r"\Processor(*)\% Privileged Time",
+                r"\System\Processor Queue Length",
+            ]),
+        }
     }
 
     pub fn sample(&mut self) -> Result<Option<KernelSplit>, String> {
+        // The system queue is an instantaneous gauge, valid on the first
+        // sample and independent of per-processor group numbering.
+        let ready = self.processors.as_mut().is_some_and(|q| q.collect());
+        self.demand = self
+            .processors
+            .as_ref()
+            .and_then(|q| q.raw_total(1))
+            .and_then(|n| u32::try_from(n).ok())
+            .into();
+        // GetSystemTimes also covers only the caller's primary group on
+        // large systems. Never report that group as the whole machine.
+        let Some(count) = super::topology::windows_processor_count() else {
+            self.previous = None;
+            return Ok(None);
+        };
+        let per_cpu = self
+            .processors
+            .as_mut()
+            .and_then(|query| ready.then(|| super::topology::windows_kernel(count, query.rows(0))))
+            .unwrap_or_default();
         let mut idle = FILETIME {
             dwLowDateTime: 0,
             dwHighDateTime: 0,
@@ -233,6 +294,7 @@ impl KernelCpu {
         // SAFETY: three distinct, writable FILETIMEs.
         let ok = unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) };
         if ok == 0 {
+            self.previous = None;
             return Err(format!(
                 "GetSystemTimes failed: {}",
                 std::io::Error::last_os_error()
@@ -247,7 +309,7 @@ impl KernelCpu {
             KernelSplit {
                 total: (total > 0)
                     .then(|| (kernel.saturating_sub(idle) as f64 / total as f64 * 100.0) as f32),
-                per_cpu: Vec::new(),
+                per_cpu,
             }
         });
         self.previous = Some(now);
@@ -255,21 +317,33 @@ impl KernelCpu {
     }
 }
 
-/// Memory composition from `GetPerformanceInfo`.
-pub struct MemoryExtras;
+/// Composition and a single persistent query for the four paging counters.
+pub struct MemoryExtras {
+    query: Option<pdh::Query<4>>,
+    paging: super::paging::WindowsPaging,
+}
 
 impl MemoryExtras {
     pub fn new() -> Self {
-        Self
+        Self {
+            query: pdh::Query::new([
+                r"\Memory\Pages Input/sec",
+                r"\Memory\Pages Output/sec",
+                r"\Memory\Page Faults/sec",
+                r"\Memory\Write Copies/sec",
+            ]),
+            paging: Default::default(),
+        }
     }
 
     pub fn fill(&mut self, memory: &mut MemorySample) -> Result<(), String> {
-        // No cheap source for these on Windows (the compression store and paging counters
-        // need PDH, M4; Windows has no pressure level), so they are permanently absent.
+        let totals = self.query.as_mut().map_or([None; 4], |query| {
+            query.collect();
+            std::array::from_fn(|index| query.raw_total(index))
+        });
+        self.paging.fill(memory, totals);
         memory.app = Reading::Unsupported;
         memory.compressed = Reading::Unsupported;
-        memory.page_ins = Reading::Unsupported;
-        memory.page_outs = Reading::Unsupported;
         memory.pressure_pct = Reading::Unsupported;
         memory.pressure_level = Reading::Unsupported;
         let size = std::mem::size_of::<PERFORMANCE_INFORMATION>() as u32;
@@ -285,9 +359,17 @@ impl MemoryExtras {
             ));
         }
         let page = info.PageSize as u64;
-        memory.committed = Reading::Value(info.CommitTotal as u64 * page);
-        memory.cached = Reading::Value(info.SystemCache as u64 * page);
-        memory.wired = Reading::Value(info.KernelNonpaged as u64 * page);
+        super::paging::windows_memory(
+            memory,
+            page,
+            [
+                info.CommitTotal as u64,
+                info.CommitLimit as u64,
+                info.CommitPeak as u64,
+                info.SystemCache as u64,
+                info.KernelNonpaged as u64,
+            ],
+        );
         Ok(())
     }
 }
@@ -320,7 +402,13 @@ impl Threads {
         // `dwSize` set as the API requires.
         let mut more = unsafe { Process32FirstW(snapshot.0, &mut entry) } != 0;
         while more {
-            per_pid.insert(entry.th32ProcessID, entry.cntThreads);
+            per_pid.insert(
+                entry.th32ProcessID,
+                super::os_api::ThreadDetails {
+                    count: entry.cntThreads,
+                    priority: entry.pcPriClassBase,
+                },
+            );
             total += u64::from(entry.cntThreads);
             // SAFETY: as above.
             more = unsafe { Process32NextW(snapshot.0, &mut entry) } != 0;
@@ -340,25 +428,62 @@ pub struct AppClassifier {
     windowed: HashSet<u32>,
 }
 
-/// `EnumWindows` callback: adds the owner pid of each app-like window to the set behind
-/// `lparam`.
-unsafe extern "system" fn collect_window_owner(hwnd: HWND, lparam: LPARAM) -> BOOL {
-    // SAFETY: `lparam` is the `&mut HashSet<u32>` `begin_tick` passed, valid for the whole
-    // synchronous `EnumWindows` call; `hwnd` is a window handle the system just gave us.
+#[derive(Default)]
+struct Windows {
+    pids: HashSet<u32>,
+    target: Option<u32>,
+    first: Option<HWND>,
+}
+
+fn window_owner(hwnd: HWND) -> Option<u32> {
+    let mut pid = 0;
+    // SAFETY: these queries take a window handle and a writable PID slot.
     unsafe {
-        let pids = &mut *(lparam as *mut HashSet<u32>);
-        let app_like = IsWindowVisible(hwnd) != 0
-            && GetWindow(hwnd, GW_OWNER).is_null()
-            && GetWindowTextLengthW(hwnd) > 0;
-        if app_like {
-            let mut pid = 0u32;
-            GetWindowThreadProcessId(hwnd, &mut pid);
-            if pid != 0 {
-                pids.insert(pid);
+        if IsWindowVisible(hwnd) == 0
+            || !GetWindow(hwnd, GW_OWNER).is_null()
+            || GetWindowTextLengthW(hwnd) <= 0
+        {
+            return None;
+        }
+        GetWindowThreadProcessId(hwnd, &mut pid);
+    }
+    (pid != 0).then_some(pid)
+}
+
+unsafe extern "system" fn collect_window_owner(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    // SAFETY: application_windows passes this unique borrow synchronously.
+    let windows = unsafe { &mut *(lparam as *mut Windows) };
+    if windows.first.is_none() {
+        if let Some(pid) = window_owner(hwnd) {
+            if windows.target == Some(pid) {
+                windows.first = Some(hwnd);
+            } else if windows.target.is_none() {
+                windows.pids.insert(pid);
             }
         }
     }
     1
+}
+
+fn application_windows(target: Option<u32>) -> Result<Windows, String> {
+    let mut windows = Windows {
+        target,
+        ..Default::default()
+    };
+    // SAFETY: EnumWindows finishes all callbacks before the borrow ends.
+    let ok = unsafe {
+        EnumWindows(
+            Some(collect_window_owner),
+            &mut windows as *mut Windows as LPARAM,
+        )
+    };
+    if ok == 0 {
+        return Err(format!(
+            "EnumWindows failed: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok(windows)
 }
 
 impl AppClassifier {
@@ -367,25 +492,8 @@ impl AppClassifier {
             windowed: HashSet::new(),
         }
     }
-
-    /// Collect this tick's window owners.
     pub fn begin_tick(&mut self) -> Result<(), String> {
-        let mut pids = HashSet::new();
-        // SAFETY: the callback only touches `pids` through the pointer we pass, and
-        // EnumWindows returns before `pids` goes out of scope.
-        let ok = unsafe {
-            EnumWindows(
-                Some(collect_window_owner),
-                &mut pids as *mut HashSet<u32> as LPARAM,
-            )
-        };
-        if ok == 0 {
-            return Err(format!(
-                "EnumWindows failed: {}",
-                std::io::Error::last_os_error()
-            ));
-        }
-        self.windowed = pids;
+        self.windowed = application_windows(None)?.pids;
         Ok(())
     }
 
@@ -394,20 +502,81 @@ impl AppClassifier {
     }
 }
 
-/// Fill cache totals; interface kinds come from their names (set by `devices`).
+/// Fill cache totals and negotiated link speeds at inventory refresh.
 pub fn machine_extras(info: &mut MachineInfo) {
-    let totals = parse_logical_processor_caches(&cache_records());
+    let totals = parse_logical_processor_caches(&processor_records(RelationCache));
+    info.cpu.sockets = processor_packages(
+        &processor_records(RelationProcessorPackage),
+        std::mem::size_of::<usize>(),
+    )
+    .into();
+    // SAFETY: a documented processor feature ID, with no pointers or handles.
+    let enabled = unsafe { IsProcessorFeaturePresent(PF_VIRT_FIRMWARE_ENABLED) } != 0;
+    info.cpu.virtualization = enabled
+        .then(|| taskmanager_core::telemetry::CpuInfo::FIRMWARE_VIRTUALIZATION.to_owned())
+        .into();
     info.cpu.l1 = totals.l1.into();
     info.cpu.l2 = totals.l2.into();
     info.cpu.l3 = totals.l3.into();
+    for interface in &mut info.networks {
+        link_speed(interface);
+    }
 }
 
-/// The raw `GetLogicalProcessorInformationEx(RelationCache)` buffer (empty on failure).
-fn cache_records() -> Vec<u8> {
+/// Resolve the same alias as sysinfo, including renamed adapters.
+fn interface_row(
+    name: &str,
+) -> Option<windows_sys::Win32::NetworkManagement::IpHelper::MIB_IF_ROW2> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        ConvertInterfaceAliasToLuid, GetIfEntry2, MIB_IF_ROW2,
+    };
+    let alias: Vec<_> = name.encode_utf16().chain([0]).collect();
+    let mut row = MIB_IF_ROW2::default();
+    // SAFETY: alias is NUL terminated and lives through the call. Both out
+    // pointers refer to initialized, writable storage with the native layout.
+    unsafe {
+        if ConvertInterfaceAliasToLuid(alias.as_ptr(), &mut row.InterfaceLuid) != 0
+            || GetIfEntry2(&mut row) != 0
+        {
+            return None;
+        }
+    }
+    Some(row)
+}
+
+pub(super) fn link_drops(name: &str) -> [Option<u64>; 2] {
+    interface_row(name).map_or([None; 2], |row| {
+        [Some(row.InDiscards), Some(row.OutDiscards)]
+    })
+}
+
+fn link_speed(interface: &mut taskmanager_core::telemetry::NetInfo) {
+    use taskmanager_core::telemetry::NetKind;
+    use windows_sys::Win32::NetworkManagement::{
+        IpHelper::{IF_TYPE_ETHERNET_CSMACD, IF_TYPE_IEEE80211},
+        Ndis::IfOperStatusUp,
+    };
+    let Some(row) = interface_row(&interface.id) else {
+        return;
+    };
+    interface.kind = match row.Type {
+        IF_TYPE_ETHERNET_CSMACD => NetKind::Ethernet,
+        IF_TYPE_IEEE80211 => NetKind::WiFi,
+        _ => return,
+    };
+    let (rx, tx) = (row.ReceiveLinkSpeed, row.TransmitLinkSpeed);
+    if row.OperStatus == IfOperStatusUp && ![rx, tx].iter().any(|&v| v == 0 || v == u64::MAX) {
+        interface.link_speed_bps = Reading::Value(rx);
+        interface.tx_link_speed_bps = (tx != rx).then_some(tx);
+    }
+}
+
+/// Query a single relationship at a time so failures remain independent.
+fn processor_records(relation: LOGICAL_PROCESSOR_RELATIONSHIP) -> Vec<u8> {
     let mut len = 0u32;
     // SAFETY: a null buffer with length 0 asks only for the required length.
     unsafe {
-        GetLogicalProcessorInformationEx(RelationCache, std::ptr::null_mut(), &mut len);
+        GetLogicalProcessorInformationEx(relation, std::ptr::null_mut(), &mut len);
     }
     if len == 0 {
         return Vec::new();
@@ -417,7 +586,7 @@ fn cache_records() -> Vec<u8> {
     // SAFETY: `storage` holds at least `len` writable, aligned bytes.
     let ok = unsafe {
         GetLogicalProcessorInformationEx(
-            RelationCache,
+            relation,
             storage
                 .as_mut_ptr()
                 .cast::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(),
@@ -432,4 +601,58 @@ fn cache_records() -> Vec<u8> {
         .flat_map(|word| word.to_le_bytes())
         .take(len as usize)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, PeekMessageW, MSG, PM_REMOVE, WS_EX_NOACTIVATE, WS_POPUP,
+        WS_VISIBLE,
+    };
+
+    #[test]
+    fn windows_processor_package_inventory() {
+        let mut info = MachineInfo::default();
+        machine_extras(&mut info);
+        assert!(info.cpu.sockets.value().is_some_and(|n| *n > 0));
+        assert!(info.cpu.l1.is_value() || info.cpu.l2.is_value());
+    }
+
+    #[test]
+    fn polite_request_queues_close_for_a_real_test_window() {
+        let pid = std::process::id();
+        let key = ProcessKey::new(pid, read_identity(pid).expect("test process").stamp);
+        // SAFETY: use the predefined STATIC class with literal UTF-16 strings.
+        // This nonactivating test window belongs to the calling thread.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_NOACTIVATE,
+                windows_sys::w!("STATIC"),
+                windows_sys::w!("TaskManager window close test"),
+                WS_POPUP | WS_VISIBLE,
+                -2000,
+                -2000,
+                1,
+                1,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null(),
+            )
+        };
+        assert!(!hwnd.is_null());
+        let request = end_verified(key, false);
+        let mut msg = MSG::default();
+        // SAFETY: retrieve only our own window's close message, without dispatch.
+        let received = unsafe { PeekMessageW(&mut msg, hwnd, WM_CLOSE, WM_CLOSE, PM_REMOVE) };
+        // SAFETY: same thread as the creating call, message not dispatched.
+        unsafe {
+            DestroyWindow(hwnd);
+        }
+        assert_eq!(request, Ok(()));
+        assert_ne!(received, 0);
+        assert_eq!(msg.message, WM_CLOSE);
+    }
 }

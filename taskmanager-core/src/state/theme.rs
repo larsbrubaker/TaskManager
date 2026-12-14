@@ -1,5 +1,5 @@
 //! The theme on the state side: the user's [`ThemeChoice`] (the sidebar footer's sun / moon
-//! button, `TASKMANAGER_THEME`, later the Settings page), the OS appearance the shell
+//! button, `TASKMANAGER_THEME`, and the Settings page), the OS appearance the shell
 //! reports for Match System ([`AppState::set_system_dark`]), and installing the resolved
 //! look.
 //!
@@ -24,7 +24,6 @@ use crate::theme::{self, ThemeChoice};
 /// See the module docs.
 #[derive(Default)]
 pub(super) struct ThemeState {
-    choice: Cell<ThemeChoice>,
     /// The OS appearance: `Some(true)` dark, `None` unknown.
     system_dark: Cell<Option<bool>>,
     /// The look last installed (`None` before the first [`AppState::apply_theme`]).
@@ -44,25 +43,21 @@ impl AppState {
 
     /// The user's choice: Match System, Light or Dark.
     pub fn theme(&self) -> ThemeChoice {
-        self.theme_state().choice.get()
+        self.settings().theme
     }
 
     /// Use `choice`, switching the look now if it changes it. Switching to Match System
     /// first refreshes the OS appearance through the probe, if one is installed.
     pub fn set_theme(&self, choice: ThemeChoice) {
-        if self.theme() != choice {
-            if choice == ThemeChoice::System {
-                // Clone out of the cell: the probe may call back into the shell.
-                let probe = self.theme_state().probe.borrow().clone();
-                if let Some(probe) = probe {
-                    self.theme_state().system_dark.set(probe());
-                }
+        self.edit_settings(|s| s.theme = choice);
+    }
+    pub(super) fn prepare_theme(&self, choice: ThemeChoice) {
+        if self.theme() != choice && choice == ThemeChoice::System {
+            // Clone out of the cell: the probe may call back into the shell.
+            let probe = self.theme_state().probe.borrow().clone();
+            if let Some(probe) = probe {
+                self.theme_state().system_dark.set(probe());
             }
-            self.theme_state().choice.set(choice);
-            // Installing a new look bumps `theme_version`, which rebuilds the chrome
-            // (the footer button shows the look). A choice that keeps the look shows
-            // nothing new yet; the Settings page will read the choice when it lands.
-            self.apply_theme_if_changed();
         }
     }
 
@@ -116,7 +111,7 @@ impl AppState {
         Self::changed(&self.theme_state().version);
     }
 
-    fn apply_theme_if_changed(&self) {
+    pub(super) fn apply_theme_if_changed(&self) {
         if self.theme_state().applied_dark.get() != Some(self.is_dark()) {
             self.apply_theme();
         }

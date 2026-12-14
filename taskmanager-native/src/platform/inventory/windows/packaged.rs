@@ -1,0 +1,71 @@
+//! Current-user manifest declarations supplement the desktop listing. They
+//! have no switch state or revision and can never be sent to Task Scheduler.
+use super::{windows_row, Report};
+use taskmanager_core::platform::{inventory::StartupSource, parse::reports::windows_startup};
+
+pub(super) const PARTIAL: &str = "Some packaged startup entries could not be read.";
+
+pub(super) fn parse(text: &str) -> Result<Report, String> {
+    let mut lines = text.trim_start_matches('\u{feff}').lines();
+    let mut desktop = String::new();
+    loop {
+        match lines.next() {
+            Some("TM-PACKAGES") => break,
+            Some(line) => {
+                desktop.push_str(line);
+                desktop.push('\n');
+            }
+            None => return Err("Unrecognized Windows startup listing".into()),
+        }
+    }
+    let mut report = windows_startup(&desktop)?;
+    let mut partial = match lines.next_back() {
+        Some("TM-END") => false,
+        Some("TM-PARTIAL") => true,
+        _ => {
+            report.note = PARTIAL.into();
+            return Ok(report);
+        }
+    };
+    let first = report.rows.len();
+    let mut seen = std::collections::HashSet::new();
+    let mut names = std::collections::HashMap::new();
+    let sources = report.startup_sources.get_or_insert_with(Vec::new);
+    for line in lines {
+        let Some(row) = windows_row(line) else {
+            partial = true;
+            continue;
+        };
+        let valid = row[3].split_once(" · ").is_some_and(|(key, task)| {
+            !task.trim().is_empty()
+                && key.split_once('!').is_some_and(|(family, app)| {
+                    !family.is_empty() && !family.contains('\\') && !app.is_empty()
+                })
+        });
+        if !valid || row[0] == "—" {
+            partial = true;
+            continue;
+        }
+        if seen.insert(row[3].to_lowercase()) {
+            *names.entry(row[0].to_lowercase()).or_insert(0usize) += 1;
+            report.rows.push(row);
+            sources.push(StartupSource::PackagedApp);
+        }
+    }
+    // A single Start title may cover several independent task declarations.
+    // Qualify every duplicate, regardless of manifest enumeration order.
+    for row in &mut report.rows[first..] {
+        if names[&row[0].to_lowercase()] > 1 {
+            if let Some((_, task)) = row[3].split_once(" · ") {
+                row[0] = format!("{} · {task}", row[0]);
+            }
+        }
+    }
+    if partial {
+        report.note = PARTIAL.into();
+    }
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests;

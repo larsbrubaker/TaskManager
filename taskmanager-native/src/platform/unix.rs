@@ -14,6 +14,11 @@ pub fn sysinfo_uid(uid: u32) -> Option<sysinfo::Uid> {
 
 /// CPU time (user + system) this process has used so far.
 pub fn process_cpu_time() -> Option<std::time::Duration> {
+    let split = own_cpu_split()?;
+    split.user.checked_add(split.kernel)
+}
+
+pub(super) fn own_cpu_split() -> Option<taskmanager_core::process::CpuSplit> {
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
     // SAFETY: `usage` is a writable `rusage`; `getrusage` fills it on success.
     if unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } != 0 {
@@ -21,12 +26,15 @@ pub fn process_cpu_time() -> Option<std::time::Duration> {
     }
     // SAFETY: zero-initialised plain data, filled by the kernel.
     let usage = unsafe { usage.assume_init() };
-    let micros = |t: libc::timeval| {
-        u64::try_from(t.tv_sec).unwrap_or(0) * 1_000_000 + u64::try_from(t.tv_usec).unwrap_or(0)
+    let duration = |t: libc::timeval| {
+        let seconds = u64::try_from(t.tv_sec).ok()?;
+        let micros = u32::try_from(t.tv_usec).ok()?;
+        (micros < 1_000_000).then(|| std::time::Duration::new(seconds, micros * 1000))
     };
-    Some(std::time::Duration::from_micros(
-        micros(usage.ru_utime) + micros(usage.ru_stime),
-    ))
+    Some(taskmanager_core::process::CpuSplit {
+        user: duration(usage.ru_utime)?,
+        kernel: duration(usage.ru_stime)?,
+    })
 }
 
 /// The calling thread's `errno` after a failed libc call.
@@ -97,5 +105,45 @@ mod tests {
         assert!(matches!(signal_error(libc::EINVAL), ActionError::Failed(_)));
         assert_eq!(termination_signal(true), libc::SIGKILL);
         assert_eq!(termination_signal(false), libc::SIGTERM);
+    }
+}
+
+/// Require all three intervals. The sysinfo fallback for a failed read
+/// would make an unavailable measurement look like a completely idle host.
+#[cfg(target_os = "macos")]
+pub(super) fn load_average() -> Option<[f32; 3]> {
+    let mut values = [0.0; 3];
+    // SAFETY: getloadavg can write at most three doubles to this array.
+    let count = unsafe { libc::getloadavg(values.as_mut_ptr(), 3) };
+    let result = values.map(|v| v as f32);
+    (count == 3 && result.iter().all(|v| v.is_finite() && *v >= 0.)).then_some(result)
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn load_average() -> Option<[f32; 3]> {
+    parse_load(&std::fs::read_to_string("/proc/loadavg").ok()?)
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn parse_load(text: &str) -> Option<[f32; 3]> {
+    let mut fields = text.split_whitespace();
+    let mut next = || {
+        fields
+            .next()?
+            .parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite() && *v >= 0.)
+    };
+    Some([next()?, next()?, next()?])
+}
+
+#[test]
+fn linux_load_fields_never_shift_or_fill_a_missing_period() {
+    assert_eq!(
+        parse_load("0.00  3.20 1.75 2/230 456"),
+        Some([0., 3.2, 1.75])
+    );
+    for text in ["", "1 2", "1 bad 3 4", "1 -2 3", "1 2 inf", "NaN 0 0"] {
+        assert_eq!(parse_load(text), None);
     }
 }

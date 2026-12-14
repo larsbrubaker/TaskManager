@@ -1,0 +1,30 @@
+//! Windows inventory and Settings handoff labels.
+pub(super) fn spanish(original: &str) -> &str {
+    match original {
+        "Source / state" => "Origen / estado",
+        "Tasks" => "Tareas",
+        "Logon tasks" => "Tareas de inicio",
+        "Changes future sign-in for this account. Running apps stay open." => "Afecta al próximo inicio de sesión de esta cuenta. Las aplicaciones abiertas siguen activas.",
+        "Logon tasks unavailable. Other entries use Windows Settings." => "Tareas de inicio no disponibles. Usa la configuración de Windows para las demás entradas.",
+        "Manage logon tasks here and other entries in Windows Settings." => "Gestiona las tareas de inicio aquí y las demás entradas en la configuración de Windows.",
+        "Startup declared by this app. Check its status in Windows Settings." => "La aplicación declara un inicio. Consulta su estado en Configuración de Windows.",
+        "Some packaged startup entries could not be read." => "No se pudieron leer algunas entradas de inicio de paquetes.",
+        "Registry" => "Registro",
+        "Startup folder" => "Carpeta Inicio",
+        "Account" => "Cuenta",
+        "Open Settings → Apps → Installed apps manually." => "Abre Configuración → Aplicaciones → Aplicaciones instaladas.",
+        "Choose Refresh after making changes in Windows Settings." => "Pulsa Actualizar tras cambiar la configuración de Windows.",
+        "Manage this app in Windows Settings." => "Gestiona esta aplicación en la configuración de Windows.",
+        "App name copied." => "Nombre de la aplicación copiado.",
+        "Copy name" => "Copiar nombre",
+        "Open Settings" => "Abrir ajustes",
+        "Find this app by name in Installed apps." => "Busca su nombre en Aplicaciones instaladas.",
+        "Choose Uninstall if Windows offers it." => "Elige Desinstalar si está disponible.",
+        "Windows Settings" => "Configuración de Windows",
+        "Manage startup switches in Windows Settings." => "Gestiona el inicio en la configuración de Windows.",
+        "Opening Windows Settings…" => "Abriendo la configuración de Windows…",
+        "Could not open Windows Settings. Open Settings → Apps → Startup." => "No se pudo abrir la configuración. Ve a Configuración → Aplicaciones → Inicio.",
+        "Unrecognized Windows startup listing" => "No se reconoce la lista de inicio de Windows",
+        _ => super::paging::spanish(original),
+    }
+}

@@ -1,0 +1,373 @@
+//! Expand details without remounting the search field or scrolling the table.
+use super::*;
+use crate::format::format_count;
+use crate::settings::Motion;
+use crate::ui::instruments::Display;
+use crate::ui::{instruments::transition::Transition, SecondaryButton as _};
+
+#[derive(Default)]
+pub(super) struct Panel {
+    expanded: Cell<bool>,
+    slide: RefCell<Option<Transition>>,
+    height: Cell<f64>,
+}
+
+impl Panel {
+    pub(super) fn target(&self, open: bool, mode: Motion) {
+        self.expanded.set(open);
+        let target = if open { 144. } else { 0. };
+        *self.slide.borrow_mut() = Some(Transition::navigation(self.height.get(), target, mode));
+    }
+    fn tick(&self, mode: Motion) -> u64 {
+        if mode == Motion::Off {
+            self.target(self.expanded.get(), mode);
+        }
+        let h = self
+            .slide
+            .borrow_mut()
+            .as_mut()
+            .map_or(0., Transition::tick);
+        self.height.set(h.round());
+        self.height.get() as u64
+    }
+}
+
+pub(super) fn details(browser: &Rc<Browser>, fonts: &Fonts) -> View {
+    let (key, b, f) = (browser.clone(), browser.clone(), fonts.clone());
+    Box::new(
+        Rebuilder::new(
+            move || {
+                let version = key.version();
+                let mode = key.state.settings().motion;
+                let switches = key.context.advance(mode);
+                let faults = key.ranking.advance(mode);
+                let subset = key.subset.advance(mode);
+                key.refresh();
+                let panel = &key.properties;
+                let selected = key.state.selected_process();
+                if panel.expanded.get()
+                    && !key
+                        .latest
+                        .borrow()
+                        .as_ref()
+                        .and_then(|s| s.processes.value())
+                        .is_some_and(|t| selected.is_some_and(|k| t.get(&k).is_some()))
+                {
+                    panel.target(false, Motion::Off);
+                }
+                (version << 11)
+                    | ((subset as u64) << 10)
+                    | ((switches as u64) << 9)
+                    | ((faults as u64) << 8)
+                    | panel.tick(mode)
+            },
+            move || {
+                Box::new(
+                    SizedBox::new()
+                        .with_height(156. + b.properties.height.get())
+                        .with_h_anchor(HAnchor::STRETCH)
+                        .with_child(details::build(&b, &f)),
+                )
+            },
+        )
+        .with_h_anchor(HAnchor::STRETCH),
+    )
+}
+
+pub(super) fn button(browser: &Rc<Browser>, f: &Fonts) -> View {
+    let b = browser.clone();
+    let label = if b.properties.expanded.get() {
+        "Fewer details"
+    } else {
+        "Properties"
+    };
+    Box::new(
+        Button::new(f.tr(label), f.ui.clone())
+            .secondary()
+            .with_name("process-properties")
+            .on_click(move || {
+                b.properties
+                    .target(!b.properties.expanded.get(), b.state.settings().motion);
+                b.change();
+            }),
+    )
+}
+
+fn started(ms: u64) -> Reading<String> {
+    let Ok(t) = time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(ms) * 1_000_000) else {
+        return Reading::Unavailable;
+    };
+    Reading::Value(format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
+        t.year(),
+        u8::from(t.month()),
+        t.day(),
+        t.hour(),
+        t.minute(),
+        t.second()
+    ))
+}
+
+pub(super) fn cpu_duration(d: std::time::Duration) -> String {
+    if d.is_zero() || d.as_secs() > 0 {
+        crate::format::format_duration_short(d)
+    } else if d.as_millis() == 0 {
+        "<1 ms".into()
+    } else {
+        format!("{} ms", d.as_millis())
+    }
+}
+
+pub(super) fn append(
+    mut body: FlexColumn,
+    b: &Rc<Browser>,
+    f: &Fonts,
+    p: &ProcessRow,
+) -> FlexColumn {
+    let height = b.properties.height.get();
+    let rows = ((height + 12.) / 48.) as usize;
+    if rows == 0 {
+        return body;
+    }
+    let subset = p.fault_detail.filter(|_| b.subset.shown.get());
+    let mut values = vec![
+        (
+            "Architecture",
+            "arch",
+            display(p.arch.as_ref(), Clone::clone),
+        ),
+        (
+            "Started",
+            "start",
+            display(p.started_unix_ms.and_then(started), |v| v),
+        ),
+        (
+            "Priority",
+            "priority",
+            display(p.priority, |v| v.to_string()),
+        ),
+        (
+            subset.map_or("Page faults", |d| faults::title(d.kind)),
+            "faults",
+            display(
+                subset.map_or(p.page_faults, |d| Reading::Value(d.total)),
+                format_count,
+            ),
+        ),
+        (
+            "Private memory",
+            "private",
+            display(p.private_memory, format_bytes),
+        ),
+        (
+            "Up time",
+            "uptime",
+            display(p.uptime_secs, |secs| {
+                crate::format::format_duration_short(std::time::Duration::from_secs(secs))
+            }),
+        ),
+        (
+            "Total read",
+            "read",
+            display(p.disk_total_read, format_bytes),
+        ),
+        (
+            "Total written",
+            "written",
+            display(p.disk_total_written, format_bytes),
+        ),
+        (
+            "Energy impact",
+            "energy",
+            display(p.energy_score, |v| format!("{v:.1} / 100")),
+        ),
+        ("GPU", "gpu", percent(p.gpu_pct)),
+        ("NPU", "npu", percent(p.npu_pct)),
+        (
+            subset.map_or("Page faults/sec", |d| faults::rate_title(d.kind)),
+            "fault-rate",
+            display(
+                subset.map_or(p.faults_per_sec, |d| d.per_sec.into()),
+                ranking::event_rate,
+            ),
+        ),
+    ];
+    let columns = if let Some(times) = p.cpu_split {
+        values.insert(4, ("User time", "user-time", cpu_duration(times.user)));
+        values.insert(
+            9,
+            ("Kernel time", "kernel-time", cpu_duration(times.kernel)),
+        );
+        5
+    } else {
+        4
+    };
+    if b.state.rank_wakeups().get()
+        && b.state.rank_idle().get()
+        && (p.idle_wakeups.is_value() || p.idle_wakeups_per_sec.is_value())
+    {
+        values.push((
+            "Package idle wakeups/sec",
+            "idle-wakeups",
+            display(p.idle_wakeups_per_sec, ranking::event_rate),
+        ));
+    } else if p.interrupt_wakeups.is_value() || p.wakeups_per_sec.is_value() {
+        values.push((
+            "Wakeups/sec",
+            "wakeups",
+            display(p.wakeups_per_sec, ranking::event_rate),
+        ));
+    }
+    if p.context_switches.is_value() || p.switches_per_sec.is_value() {
+        values.push((
+            "Switches/sec",
+            "switch-rate",
+            display(p.switches_per_sec, ranking::event_rate),
+        ));
+    }
+    let style = b.state.settings();
+    let data = b.state.telemetry();
+    let old = data
+        .as_ref()
+        .and_then(|d| d.previous.as_deref())
+        .and_then(|s| s.processes.value())
+        .and_then(|t| t.get(&p.key))
+        .filter(|r| !r.is_exited());
+    for (i, values) in [
+        &values[..columns],
+        &values[columns..2 * columns],
+        &values[2 * columns..],
+    ]
+    .into_iter()
+    .take(rows)
+    .enumerate()
+    {
+        let opacity = ((height - (i as f64 * 48. + 36.)) / 12.).clamp(0., 1.) as f32;
+        let ink = current_visuals().text_color;
+        let mut line = row().with_gap(6.);
+        for (title, id, value) in values {
+            let value = f.tr(value);
+            let exact = match *id {
+                "private" => p.private_memory,
+                "read" => p.disk_total_read,
+                "written" => p.disk_total_written,
+                _ => Reading::Unavailable,
+            }
+            .into_value()
+            .map(|n| format!("{} B", format_count(n)));
+            let exact = if matches!(*id, "user-time" | "kernel-time") {
+                p.cpu_split.map(|times| {
+                    let d = if *id == "user-time" {
+                        times.user
+                    } else {
+                        times.kernel
+                    };
+                    format!("{}.{:09} s", d.as_secs(), d.subsec_nanos())
+                })
+            } else if *id == "idle-wakeups" {
+                p.idle_wakeups
+                    .into_value()
+                    .map(|n| format!("{} · {}", f.tr("Package idle wakeups"), format_count(n)))
+            } else if *id == "switch-rate" {
+                p.context_switches
+                    .into_value()
+                    .map(|n| format!("{} · {}", f.tr("Context switches"), format_count(n)))
+            } else {
+                exact
+            };
+            // Keep headings short enough for six cells in a compact panel.
+            let caption = match *id {
+                "user-time" => "User CPU",
+                "kernel-time" => "Kernel CPU",
+                "fault-rate" => subset.map_or("Faults/sec", |d| faults::short_rate(d.kind)),
+                "faults" if *title == "Copy-on-write faults" => "COW faults",
+                "energy" => "Energy",
+                "idle-wakeups" => "Idle/s",
+                _ => title,
+            };
+            let mut heading = row().with_gap(4.).add(Box::new(
+                label(f, f.tr(caption), 11.5)
+                    .with_tooltip(f.tr(title))
+                    .with_color(ink.with_alpha(0.62 * opacity)),
+            ));
+            if *id == "faults" && p.fault_detail.is_some() {
+                heading = heading.add(Box::new(
+                    label(f, crate::fonts::fa::EXCHANGE.to_string(), 11.)
+                        .with_color(current_visuals().accent.with_alpha(opacity)),
+                ));
+            }
+            let level = match *id {
+                "user-time" | "kernel-time" => {
+                    let share = |row: &ProcessRow| {
+                        row.cpu_split
+                            .and_then(|split| split.kernel_pct())
+                            .map(|kernel| {
+                                if *id == "user-time" {
+                                    100. - kernel
+                                } else {
+                                    kernel
+                                }
+                            })
+                            .into()
+                    };
+                    let channel = if *id == "user-time" {
+                        Channel::Cpu
+                    } else {
+                        Channel::Kernel
+                    };
+                    Some((channel, share(p), old.map(share)))
+                }
+                "energy" => Some((Channel::Energy, p.energy_score, old.map(|r| r.energy_score))),
+                "gpu" => Some((Channel::Gpu, p.gpu_pct, old.map(|r| r.gpu_pct))),
+                "npu" => Some((Channel::Npu, p.npu_pct, old.map(|r| r.npu_pct))),
+                _ => None,
+            };
+            if let Some((channel, value, previous)) = level.filter(|(_, v, _)| v.is_value()) {
+                // A high user share is normal. Reserve the load ramp for utilization.
+                let mut bar = Display::meter(channel, value, false);
+                if matches!(*id, "user-time" | "kernel-time") {
+                    bar = bar.with_meter_color(if style.colored {
+                        super::super::ink(channel)
+                    } else {
+                        ink
+                    });
+                }
+                let bar = bar.with_sample_transition(
+                    previous.unwrap_or_default(),
+                    style.motion,
+                    data.as_ref().and_then(|d| d.sampled_at),
+                );
+                let fade =
+                    agg_gui::widgets::Opacity::from_fn(move || f64::from(opacity), Box::new(bar))
+                        .with_h_anchor(HAnchor::STRETCH);
+                heading = heading.add_flex(Box::new(fade), 1.);
+            }
+            let cell: View = Box::new(
+                column().with_gap(1.).add(Box::new(heading)).add(Box::new(
+                    readout(f, style, value, 13.)
+                        .with_color(ink.with_alpha(opacity))
+                        .with_name(format!("property-{id}"))
+                        .with_tooltip(exact.as_deref().unwrap_or(value))
+                        .with_ellipsis_if_clipped(true)
+                        .with_h_anchor(HAnchor::STRETCH),
+                )),
+            );
+            let cell = match (p.fault_detail, *id) {
+                (Some(detail), "faults" | "fault-rate") => {
+                    faults::cell(b, f, detail.kind, id, cell)
+                }
+                _ => cell,
+            };
+            line = line.add_flex(
+                cell,
+                if columns == 5 && matches!(*id, "start" | "uptime") {
+                    1.55
+                } else {
+                    1.
+                },
+            );
+        }
+        body = body.add(performance::fixed(42., Box::new(line)));
+    }
+    body
+}

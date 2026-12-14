@@ -126,30 +126,99 @@ impl History {
     /// than `width`; graphs right-align it. `regions == 1` is the plain newest-`width`
     /// samples.
     pub fn compressed(&self, width: usize, regions: usize) -> Vec<Reading<f32>> {
+        self.window(width, regions, self.total).0
+    }
+
+    /// Inclusive ages in samples, newest column first. Use the same partial
+    /// bucket boundaries as the plotted values, including after ring wrap.
+    pub(crate) fn column_ages(&self, width: usize, regions: usize) -> Vec<(u64, u64)> {
+        let mut ages = Vec::with_capacity(width.min(self.len()));
+        self.visit_window(width, regions, self.total, |start, end| {
+            ages.push((self.total - end, self.total - start - 1));
+        });
+        ages
+    }
+
+    /// Previous visible columns, plus the number of columns that advance
+    /// when the newest sample arrives. At the first partially filled bucket
+    /// the incoming sample merges into it and all older buckets stay put.
+    pub(crate) fn previous_window(
+        &self,
+        width: usize,
+        regions: usize,
+    ) -> (Vec<Reading<f32>>, usize) {
+        self.window(width, regions, self.total.saturating_sub(1))
+    }
+
+    fn window(&self, width: usize, regions: usize, end: u64) -> (Vec<Reading<f32>>, usize) {
+        let mut newest_first = Vec::with_capacity(width.min(self.samples.len()));
+        let (moving, _) = self.visit_window(width, regions, end, |start, end| {
+            newest_first.push(self.bucket(start, end));
+        });
+        newest_first.reverse();
+        (newest_first, moving)
+    }
+
+    /// Raw measurements in the selected history, each counted once even
+    /// when a compressed column contains gaps or only a partial bucket.
+    pub(crate) fn window_stats(&self, width: usize, regions: usize) -> Option<[f64; 3]> {
+        let mut values = self
+            .window_values(width, regions)
+            .filter(|n| n.is_finite())
+            .map(f64::from);
+        let first = values.next()?;
+        let (mut lo, mut hi, mut sum, mut count) = (first, first, first, 1u32);
+        for v in values {
+            lo = lo.min(v);
+            hi = hi.max(v);
+            sum += v;
+            count += 1;
+        }
+        Some([lo, sum / f64::from(count), hi])
+    }
+
+    fn window_values(&self, width: usize, regions: usize) -> impl Iterator<Item = f32> + '_ {
+        let (_, start) = self.visit_window(width, regions, self.total, |_, _| {});
+        self.iter()
+            .rev()
+            .take((self.total - start) as usize)
+            .filter_map(Reading::into_value)
+    }
+
+    fn visit_window(
+        &self,
+        width: usize,
+        regions: usize,
+        mut end: u64,
+        mut visit: impl FnMut(u64, u64),
+    ) -> (usize, u64) {
         if width == 0 || self.samples.is_empty() {
-            return Vec::new();
+            return (0, end);
         }
         let regions = regions.clamp(1, MAX_COMPRESSION_REGIONS);
         let per_region = width / regions;
         let remainder = width % regions;
         let first = self.total - self.samples.len() as u64;
 
-        let mut newest_first = Vec::with_capacity(width);
-        let mut end = self.total;
+        let mut visited = 0;
+        let mut moving = width;
         'regions: for region in 0..regions {
             let factor = 1u64 << region;
+            if !end.is_multiple_of(factor) {
+                moving = moving.min(visited);
+            }
             let columns = per_region + if region == 0 { remainder } else { 0 };
             for _ in 0..columns {
                 if end <= first {
                     break 'regions;
                 }
                 let start = ((end - 1) / factor) * factor;
-                newest_first.push(self.bucket(start.max(first), end));
+                visit(start.max(first), end);
+                visited += 1;
                 end = start;
             }
         }
-        newest_first.reverse();
-        newest_first
+        (moving, end.max(first))
     }
 
     /// The bucket value over absolute indices `[from, to)`, all of which are held.

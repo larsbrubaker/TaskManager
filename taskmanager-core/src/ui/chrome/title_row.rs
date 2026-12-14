@@ -1,7 +1,7 @@
 //! The title row across the top of the content area (PLAN §2): the show / hide sidebar
 //! button, the page title set large in agg-gui's default font, and on the right a slot for
-//! the page's actions (filter field, view combo, Reload, Export…). The pages fill the slot
-//! as they land (M3 on); until then it is empty. A separator line runs under the row.
+//! the page's actions (filter field, view combo, Reload, Export…). A new release appears
+//! here as a dismissible action when the user has requested a release check. A separator line runs under the row.
 //!
 //! Built with theme colours; `ui/mod.rs` rebuilds it on `AppState::page_version` (new
 //! title) and with the whole row on a look change. The sidebar toggle alone rebuilds on
@@ -50,9 +50,69 @@ pub fn build(state: &AppState, fonts: &Fonts) -> Box<dyn Widget> {
         .with_v_anchor(VAnchor::CENTER)
         .with_margin(Insets::from_sides(TITLE_GAP, 0.0, 0.0, 0.0))
         .with_name(PAGE_TITLE_ID);
-    let actions = FlexRow::new()
+    let (key, view, f) = (state.clone(), state.clone(), fonts.clone());
+    let release = Rebuilder::new(
+        move || key.update_version(),
+        move || {
+            let Some(tag) = view.announced_update() else {
+                return Box::new(SizedBox::new().with_width(0.).with_height(0.));
+            };
+            let (open, dismiss) = (view.clone(), view.clone());
+            let title = if tag.len() > 16 {
+                f.tr("Update available").to_owned()
+            } else {
+                if f.language == crate::language::Language::Spanish {
+                    format!("{tag} disponible")
+                } else {
+                    format!("{tag} available")
+                }
+            };
+            Box::new(
+                FlexRow::new()
+                    .with_fit_width(true)
+                    .with_gap(6.)
+                    .with_v_anchor(VAnchor::CENTER)
+                    .add(Box::new(
+                        Button::new(title, f.ui.clone())
+                            .with_subtle()
+                            .with_tooltip(format!("View {tag} on GitHub"))
+                            .with_name("update-available")
+                            .on_click(move || open.open_releases()),
+                    ))
+                    .add(Box::new(
+                        Button::new("×", f.ui.clone())
+                            .with_ghost()
+                            .with_compact()
+                            .with_name("dismiss-update")
+                            .with_tooltip(f.tr("Dismiss this notice"))
+                            .on_click(move || dismiss.dismiss_update()),
+                    )),
+            )
+        },
+    )
+    .with_v_anchor(VAnchor::CENTER);
+    let mut actions = FlexRow::new()
+        .with_fit_width(true)
+        .add(Box::new(release))
         .with_v_anchor(VAnchor::CENTER)
         .with_name(PAGE_ACTIONS_ID);
+    if state.page() == crate::Page::SystemInfo {
+        actions = actions.add(crate::ui::pages::hardware::reload(state, fonts));
+    }
+    if state.page() == crate::Page::Benchmarks {
+        use crate::ui::SecondaryButton;
+        let reset = state.clone();
+        actions = actions.add(Box::new(
+            Button::new(fonts.tr("Reset"), fonts.ui.clone())
+                .secondary()
+                .with_v_anchor(VAnchor::CENTER)
+                .with_tooltip(
+                    fonts.tr("Stop this test and clear the gauges. Keep session history."),
+                )
+                .with_name("bench-reset")
+                .on_click(move || reset.reset_benchmark()),
+        ));
+    }
     let row = FlexRow::new()
         .with_gap(0.0)
         .with_inner_padding(Insets::from_sides(LEFT_PADDING, RIGHT_PADDING, 0.0, 0.0))
@@ -108,7 +168,7 @@ fn sidebar_toggle(state: &AppState, fonts: &Fonts) -> Box<dyn Widget> {
             .on_click(move || toggle_state.toggle_sidebar())
             .with_h_anchor(HAnchor::STRETCH)
             .with_v_anchor(VAnchor::CENTER)
-            .with_tooltip(tip)
+            .with_tooltip(super::shortcut_hint(state, fonts.tr(tip), "B"))
             .with_name(SIDEBAR_TOGGLE_ID),
     )
 }

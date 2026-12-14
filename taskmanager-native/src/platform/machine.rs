@@ -5,8 +5,8 @@
 //!
 //! Called by `NativeProvider::machine_info` when the sampler starts and on refresh.
 
-use sysinfo::{Disks, Networks, Product, System};
-use taskmanager_core::telemetry::{CpuInfo, MachineInfo, MemoryInfo};
+use sysinfo::{Disks, Product, System};
+use taskmanager_core::telemetry::{CpuInfo, MachineInfo, MemoryInfo, NetInfo};
 use taskmanager_core::Reading;
 
 use super::devices;
@@ -22,7 +22,7 @@ fn text(value: Option<String>) -> Reading<String> {
 
 /// Read the machine's static facts. `sys` must have its CPU list (read once, at start-up)
 /// and memory refreshed.
-pub fn read_machine_info(sys: &System, disks: &Disks, networks: &Networks) -> MachineInfo {
+pub fn read_machine_info(sys: &System, disks: &Disks, networks: Vec<NetInfo>) -> MachineInfo {
     let first_cpu = sys.cpus().first();
     let mut info = MachineInfo {
         machine_name: text(System::host_name()),
@@ -44,10 +44,25 @@ pub fn read_machine_info(sys: &System, disks: &Disks, networks: &Networks) -> Ma
             ..MemoryInfo::default()
         },
         disks: devices::disk_infos(disks),
-        networks: devices::net_infos(networks),
+        networks,
         ..MachineInfo::default()
     };
     os::machine_extras(&mut info);
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    if let Some(layout) = super::ram::discover() {
+        info.memory = MemoryInfo {
+            total: info.memory.total,
+            ..layout
+        };
+    }
+    #[cfg(target_os = "linux")]
+    super::topology::linux(
+        &mut info.cpu,
+        std::path::Path::new("/sys/devices/system/cpu"),
+        sys.cpus().iter().map(|c| c.name()),
+    );
+    #[cfg(windows)]
+    super::topology::windows(&mut info.cpu);
     info.primary_ip = devices::primary_ip(&info.networks);
     info
 }

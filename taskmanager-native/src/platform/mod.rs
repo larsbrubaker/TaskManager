@@ -26,14 +26,27 @@
 //! are listed in [`os_api`]); `unix.rs` holds what macOS and Linux share.
 
 mod devices;
+mod gpu;
+mod inventory;
 mod machine;
 mod os_api;
+mod paging;
+mod power;
+#[cfg(any(target_os = "linux", all(test, unix)))]
+mod proc_task;
 mod processes;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+mod ram;
 mod rates;
 mod stats;
+#[cfg(any(test, target_os = "linux", windows))]
+mod topology;
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(all(test, unix, not(target_os = "linux")))]
+#[path = "linux/storage.rs"]
+mod linux_storage;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(unix)]
@@ -55,7 +68,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use sysinfo::{Components, CpuRefreshKind, DiskRefreshKind, Disks, Networks, System, Users};
+use sysinfo::{Components, CpuRefreshKind, DiskRefreshKind, Disks, System, Users};
 use taskmanager_core::telemetry::{CoreSample, CpuSample, MemorySample};
 use taskmanager_core::{
     ActionError, MachineInfo, PlatformServices, ProcessKey, ProviderHealth, Reading, Snapshot,
@@ -90,9 +103,17 @@ pub struct NativeProvider {
     shared: Arc<Mutex<Shared>>,
     sys: System,
     disks: Disks,
-    networks: Networks,
+    #[cfg(not(target_os = "linux"))]
+    networks: sysinfo::Networks,
     components: Components,
     users: Users,
+    graphics: gpu::Sampler,
+    #[cfg(target_os = "macos")]
+    residency: macos::residency::Sampler,
+    #[cfg(target_os = "macos")]
+    smc: macos::smc::Sampler,
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    storage: os::storage::Sampler,
     kernel: os::KernelCpu,
     memory: os::MemoryExtras,
     threads: os::Threads,
@@ -113,9 +134,17 @@ impl NativeProvider {
             shared,
             sys,
             disks: Disks::new_with_refreshed_list_specifics(DiskRefreshKind::everything()),
-            networks: Networks::new_with_refreshed_list(),
+            #[cfg(not(target_os = "linux"))]
+            networks: sysinfo::Networks::new_with_refreshed_list(),
             components: Components::new_with_refreshed_list(),
             users: Users::new_with_refreshed_list(),
+            graphics: gpu::Sampler::default(),
+            #[cfg(target_os = "macos")]
+            residency: macos::residency::Sampler::default(),
+            #[cfg(target_os = "macos")]
+            smc: macos::smc::Sampler::default(),
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+            storage: os::storage::Sampler::default(),
             kernel: os::KernelCpu::new(),
             memory: os::MemoryExtras::new(),
             threads: os::Threads::new(),
@@ -125,6 +154,17 @@ impl NativeProvider {
             health: ProviderHealth::Healthy,
             stats: stats::stats_enabled(std::env::var(stats::STATS_ENV).ok().as_deref()),
         }
+    }
+
+    fn sample_disks(
+        &mut self,
+        elapsed: Option<Duration>,
+    ) -> Vec<taskmanager_core::telemetry::DiskSample> {
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        if let Some(drives) = self.storage.sample(elapsed) {
+            return drives;
+        }
+        self.devices.disks(&mut self.disks, elapsed)
     }
 
     /// CPU load (sysinfo), clocks and the kernel split (OS module). Load needs two
@@ -171,6 +211,7 @@ impl NativeProvider {
                 let util = cpu.cpu_usage().clamp(0.0, 100.0);
                 let kernel_pct = kernel
                     .as_ref()
+                    .filter(|k| k.per_cpu.len() == cpus.len())
                     .and_then(|k| k.per_cpu.get(i).copied().flatten())
                     .map(|k| k.min(util));
                 CoreSample {
@@ -182,17 +223,27 @@ impl NativeProvider {
         sample
     }
 
-    /// Totals and swap (sysinfo), composition and pressure (OS module).
+    /// On macOS one Mach reply supplies both the RAM readings and the page
+    /// counters. Asking sysinfo to sample RAM too can return cached VM data.
     fn sample_memory(&mut self, issues: &mut Vec<String>) -> MemorySample {
-        self.sys.refresh_memory();
+        if cfg!(target_os = "macos") && self.sys.total_memory() > 0 {
+            self.sys
+                .refresh_memory_specifics(sysinfo::MemoryRefreshKind::nothing().with_swap());
+        } else {
+            self.sys.refresh_memory();
+        }
         let total = self.sys.total_memory();
         if total == 0 {
+            // Do not bridge a failed tick with the next interval's page deltas.
+            self.memory = os::MemoryExtras::new();
             issues.push("memory counters unavailable".into());
             return MemorySample::default();
         }
         let mut memory = MemorySample {
             total: Reading::Value(total),
+            #[cfg(not(target_os = "macos"))]
             used: Reading::Value(self.sys.used_memory().min(total)),
+            #[cfg(not(target_os = "macos"))]
             available: Reading::Value(self.sys.available_memory()),
             swap_total: Reading::Value(self.sys.total_swap()),
             swap_used: Reading::Value(self.sys.used_swap()),
@@ -210,11 +261,29 @@ impl TelemetryProvider for NativeProvider {
         // Brand, vendor and core count come from the CPU list read at start-up. Re-listing
         // CPUs here would recreate sysinfo's per-CPU state and turn the next load reading
         // into an average since boot.
-        self.sys.refresh_memory();
+        if !cfg!(target_os = "macos") || self.sys.total_memory() == 0 {
+            self.sys.refresh_memory();
+        }
         self.disks
             .refresh_specifics(true, DiskRefreshKind::everything());
-        self.networks.refresh(true);
-        machine::read_machine_info(&self.sys, &self.disks, &self.networks)
+        #[cfg(target_os = "linux")]
+        let networks = linux::network::inventory();
+        #[cfg(not(target_os = "linux"))]
+        let networks = {
+            self.networks.refresh(true);
+            devices::net_infos(&self.networks)
+        };
+        let mut info = machine::read_machine_info(&self.sys, &self.disks, networks);
+        info.sensors = devices::sensor_infos(&self.components);
+        info.gpus = self.graphics.discover();
+        #[cfg(target_os = "macos")]
+        {
+            self.smc.discover(&mut info.sensors);
+            self.residency.discover(&mut info);
+        }
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        self.storage.discover(&mut info.disks);
+        info
     }
 
     fn sample(&mut self, now: Instant) -> Snapshot {
@@ -226,9 +295,30 @@ impl TelemetryProvider for NativeProvider {
         let mut timer = stats::SampleTimer::start(self.stats);
 
         snapshot.cpu = self.sample_cpu(elapsed.is_some(), &mut issues);
+        #[cfg(target_os = "linux")]
+        {
+            snapshot.io_blocked = Some(self.kernel.blocked);
+            snapshot.cpu_demand = Some(taskmanager_core::telemetry::CpuDemand::Runnable(
+                self.kernel.demand,
+            ));
+        }
+        #[cfg(windows)]
+        {
+            snapshot.cpu_demand = Some(taskmanager_core::telemetry::CpuDemand::Queued(
+                self.kernel.demand,
+            ));
+        }
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            snapshot.load_average = unix::load_average();
+        }
         timer.mark("cpu");
         snapshot.memory = self.sample_memory(&mut issues);
+        #[cfg(target_os = "linux")]
+        os::stalls(&mut snapshot);
         timer.mark("memory");
+        snapshot.gpus = self.graphics.sample();
+        timer.mark("gpu");
         let threads = self.threads.sample().map_err(|why| {
             issues.push(format!("thread count unavailable: {why}"));
         });
@@ -248,22 +338,42 @@ impl TelemetryProvider for NativeProvider {
                 } else {
                     listing.thread_sum.into()
                 };
+                let table = listing.table;
+                #[cfg(windows)]
+                let table = self.graphics.annotate(table, &listing.fallback_keys);
                 lock(&self.shared).fallback_keys = listing.fallback_keys;
-                snapshot.processes = Reading::Value(listing.table);
+                snapshot.processes = Reading::Value(table.estimate_energy());
             }
             Err(why) => {
+                #[cfg(windows)]
+                self.graphics.reset_processes();
                 issues.push(why);
                 snapshot.thread_count = thread_total;
                 snapshot.processes = Reading::Unavailable;
             }
         }
         timer.mark("processes");
-        snapshot.disks = self.devices.disks(&mut self.disks, elapsed);
+        snapshot.disks = self.sample_disks(elapsed);
         timer.mark("disks");
-        snapshot.networks = self.devices.networks(&mut self.networks, elapsed);
+        #[cfg(target_os = "linux")]
+        {
+            snapshot.networks = self.devices.networks(elapsed);
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            snapshot.networks = self.devices.networks(&mut self.networks, elapsed);
+        }
         timer.mark("networks");
         snapshot.sensors = devices::sensors(&mut self.components);
+        #[cfg(target_os = "macos")]
+        self.residency.sample(&mut snapshot.sensors);
         timer.mark("sensors");
+        snapshot.power = power::sample();
+        #[cfg(target_os = "macos")]
+        {
+            self.smc.sample(now, &mut snapshot);
+        }
+        timer.mark("power");
         snapshot.uptime = match System::uptime() {
             0 => Reading::Unavailable,
             secs => Reading::Value(Duration::from_secs(secs)),
@@ -288,15 +398,190 @@ pub struct NativeServices {
     shared: Arc<Mutex<Shared>>,
 }
 
+/// Re-read both identity and path on the worker. A process can replace its
+/// executable without changing PID or creation stamp on Unix.
+fn verified_executable(key: ProcessKey, expected: &str) -> Result<std::path::PathBuf, ActionError> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
+    let check = || {
+        let id = os::read_identity(key.pid.0).map_err(os_api::StampError::into_action_error)?;
+        if id.stamp == key.start_time {
+            Ok(())
+        } else {
+            Err(ActionError::IdentityChanged)
+        }
+    };
+    check()?;
+    let mut system = System::new();
+    let pid = sysinfo::Pid::from_u32(key.pid.0);
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[pid]),
+        true,
+        ProcessRefreshKind::nothing()
+            .without_tasks()
+            .with_exe(UpdateKind::Always),
+    );
+    let path = system
+        .process(pid)
+        .and_then(|p| p.exe())
+        .ok_or(ActionError::NotFound)?;
+    if !path.is_absolute() || path.to_string_lossy() != expected {
+        return Err(ActionError::Failed("executable path changed".into()));
+    }
+    if !path.is_file() {
+        return Err(ActionError::NotFound);
+    }
+    check()?;
+    Ok(path.to_path_buf())
+}
+
 impl PlatformServices for NativeServices {
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    fn process_icons(&self) -> Option<taskmanager_core::platform::inventory::apps::ProcessIcons> {
+        inventory::process_icons()
+    }
+
+    fn supports_reveal(&self) -> bool {
+        true
+    }
+
+    #[cfg(target_os = "macos")]
+    fn reveal_driver(
+        &self,
+        id: String,
+        path: String,
+        reply: std::sync::mpsc::Sender<Result<(), ActionError>>,
+    ) {
+        std::thread::spawn(move || {
+            let result = inventory::drivers::verified(&id, &path)
+                .ok_or(ActionError::PermissionDenied)
+                .and_then(|p| opener::reveal(p).map_err(|e| ActionError::Failed(e.to_string())));
+            let _ = reply.send(result);
+            agg_gui::animation::signal_async_state_change();
+        });
+    }
+    fn reveal_executable(
+        &self,
+        key: ProcessKey,
+        path: String,
+        reply: std::sync::mpsc::Sender<Result<(), ActionError>>,
+    ) {
+        if lock(&self.shared).fallback_keys.contains(&key) {
+            let _ = reply.send(Err(ActionError::PermissionDenied));
+            return;
+        }
+        std::thread::spawn(move || {
+            let result = verified_executable(key, &path).and_then(|path| {
+                opener::reveal(path).map_err(|e| ActionError::Failed(e.to_string()))
+            });
+            let _ = reply.send(result);
+            agg_gui::animation::signal_async_state_change();
+        });
+    }
+
+    fn start_scan(
+        &self,
+        target: taskmanager_core::platform::disk::Target,
+    ) -> Result<taskmanager_core::platform::disk::Job, String> {
+        inventory::scan::start(target)
+    }
+
+    #[cfg(windows)]
+    fn supports_inventory_settings(
+        &self,
+        page: taskmanager_core::platform::inventory::Request,
+    ) -> bool {
+        use taskmanager_core::platform::inventory::Request;
+        matches!(page, Request::Startup | Request::Applications)
+    }
+
+    #[cfg(windows)]
+    fn open_inventory_settings(
+        &self,
+        page: taskmanager_core::platform::inventory::Request,
+        reply: std::sync::mpsc::Sender<bool>,
+    ) {
+        use taskmanager_core::platform::inventory::Request;
+        let uri = match page {
+            Request::Startup => "ms-settings:startupapps",
+            Request::Applications => "ms-settings:appsfeatures",
+            _ => {
+                let _ = reply.send(false);
+                return;
+            }
+        };
+        std::thread::spawn(move || {
+            let _ = reply.send(opener::open(uri).is_ok());
+            agg_gui::animation::signal_async_state_change();
+        });
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    fn change_startup(
+        &self,
+        change: taskmanager_core::platform::inventory::StartupChange,
+        reply: taskmanager_core::platform::inventory::Reply,
+    ) {
+        std::thread::spawn(move || {
+            #[cfg(target_os = "macos")]
+            use inventory::launch as startup;
+            #[cfg(windows)]
+            use inventory::windows::logon as startup;
+            #[cfg(target_os = "linux")]
+            use inventory::xdg as startup;
+            let _ = reply.send(startup::change(change));
+            agg_gui::animation::signal_async_state_change();
+        });
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    fn change_service(
+        &self,
+        change: taskmanager_core::platform::inventory::ServiceChange,
+        reply: taskmanager_core::platform::inventory::Reply,
+    ) {
+        std::thread::spawn(move || {
+            let _ = reply.send(inventory::jobs::change(change));
+            agg_gui::animation::signal_async_state_change();
+        });
+    }
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    fn uninstall(
+        &self,
+        removal: taskmanager_core::platform::inventory::apps::Removal,
+        reply: taskmanager_core::platform::inventory::Reply,
+    ) {
+        std::thread::spawn(move || {
+            #[cfg(target_os = "macos")]
+            use inventory::apps::uninstall;
+            #[cfg(target_os = "linux")]
+            use inventory::linux::uninstall;
+            #[cfg(windows)]
+            use inventory::windows::uninstall;
+            let _ = reply.send(uninstall(removal));
+            agg_gui::animation::signal_async_state_change();
+        });
+    }
+    fn request_inventory(
+        &self,
+        request: taskmanager_core::platform::inventory::Request,
+        reply: taskmanager_core::platform::inventory::Reply,
+    ) {
+        std::thread::spawn(move || {
+            let _ = reply.send(inventory::read(request));
+            agg_gui::animation::signal_async_state_change();
+        });
+    }
     fn is_demo(&self) -> bool {
         false
     }
 
+    fn closes_window(&self) -> bool {
+        cfg!(windows)
+    }
+
     /// Re-read the target's start stamp, refuse if it changed (or the process is gone),
-    /// then end it: SIGTERM / SIGKILL on macOS and Linux; on Windows both a polite and a
-    /// forced end call `TerminateProcess` for now (a polite WM_CLOSE path arrives with the
-    /// Processes page, M5).
+    /// then use the requested action. A Windows close request never escalates
+    /// to a forced quit.
     ///
     /// A key whose stamp is a fallback (the OS refused to tell us the process's creation
     /// time: Windows protected processes) is refused with `PermissionDenied`: we cannot

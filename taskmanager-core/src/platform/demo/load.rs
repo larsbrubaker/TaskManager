@@ -39,6 +39,10 @@ const CH_NETBASE: u64 = 0x820;
 const CH_LOOP: u64 = 0x830;
 const CH_AWDL: u64 = 0x840;
 const CH_GPU: u64 = 0x900;
+const CH_RENDERER: u64 = 0x901;
+const CH_TILER: u64 = 0x902;
+const CH_VIDEO: u64 = 0x930;
+const CH_EXPORT: u64 = 0x940;
 const CH_GPUMEM: u64 = 0x910;
 const CH_NPU: u64 = 0xA00;
 const CH_SSD: u64 = 0xB00;
@@ -104,6 +108,10 @@ pub struct Load {
     pub awdl_tx_bps: f64,
     /// GPU utilisation, percent.
     pub gpu_pct: f32,
+    pub renderer_pct: f32,
+    pub tiler_pct: f32,
+    pub decode_pct: f32,
+    pub encode_pct: f32,
     pub gpu_memory_used: u64,
     /// Neural Engine active residency, percent.
     pub npu_pct: f32,
@@ -187,7 +195,12 @@ impl Load {
         }
         let gpu_pct =
             (30.0 * (0.03 + 0.97 * fbm(seed, CH_GPU, t, 60.0).powf(2.5))).min(30.0) as f32;
-        let (npu_env, npu_strength) = pulse(seed, CH_NPU, t, 120.0, 0.12, (2.0, 10.0), 0.6);
+        // Occasional video playback and shorter export jobs use separate queues.
+        let (play, resolution) = pulse(seed, CH_VIDEO, t, 36., 0.85, (9., 26.), 1.5);
+        let (export, quality) = pulse(seed, CH_EXPORT, t, 55., 0.55, (4., 16.), 1.);
+        // An on-device inference job runs briefly in each 45-second window.
+        // The process rows and power estimate share this activity envelope.
+        let (npu_env, npu_strength) = pulse(seed, CH_NPU, t, 45., 1., (3., 7.), 1.2);
         Self {
             total_pct: mean(&core_util),
             kernel_pct: mean(&core_kernel),
@@ -227,6 +240,10 @@ impl Load {
             awdl_rx_bps: 0.0,
             awdl_tx_bps: 0.0,
             gpu_pct,
+            decode_pct: (play * (8. + 19. * resolution) + export * 7.) as f32,
+            encode_pct: (export * (15. + 52. * quality)) as f32,
+            renderer_pct: gpu_pct * (0.58 + 0.42 * noise(seed, CH_RENDERER, t, 5.0) as f32),
+            tiler_pct: gpu_pct * (0.12 + 0.53 * noise(seed, CH_TILER, t, 3.0) as f32),
             gpu_memory_used: 0,
             npu_pct: (npu_env * (5.0 + 35.0 * npu_strength)) as f32,
         }

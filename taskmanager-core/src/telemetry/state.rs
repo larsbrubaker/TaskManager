@@ -6,7 +6,8 @@
 //! [`HistoryStore`], the shared [`MachineInfo`] and the provider health that came with
 //! the latest snapshot.
 
-use std::sync::Arc;
+use std::{collections::VecDeque, sync::Arc, time::Duration};
+use web_time::Instant;
 
 use super::history::DEFAULT_HISTORY_CAPACITY;
 use super::machine::MachineInfo;
@@ -14,20 +15,108 @@ use super::series::HistoryStore;
 use super::snapshot::Snapshot;
 use crate::platform::ProviderHealth;
 
+/// One clock shared by all graph views of a snapshot. Retained widgets
+/// keep the matching timestamps until their next sample-driven rebuild.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Timeline {
+    stamps: Arc<VecDeque<Instant>>,
+    origin: Option<Instant>,
+}
+
+impl Timeline {
+    fn push(&mut self, stamp: Instant, capacity: usize) {
+        let stamps = Arc::make_mut(&mut self.stamps);
+        if stamps.len() == capacity {
+            stamps.pop_front();
+        }
+        stamps.push_back(stamp);
+    }
+
+    pub(crate) fn replaying(&self) -> bool {
+        self.origin.is_some()
+    }
+
+    /// Ages count from the newest reading, even for a partially filled
+    /// compressed bucket. Replay offsets count from the start of the file.
+    pub(crate) fn time(&self, age: u64) -> Option<Duration> {
+        let index = self
+            .stamps
+            .len()
+            .checked_sub(1)?
+            .checked_sub(usize::try_from(age).ok()?)?;
+        let stamp = self.stamps[index];
+        if let Some(origin) = self.origin {
+            stamp.checked_duration_since(origin)
+        } else {
+            self.stamps.back()?.checked_duration_since(stamp)
+        }
+    }
+}
+
+/// Presentation time is separate from the original capture timestamps.
+/// Replay also supplies the deadline of the next reading at the selected rate.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SampleTime {
+    pub start: Instant,
+    pub next: Option<Instant>,
+}
+
+impl From<Instant> for SampleTime {
+    fn from(start: Instant) -> Self {
+        Self { start, next: None }
+    }
+}
+
 /// What the UI knows about the machine right now, and its history.
 #[derive(Clone, Debug)]
 pub struct TelemetryState {
+    pub(crate) sampled_at: Option<SampleTime>,
+    pub(crate) timeline: Timeline,
     history: HistoryStore,
     latest: Option<Arc<Snapshot>>,
+    /// One live predecessor to animate process values by PID and start time.
+    pub(crate) previous: Option<Arc<Snapshot>>,
     machine: Arc<MachineInfo>,
     health: ProviderHealth,
 }
 
 impl TelemetryState {
+    pub(crate) fn recorded(
+        machine: Arc<MachineInfo>,
+        samples: &[Arc<Snapshot>],
+        index: usize,
+        capacity: usize,
+        columns: &super::series::Columns,
+    ) -> Self {
+        let sample = &samples[index];
+        let end = index + 1;
+        let timeline = Timeline {
+            origin: Some(samples[0].taken_at),
+            stamps: Arc::new(
+                samples[end.saturating_sub(capacity)..end]
+                    .iter()
+                    .map(|s| s.taken_at)
+                    .collect(),
+            ),
+        };
+        Self {
+            machine,
+            timeline,
+            sampled_at: None,
+            history: HistoryStore::window(columns, end, capacity),
+            health: sample.health.clone(),
+            previous: None,
+            latest: Some(sample.clone()),
+        }
+    }
+
     /// Empty state for `machine`, keeping `history_capacity` samples per series.
     pub fn new(machine: Arc<MachineInfo>, history_capacity: usize) -> Self {
         Self {
+            sampled_at: None,
             history: HistoryStore::new(history_capacity),
+            timeline: Timeline::default(),
+            previous: None,
             latest: None,
             machine,
             health: ProviderHealth::Healthy,
@@ -47,8 +136,11 @@ impl TelemetryState {
             return false;
         }
         self.history.record(&snapshot);
+        self.timeline
+            .push(snapshot.taken_at, self.history.capacity());
+        self.sampled_at = Some(agg_gui::clock::now().into());
         self.health = snapshot.health.clone();
-        self.latest = Some(snapshot);
+        self.previous = self.latest.replace(snapshot);
         true
     }
 

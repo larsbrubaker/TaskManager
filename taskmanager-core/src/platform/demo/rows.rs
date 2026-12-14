@@ -5,8 +5,8 @@
 //! machine's total (the rest is unattributed kernel work), GPU and Neural Engine shares
 //! split the device's utilisation among the processes that use it, and network rates
 //! split the Wi-Fi traffic among the networked processes. Most processes sit near zero;
-//! during a CPU burst one busy app process takes most of it. Energy scores weigh CPU,
-//! GPU, disk and network and are relative to the hungriest process in the sample.
+//! during a CPU burst one busy app process takes most of it. The demo provider
+//! applies ProcessTable::estimate_energy after assembling these rows.
 //!
 //! Following the provider contract, momentary rates (CPU, GPU, NPU, disk, network,
 //! energy) are `Unavailable` on the first sample; root-owned processes report their task
@@ -134,14 +134,6 @@ fn activities(seed: u64, procs: &[SimProcess], load: &Load, t: f64) -> Vec<Activ
         .collect()
 }
 
-/// Energy demand before normalising: CPU, plus GPU, disk and network weighted in.
-fn energy_raw(a: &Activity) -> f64 {
-    a.cpu_pct
-        + 0.6 * a.gpu_pct
-        + 0.4 * (a.disk_read_bps + a.disk_write_bps) / 1e6
-        + 0.6 * (a.net_rx_bps + a.net_tx_bps) / 1e6
-}
-
 /// This sample's process rows and the total thread count. `elapsed` is `None` on the
 /// first sample (no rates yet). Advances each process's running totals.
 pub fn sample_rows(
@@ -152,13 +144,8 @@ pub fn sample_rows(
     elapsed: Option<Duration>,
     boot_unix_ms: u64,
 ) -> (Vec<ProcessRow>, u64) {
+    let uptime = population.boot_uptime_s() + t;
     let acts = activities(seed, population.procs(), load, t);
-    let energy_max = acts
-        .iter()
-        .zip(population.procs())
-        .filter(|(_, p)| !p.restricted)
-        .map(|(a, _)| energy_raw(a))
-        .fold(0.0f64, f64::max);
     let rates = elapsed.is_some();
     let dt = elapsed.map_or(0.0, |e| e.as_secs_f64());
     let mut threads_total = 0u64;
@@ -170,15 +157,31 @@ pub fn sample_rows(
             threads_total += u64::from(a.threads);
             p.cpu_time_s += a.cpu_pct / 100.0 * LOGICAL_CPUS as f64 * dt;
             p.page_faults += (p.memory_base / 1e6 * 0.3 + a.cpu_pct * 20.0) * dt;
+            // Simulated time slices and blocking I/O both yield the processor.
+            p.switches += (a.cpu_pct * 19.
+                + (a.disk_read_bps + a.disk_write_bps) / 65_536.
+                + a.net_rx_bps / 16_384.)
+                * dt;
+            // The simulated workload includes timer and network-driven wakeups.
+            let interrupts =
+                (a.cpu_pct * 8. + a.net_rx_bps / 30_000. + a.net_tx_bps / 50_000.) * dt;
+            p.wakeups += interrupts;
+            // Each task has its own timer cadence. As system load rises,
+            // fewer interrupts arrive while the CPU package is idle.
+            let cadence = 0.1 + 0.5 * noise(seed, p.channel ^ 0x1D1E, t, 12.);
+            let idle = (1. - f64::from(load.total_pct) / 100.).clamp(0., 1.);
+            p.idle_wakeups += interrupts * cadence * idle;
             p.disk_read_total += a.disk_read_bps * dt;
             p.disk_written_total += a.disk_write_bps * dt;
             p.peak_memory = p.peak_memory.max(a.memory);
             let open = !p.restricted;
-            let energy = if energy_max > 0.0 {
-                (100.0 * energy_raw(&a) / energy_max) as f32
+            let cpu_time = Duration::from_secs_f64(p.cpu_time_s);
+            // Keep both simulated cumulative times monotonic across samples.
+            let kernel = cpu_time.mul_f64(if p.exe.is_empty() {
+                1.
             } else {
-                0.0
-            };
+                0.08 + f64::from(p.key.pid.0 % 25) / 100.
+            });
             ProcessRow {
                 key: p.key,
                 parent: p.parent,
@@ -200,13 +203,33 @@ pub fn sample_rows(
                 disk_total_written: reading(open, p.disk_written_total as u64),
                 net_rx_bps: reading(open && rates, a.net_rx_bps),
                 net_tx_bps: reading(open && rates, a.net_tx_bps),
-                energy_score: reading(open && rates, energy),
-                cpu_time: reading(open, Duration::from_secs_f64(p.cpu_time_s)),
+                energy_score: Reading::Unavailable,
+                cpu_time: reading(open, cpu_time),
+                cpu_split: open.then_some(crate::process::CpuSplit {
+                    user: cpu_time - kernel,
+                    kernel,
+                }),
                 started_unix_ms: Reading::Value(boot_unix_ms + (p.start_s * 1000.0) as u64),
+                uptime_secs: reading(uptime >= p.start_s, (uptime - p.start_s) as u64),
                 kind: p.kind,
                 arch: Reading::Value("arm64".to_string()),
                 priority: Reading::Value(p.priority),
                 page_faults: reading(open, p.page_faults as u64),
+                // Give each simulated task a stable share of copy-on-write
+                // faults so totals remain monotonic as load changes.
+                fault_detail: open.then(|| {
+                    crate::process::FaultDetail::new(
+                        crate::process::FaultKind::CopyOnWrite,
+                        p.page_faults as u64 / (4 + u64::from(p.key.pid.0 % 17)),
+                    )
+                }),
+                faults_per_sec: Reading::Unavailable,
+                context_switches: reading(open, p.switches as u64),
+                switches_per_sec: Reading::Unavailable,
+                interrupt_wakeups: reading(open, p.wakeups as u64),
+                wakeups_per_sec: Reading::Unavailable,
+                idle_wakeups: reading(open, p.idle_wakeups as u64),
+                idle_wakeups_per_sec: Reading::Unavailable,
                 exited_at: None,
             }
         })

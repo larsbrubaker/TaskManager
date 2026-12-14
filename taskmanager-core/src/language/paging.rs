@@ -1,0 +1,76 @@
+//! Spanish captions for memory activity and per-sample counters.
+pub(super) fn spanish(original: &str) -> &str {
+    match original {
+        "Free pages" => "Páginas libres",
+        "Speculative" => "Especulativa",
+        "Unused RAM, excluding speculative pages" => {
+            "RAM sin usar, excluidas las páginas especulativas"
+        }
+        "Reclaimable data read ahead from disk" => {
+            "Datos leídos por anticipado del disco que se pueden descartar"
+        }
+        "Memory cache" => "Memoria caché",
+        "Purgeable" => "Purgable",
+        "File-backed and purgeable memory combined" => {
+            "Suma de la memoria de archivos y la purgable"
+        }
+        "Part of the cache that apps allow the system to discard" => {
+            "Parte de la caché que las aplicaciones permiten al sistema descartar"
+        }
+        "Page lists" => "Listas de páginas",
+        "Inactive" => "Inactiva",
+        "RAM on the active list, recently accessed" => "RAM en la lista activa, de acceso reciente",
+        "RAM on the inactive list, still resident" => "RAM en la lista inactiva, aún residente",
+        "Page backing" => "Respaldo de páginas",
+        "Anonymous" => "Anónimas",
+        "File-backed" => "De archivos",
+        "Anonymous pages in RAM, including purgeable memory" => {
+            "Páginas anónimas en RAM, incluida la memoria purgable"
+        }
+        "Pages in RAM backed by files" => "Páginas en RAM respaldadas por archivos",
+        "Commit charge" => "Memoria confirmada",
+        "Commit limit" => "Límite de compromiso",
+        "Peak commit" => "Máximo confirmado",
+        "Virtual memory committed by the system" => "Memoria virtual confirmada por el sistema",
+        "Current system limit, which may change or be exceeded" => {
+            "Límite actual del sistema, que puede cambiar o superarse"
+        }
+        "Page creation" => "Creación de páginas",
+        "Events/sample" => "Eventos/muestra",
+        "Zero fill" => "A cero",
+        "Pages filled with zeros since the previous sample" => {
+            "Páginas inicializadas a cero desde la muestra anterior"
+        }
+        "Zero-filled pages and copy-on-write faults since the previous sample" => {
+            "Páginas inicializadas a cero y fallos de copia al escribir desde la muestra anterior"
+        }
+        "Page reuse" => "Reutilización de páginas",
+        "Reactivated" => "Reactivadas",
+        "Purged" => "Purgadas",
+        "Inactive pages returned to active use since the previous sample" => {
+            "Páginas inactivas reactivadas desde la muestra anterior"
+        }
+        "Purgeable pages discarded since the previous sample" => {
+            "Páginas purgables descartadas desde la muestra anterior"
+        }
+        "Swap available" => "Intercambio disponible",
+        "Swap" => "Intercambio",
+        "Page I/O" => "E/S de páginas",
+        "Major" => "Mayores",
+        "COW" => "COW",
+        "Faults/sample" => "Fallos/muestra",
+        "Page faults since the previous sample" => "Fallos de página desde la muestra anterior",
+        "Copy-on-write faults since the previous sample" => {
+            "Fallos de copia al escribir desde la muestra anterior"
+        }
+        "Major faults since the previous sample" => "Fallos mayores desde la muestra anterior",
+        "Pages/sample" => "Páginas/muestra",
+        "Compression" => "Compresión",
+        "Compress" => "Comprimir",
+        "Expand" => "Expandir",
+        "Pages since the previous sample" => "Páginas desde la muestra anterior",
+        "Page ins" => "Páginas leídas",
+        "Page outs" => "Páginas escritas",
+        _ => super::processes::spanish(original),
+    }
+}

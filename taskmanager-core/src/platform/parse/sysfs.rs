@@ -6,7 +6,7 @@
 //! (`CpuInfo::l1`/`l2`/`l3` are totals across the package, and every CPU sharing a cache
 //! lists it, so instances must be de-duplicated) are pure and tested here.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 /// One `cache/indexN` directory as read for one CPU.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,25 +44,48 @@ pub fn parse_cache_size(text: &str) -> Option<u64> {
 /// Sum each cache instance once (instances are identified by level, type and the CPUs that
 /// share them). L1 adds data and instruction caches.
 pub fn cache_totals(entries: &[CacheEntry]) -> CacheTotals {
-    let mut seen = HashSet::new();
-    let mut totals = CacheTotals::default();
+    let mut seen = HashMap::new();
+    let mut sums = CacheSums::new();
     for entry in entries {
-        if !seen.insert((
-            entry.level,
-            entry.kind.as_str(),
-            entry.shared_cpu_list.as_str(),
-        )) {
+        let kind = entry.kind.trim();
+        let shared = entry.shared_cpu_list.trim();
+        if shared.is_empty() || !matches!(kind, "Data" | "Instruction" | "Unified") {
+            sums.invalidate(entry.level);
             continue;
         }
-        let slot = match entry.level {
-            1 => &mut totals.l1,
-            2 => &mut totals.l2,
-            3 => &mut totals.l3,
-            _ => continue,
-        };
-        *slot = Some(slot.unwrap_or(0) + entry.size);
+        match seen.insert((entry.level, kind, shared), entry.size) {
+            None => sums.add(entry.level, entry.size),
+            Some(old) if old != entry.size => sums.invalidate(entry.level),
+            _ => {}
+        }
     }
-    totals
+    sums.finish()
+}
+
+/// Zero is the initial sum. None permanently invalidates that level, even
+/// if more instances follow the missing or inconsistent one.
+pub(super) struct CacheSums([Option<u64>; 3]);
+
+impl CacheSums {
+    pub(super) fn new() -> Self {
+        Self([Some(0); 3])
+    }
+
+    pub(super) fn add(&mut self, level: u8, size: u64) {
+        if (1..=3).contains(&level) {
+            let sum = &mut self.0[usize::from(level - 1)];
+            *sum = sum.filter(|_| size > 0).and_then(|n| n.checked_add(size));
+        }
+    }
+
+    pub(super) fn invalidate(&mut self, level: u8) {
+        self.add(level, 0);
+    }
+
+    pub(super) fn finish(self) -> CacheTotals {
+        let [l1, l2, l3] = self.0.map(|n| n.filter(|&size| size > 0));
+        CacheTotals { l1, l2, l3 }
+    }
 }
 
 /// Parse `/sys/class/net/<if>/speed` (megabits per second) to bits per second. The kernel
@@ -97,6 +120,26 @@ mod tests {
     }
 
     #[test]
+    fn inconsistent_or_incomplete_instances_invalidate_only_their_level() {
+        for bad in [
+            entry(2, "Unified", 2048, "0-3"),
+            entry(2, "Unified", 0, "4-7"),
+            entry(2, "", 1024, "4-7"),
+            entry(2, "Unified", 1024, ""),
+            entry(2, "Unified", u64::MAX, "4-7"),
+        ] {
+            let totals = cache_totals(&[
+                entry(2, "Unified", 1024, "0-3"),
+                bad,
+                entry(2, "Unified", 1024, "8-11"),
+                entry(3, "Unified", 65536, "0-11"),
+            ]);
+            assert_eq!(totals.l2, None);
+            assert_eq!(totals.l3, Some(65536));
+        }
+    }
+
+    #[test]
     fn shared_caches_count_once() {
         // Two cores with SMT siblings (0,2) and (1,3): private L1d/L1i/L2, one shared L3.
         let mut entries = Vec::new();
@@ -120,5 +163,37 @@ mod tests {
         assert_eq!(parse_link_speed_bps("-1\n"), None);
         assert_eq!(parse_link_speed_bps("0"), None);
         assert_eq!(parse_link_speed_bps(""), None);
+    }
+}
+
+/// DRM busy time is an integer percentage. Some drivers report sentinel
+/// values on error. Treat those as gaps, including on an otherwise idle GPU.
+pub fn gpu_busy(text: &str) -> Option<f32> {
+    text.trim()
+        .parse::<u8>()
+        .ok()
+        .filter(|v| *v <= 100)
+        .map(f32::from)
+}
+
+/// Only DRM card entries represent adapters. Reject connectors and render nodes.
+pub fn card_index(name: &str) -> Option<u32> {
+    let n = name.strip_prefix("card")?;
+    n.bytes()
+        .all(|v| v.is_ascii_digit())
+        .then(|| n.parse().ok())
+        .flatten()
+}
+
+#[test]
+fn drm_counters_and_devices() {
+    assert_eq!(card_index("card12"), Some(12));
+    for invalid in ["card", "card0-DP-1", "renderD128", "card-1", "card+1"] {
+        assert_eq!(card_index(invalid), None);
+    }
+    assert_eq!(gpu_busy("0\n"), Some(0.));
+    assert_eq!(gpu_busy(" 100 "), Some(100.));
+    for bad in ["-1", "101", "4294967295", "busy", ""] {
+        assert_eq!(gpu_busy(bad), None);
     }
 }

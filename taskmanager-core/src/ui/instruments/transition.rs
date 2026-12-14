@@ -1,0 +1,209 @@
+//! Ease between actual samples. Schedule deadlines relative to the original
+//! sample so a late frame never accumulates drift or queues catch-up frames.
+use crate::settings::Motion;
+use agg_gui::{animation, clock};
+use std::time::Duration;
+use web_time::Instant;
+
+/// Keep child deadlines visible when a container animates its own geometry.
+pub(in crate::ui) fn earliest_frame(
+    own: Option<Instant>,
+    children: &[Box<dyn agg_gui::Widget>],
+) -> Option<Instant> {
+    own.into_iter()
+        .chain(
+            children
+                .iter()
+                .filter_map(|child| child.next_draw_deadline()),
+        )
+        .min()
+}
+
+enum Curve {
+    EaseOut,
+    Smooth,
+    Linear,
+}
+
+pub(in crate::ui) struct Transition {
+    start: Instant,
+    next: Option<Instant>,
+    from: f64,
+    to: f64,
+    fps: u32,
+    active: bool,
+    duration: f64,
+    curve: Curve,
+}
+impl Transition {
+    pub fn new(from: f64, to: f64, mode: Motion) -> Self {
+        Self::at(from, to, mode, clock::now().into())
+    }
+    pub fn at(from: f64, to: f64, mode: Motion, time: crate::telemetry::state::SampleTime) -> Self {
+        let start = time.start;
+        // Leave one frame for the settled reading before the next slide.
+        // At sub-frame intervals the exact sample takes precedence.
+        let duration = time.next.map_or(0.36, |next| {
+            let window = next.saturating_duration_since(start).as_secs_f64();
+            (window - 1. / f64::from(mode.fps().max(1))).clamp(0., 0.36)
+        });
+        Self {
+            start,
+            next: None,
+            duration,
+            curve: Curve::EaseOut,
+            from,
+            to,
+            fps: mode.fps(),
+            active: from != to && mode != Motion::Off && duration > 0.,
+        }
+    }
+    /// Long viewport moves start gently and slow down at the destination.
+    /// Short hops take less time without changing telemetry interpolation.
+    pub fn scroll_progress(distance: f64, mode: Motion) -> Self {
+        Self {
+            duration: (0.21 + distance.abs() * 0.00011).min(0.38),
+            curve: Curve::Smooth,
+            ..Self::new(0., 1., mode)
+        }
+    }
+    /// The destination card's missing highlight measures how much of the
+    /// jump remains, even when two sections share the same scroll limit.
+    pub fn section(distance: f64, remaining: f64, mode: Motion) -> Self {
+        let mut slide = if distance.abs() > 0.5 {
+            Self::scroll_progress(distance, mode)
+        } else {
+            Self::navigation(0., 1., mode)
+        };
+        // Keep at least three frames at 30 Hz and allow for a long scroll
+        // when the user has dragged the viewport away from the highlight.
+        let minimum = 0.1 + (distance.abs() * 0.00011).min(0.17);
+        slide.duration = (slide.duration * remaining.clamp(0., 1.).sqrt()).max(minimum);
+        slide
+    }
+
+    /// A reversal travels only the remaining distance. Shorten the ease
+    /// without making the final few pixels disappear in a single frame.
+    pub fn sidebar(from: f64, to: f64, mode: Motion) -> Self {
+        let fraction = (to - from).abs() / crate::ui::chrome::SIDEBAR_WIDTH;
+        Self {
+            duration: 0.24 * fraction.sqrt(),
+            curve: Curve::Smooth,
+            ..Self::new(from, to, mode)
+        }
+    }
+    /// Keep controls legible at both ends of a drawer's travel.
+    pub fn drawer(from: f64, to: f64, mode: Motion) -> Self {
+        Self {
+            curve: Curve::Smooth,
+            ..Self::navigation(from, to, mode)
+        }
+    }
+    /// A short reversal should stop promptly while still showing at least
+    /// three frames at 30 Hz. Inputs are fractions of the available height.
+    pub fn drawer_fraction(from: f64, to: f64, mode: Motion) -> Self {
+        let mut slide = Self::drawer(from, to, mode);
+        slide.duration = (slide.duration * (to - from).abs().sqrt()).max(0.1);
+        slide
+    }
+    pub fn page_reveal(mode: Motion, start: Instant) -> Self {
+        Self {
+            start,
+            ..Self::navigation(0.36, 0., mode)
+        }
+    }
+    pub fn navigation(from: f64, to: f64, mode: Motion) -> Self {
+        Self {
+            duration: 0.21,
+            ..Self::new(from, to, mode)
+        }
+    }
+    /// Travel through zero at constant speed. Each side can ease its own
+    /// opacity independently and reversing retraces only the distance covered.
+    pub fn fade_phase(from: f64, mode: Motion) -> Self {
+        Self {
+            duration: 0.105 * (1. - from),
+            curve: Curve::Linear,
+            ..Self::new(from, 1., mode)
+        }
+    }
+    pub fn is_animating(&self) -> bool {
+        self.active
+    }
+    // A retained layer needs repainting when the next frame is due. Reporting
+    // continuous demand between ticks would force the reactive shell to poll.
+    pub fn deadline(&self) -> Option<Instant> {
+        self.next
+    }
+    pub fn tick(&mut self) -> f64 {
+        self.next = None;
+        if !self.active {
+            return self.to;
+        }
+        let elapsed = clock::since(self.start).as_secs_f64();
+        let duration = self.duration;
+        if elapsed >= duration {
+            self.active = false;
+            return self.to;
+        }
+        let rate = f64::from(self.fps);
+        let frame = (elapsed * rate + 1e-6).floor();
+        let next = ((frame + 1.) / rate).min(duration);
+        self.next = Some(self.start + Duration::from_secs_f64(next));
+        animation::request_draw_after(Duration::from_secs_f64((next - elapsed).max(0.)));
+        let t = (frame / rate / duration).min(1.);
+        match self.curve {
+            Curve::Smooth => self.from + (self.to - self.from) * t * t * (3. - 2. * t),
+            Curve::EaseOut => self.to + (self.from - self.to) * (1. - t).powi(3),
+            Curve::Linear => self.from + (self.to - self.from) * t,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn playback_settles_before_the_deadline_at_each_rate() {
+        use crate::telemetry::state::SampleTime;
+        let _clock = clock::scoped_virtual(None);
+        for mode in [Motion::Fps30, Motion::Fps60, Motion::Fps120] {
+            let start = clock::now();
+            let window = |ms| SampleTime {
+                start,
+                next: Some(start + Duration::from_millis(ms)),
+            };
+            let mut slide = Transition::at(0., 1., mode, window(125));
+            let mut gap = Transition::at(0., 1., mode, window(3000));
+            assert_eq!(Transition::at(0., 1., mode, window(5)).tick(), 1.);
+            assert_eq!(Transition::at(0., 1., Motion::Off, window(125)).tick(), 1.);
+            assert_eq!(slide.tick(), 0.);
+            clock::advance(Duration::from_millis(50));
+            let middle = slide.tick();
+            assert!(middle > 0. && middle < 1.);
+            assert_eq!(middle, Transition::at(0., 1., mode, window(125)).tick());
+            clock::advance(Duration::from_millis(70));
+            assert_eq!(slide.tick(), 1.);
+            assert!(!slide.is_animating());
+            assert!(gap.tick() < 1.);
+            clock::advance(Duration::from_millis(240));
+            assert_eq!(gap.tick(), 1.);
+        }
+    }
+
+    #[test]
+    fn reduced_motion_and_frame_deadlines() {
+        let _clock = clock::scoped_virtual(None);
+        let mut off = Transition::new(0., 1., Motion::Off);
+        assert_eq!(off.tick(), 1.);
+        assert!(!off.is_animating());
+        let mut slow = Transition::new(0., 1., Motion::Fps30);
+        let mut fast = Transition::new(0., 1., Motion::Fps120);
+        clock::advance(Duration::from_millis(10));
+        assert_eq!(slow.tick(), 0.);
+        assert!(fast.tick() > 0.);
+        clock::advance(Duration::from_millis(400));
+        assert_eq!(fast.tick(), 1.);
+        assert!(!fast.is_animating());
+    }
+}

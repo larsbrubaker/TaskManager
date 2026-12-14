@@ -10,9 +10,19 @@
 //! - [`logical_processor`] — Windows `GetLogicalProcessorInformationEx` cache records.
 //! - [`net`] — interface kind from its name; macOS `networksetup` hardware ports.
 
+pub mod block;
 pub mod desktop;
+pub mod dpkg;
+pub mod gpu;
 pub mod logical_processor;
+pub mod memory;
 pub mod net;
+pub mod packages;
+pub mod physical_disk;
+pub mod power;
 pub mod proc_stat;
 pub mod procfs;
+pub mod reports;
+pub mod residency;
 pub mod sysfs;
+pub mod xpm;

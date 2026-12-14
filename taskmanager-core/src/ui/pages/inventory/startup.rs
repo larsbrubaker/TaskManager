@@ -1,0 +1,264 @@
+//! Startup changes use the selected definition, never a filtered row number.
+use super::*;
+use crate::platform::inventory::StartupChange;
+use agg_gui::{CellInfo, DrawCtx};
+
+#[derive(Default)]
+pub(super) struct Control {
+    pub confirm: Cell<bool>,
+    pub applying: Cell<bool>,
+}
+
+// Windows registry locations are shared. Only Task Scheduler supplies a
+// unique definition and a verified state for the switch in this column.
+fn source(report: &Report, i: usize) -> Option<StartupSource> {
+    report.startup_sources.as_ref()?.get(i).copied()
+}
+pub(super) fn has_state(report: &Report, i: usize) -> bool {
+    report.startup_sources.is_none() || source(report, i) == Some(StartupSource::LogonTask)
+}
+pub(super) fn status(report: &Report, i: usize) -> &'static str {
+    if !has_state(report, i) {
+        return source(report, i).map_or("Unavailable", StartupSource::label);
+    }
+    match report.startup.get(&report.rows[i][3]) {
+        Some(s) if s.enabled => "Enabled",
+        Some(_) => "Disabled",
+        None => "Unavailable",
+    }
+}
+
+pub(super) fn editable(b: &Browser, d: &Listing) -> bool {
+    !d.stale
+        && !b.state.replaying()
+        && b.pending.borrow().is_none()
+        && d.selected
+            .filter(|&i| has_state(&d.report, i))
+            .and_then(|i| d.report.startup.get(&d.report.rows[i][3]))
+            .is_some_and(|s| s.editable)
+}
+
+fn apply(b: &Browser) {
+    let Some(service) = b.state.services() else {
+        return;
+    };
+    let mut d = b.data.borrow_mut();
+    if !b.startup.confirm.replace(false) || !editable(b, &d) {
+        return;
+    }
+    let Some(i) = d.selected else { return };
+    let row = d.report.rows[i].clone();
+    let item = d.report.startup[&row[3]];
+    let (send, recv) = mpsc::channel();
+    b.host.result.set(None);
+    b.startup.applying.set(true);
+    b.pending.replace(Some(recv));
+    d.report.note = "Updating startup settings…".into();
+    drop(d);
+    service.change_startup(
+        StartupChange {
+            row,
+            enabled: !item.enabled,
+            revision: item.revision,
+        },
+        send,
+    );
+    b.change();
+}
+
+pub(super) fn finish(b: &Browser, result: Result<Report, String>) {
+    let mut d = b.data.borrow_mut();
+    match result {
+        Err(error) => d.report.note = error,
+        Ok(report) => {
+            b.state.capture_report(Request::Startup, &report);
+            let selected = d.selected.map(|i| &d.report.rows[i][3]);
+            d.selected = report.rows.iter().position(|r| Some(&r[3]) == selected);
+            d.report = report;
+            d.filter(Request::Startup, b.state.settings().language);
+        }
+    }
+    b.change();
+}
+
+pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
+    let d = b.data.borrow();
+    let line = |s: &str, size, dim| {
+        label(f, s, size)
+            .with_dim(dim)
+            .with_h_anchor(HAnchor::STRETCH)
+            .with_ellipsis_if_clipped(true)
+            .with_tooltip(s)
+    };
+    let reviewing_task = b.startup.confirm.get()
+        && d.selected
+            .is_some_and(|i| source(&d.report, i) == Some(StartupSource::LogonTask));
+    let package = d
+        .selected
+        .is_some_and(|i| source(&d.report, i) == Some(StartupSource::PackagedApp));
+    let note = f.tr(if reviewing_task {
+        "Changes future sign-in for this account. Running apps stay open."
+    } else {
+        host::notice(b).unwrap_or(
+            if package
+                && !d.stale
+                && !b.state.replaying()
+                && b.pending.borrow().is_none()
+                && matches!(
+                    d.report.note.as_str(),
+                    "" | "Manage startup switches in Windows Settings."
+                        | "Manage logon tasks here and other entries in Windows Settings."
+                )
+            {
+                "Startup declared by this app. Check its status in Windows Settings."
+            } else {
+                &d.report.note
+            },
+        )
+    });
+    let mut body = column()
+        .with_gap(6.)
+        .add(Box::new(line(note, 13., true).with_name("inventory-note")));
+    let Some(i) = d.selected else {
+        b.selection.forget_details();
+        let prompt = if d.visible.is_empty() {
+            "No entries to display"
+        } else {
+            "Select a row to see details"
+        };
+        return card(body.add(Box::new(line(f.tr(prompt), 15., false))));
+    };
+    let r = &d.report.rows[i];
+    let mut actions: Vec<View> = Vec::new();
+    let account = if d.report.startup_sources.is_none() {
+        f.tr(&r[1])
+    } else {
+        &r[1]
+    };
+    let mut title = format!("{}   ·   {}", r[0], account);
+    if editable(b, &d) {
+        let enabled = d.report.startup[&r[3]].enabled;
+        let action = if enabled { "Disable" } else { "Enable" };
+        if b.startup.confirm.get() {
+            title = format!("{} {}?   ·   {}", f.tr(action), r[0], f.tr(&r[1]));
+            let cancel = b.clone();
+            let apply_to = b.clone();
+            actions.push(Box::new(
+                Button::new(f.tr("Cancel"), f.ui.clone())
+                    .with_ghost()
+                    .with_cancel_action()
+                    .with_v_anchor(VAnchor::CENTER)
+                    .with_name("startup-cancel")
+                    .on_click(move || {
+                        cancel.startup.confirm.set(false);
+                        cancel.change();
+                    }),
+            ));
+            actions.push(Box::new(
+                Button::new(f.tr(action), f.ui.clone())
+                    .with_v_anchor(VAnchor::CENTER)
+                    .with_name("startup-apply")
+                    .on_click(move || apply(&apply_to)),
+            ));
+        } else {
+            let ask = b.clone();
+            actions.push(Box::new(
+                Button::new(f.tr(action), f.ui.clone())
+                    .with_v_anchor(VAnchor::CENTER)
+                    .with_name("startup-toggle")
+                    .on_click(move || {
+                        ask.startup.confirm.set(true);
+                        ask.change();
+                    }),
+            ));
+        }
+    }
+    // Windows entries can share a registry location but differ by account or command.
+    let reveal = split::detail_lines(b, r.join("\0"), b.startup.confirm.get());
+    let mut bar = row().with_v_anchor(VAnchor::STRETCH).add_flex(
+        reveal(
+            line(&title, 16., false)
+                .with_v_anchor(VAnchor::CENTER)
+                .with_name("startup-selection"),
+        ),
+        1.,
+    );
+    if actions.is_empty() && b.pending.borrow().is_none() {
+        bar = bar.add(Box::new(
+            label(f, f.tr("Read only"), 13.)
+                .with_dim(true)
+                .with_name("startup-read-only"),
+        ));
+    }
+    for action in actions {
+        bar = bar.add(action);
+    }
+    body = body.add(fixed(33., Box::new(bar))).add(reveal(
+        line(&format!("{}   ·   {}", r[2], r[3]), 13., true).with_name("startup-detail"),
+    ));
+    card(body)
+}
+
+pub(super) fn paint(
+    b: &Browser,
+    d: &Listing,
+    i: usize,
+    cell: &CellInfo<'_>,
+    ctx: &mut dyn DrawCtx,
+    language: Language,
+) {
+    let mut rect = cell.rect;
+    let path = &d.report.rows[i][3];
+    let v = cell.visuals;
+    let text = language.text(status(&d.report, i));
+    if !has_state(&d.report, i) {
+        use crate::fonts::fa;
+        let (glyph, channel) = match source(&d.report, i) {
+            Some(StartupSource::Registry) => (fa::CUBES, Channel::Cpu),
+            Some(StartupSource::PackagedApp) => (fa::CUBE, Channel::Thermals),
+            Some(StartupSource::Folder) => (fa::FOLDER_OPEN, Channel::Energy),
+            _ => (fa::FILES_O, Channel::Memory),
+        };
+        draw_text(
+            ctx,
+            rect,
+            &glyph.to_string(),
+            false,
+            b.reveal.ink(cell.row, ink(channel)),
+        );
+        rect.x += 21.;
+        rect.width -= 21.;
+        return draw_text(ctx, rect, text, false, b.reveal.ink(cell.row, v.text_color));
+    }
+    let Some(item) = d.report.startup.get(path) else {
+        return draw_text(ctx, rect, text, false, v.text_dim);
+    };
+    if !d.stale && item.editable && !b.state.replaying() {
+        let t = b.switches.position(i, item.enabled);
+        super::paint_switch(ctx, &mut rect, t, v);
+    }
+    draw_text(
+        ctx,
+        rect,
+        text,
+        false,
+        if item.enabled {
+            ink(Channel::Cpu)
+        } else {
+            v.text_dim
+        },
+    );
+}
+
+pub(super) fn options(b: &Browser) -> Vec<&'static str> {
+    let mut options = vec!["All entries"];
+    if b.data.borrow().report.startup_sources.is_some() {
+        options.extend(StartupSource::ALL.map(StartupSource::label));
+    } else {
+        options.extend(["Enabled", "Disabled", "Unavailable"]);
+        if !b.state.replaying() {
+            options.push("Editable");
+        }
+    }
+    options
+}

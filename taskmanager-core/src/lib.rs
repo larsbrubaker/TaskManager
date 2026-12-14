@@ -25,10 +25,12 @@
 
 pub mod fonts;
 pub mod format;
+pub mod language;
 pub mod page;
 pub mod platform;
 pub mod process;
 pub mod reading;
+pub mod settings;
 pub mod state;
 pub mod telemetry;
 pub mod theme;

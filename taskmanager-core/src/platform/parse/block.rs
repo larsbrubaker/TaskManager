@@ -1,0 +1,144 @@
+//! Linux whole-device accounting. The first eleven sysfs fields are shared
+//! with /proc/diskstats after the latter's three identity fields.
+//! https://docs.kernel.org/block/stat.html
+use crate::{telemetry::DiskSample, Reading};
+use std::time::Duration;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BlockStats {
+    bytes: [u64; 2],
+    completed: [u64; 2],
+    wait_ms: [u64; 2],
+    busy_ms: u64,
+}
+
+/// Both sysfs size and the kernel's sector counters use 512-byte units
+/// independently of the physical and logical block sizes.
+pub fn capacity(size: &str) -> Option<u64> {
+    size.trim()
+        .parse::<u64>()
+        .ok()?
+        .checked_mul(512)
+        .filter(|n| *n > 0)
+}
+
+impl BlockStats {
+    pub fn parse(line: &str) -> Option<Self> {
+        let mut fields = line.split_ascii_whitespace();
+        let mut values = [0u64; 11];
+        for value in &mut values {
+            *value = fields.next()?.parse().ok()?;
+        }
+        Some(Self {
+            bytes: [values[2].checked_mul(512)?, values[6].checked_mul(512)?],
+            completed: [values[0], values[4]],
+            wait_ms: [values[3], values[7]],
+            busy_ms: values[9],
+        })
+    }
+
+    fn response(self, old: Self) -> Option<f32> {
+        let mut count = 0u64;
+        let mut wait = 0u64;
+        for i in 0..2 {
+            count = count.checked_add(self.completed[i].checked_sub(old.completed[i])?)?;
+            wait = wait.checked_add(self.wait_ms[i].checked_sub(old.wait_ms[i])?)?;
+        }
+        // Idle intervals have no mean. A timed interval with completions
+        // can legitimately have a zero delta at millisecond precision.
+        (count > 0).then(|| (wait as f64 / count as f64) as f32)
+    }
+
+    pub fn sample(
+        self,
+        id: String,
+        previous: Option<Self>,
+        elapsed: Option<Duration>,
+    ) -> DiskSample {
+        let mut disk = DiskSample {
+            id,
+            total_read: Reading::Value(self.bytes[0]),
+            total_written: Reading::Value(self.bytes[1]),
+            iops: Some([Reading::Unavailable; 2]),
+            ..Default::default()
+        };
+        let Some((old, dt)) = previous.zip(elapsed.filter(|d| !d.is_zero())) else {
+            return disk;
+        };
+        let seconds = dt.as_secs_f64();
+        let rate = |now: u64, before| {
+            Reading::from(now.checked_sub(before).map(|delta| delta as f64 / seconds))
+        };
+        disk.read_bps = rate(self.bytes[0], old.bytes[0]);
+        disk.write_bps = rate(self.bytes[1], old.bytes[1]);
+        disk.iops = Some(std::array::from_fn(|i| {
+            rate(self.completed[i], old.completed[i])
+        }));
+        disk.response_ms = self.response(old).into();
+        // Use time with outstanding I/O, never summed request time. Kernel
+        // accounting and sampler timestamps can straddle a clock tick.
+        disk.active_pct = self
+            .busy_ms
+            .checked_sub(old.busy_ms)
+            .map(|ms| (ms as f64 / (10. * seconds)).min(100.) as f32)
+            .into();
+        disk
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const FIRST: &str = "10 0 100 22 5 0 200 10 7 90 350";
+    #[test]
+    fn one_interval_keeps_overlap_out_of_active_time() {
+        let a = BlockStats::parse(FIRST).unwrap();
+        let b =
+            BlockStats::parse("  13  0 104 622 6 0 208 210 0 215 1700 4 0 12 80 2 4\n").unwrap();
+        let d = b.sample("sda".into(), Some(a), Some(Duration::from_millis(500)));
+        assert_eq!(d.total_read, Reading::Value(104 * 512));
+        assert_eq!(d.read_bps, Reading::Value(4096.));
+        assert_eq!(d.write_bps, Reading::Value(8192.));
+        assert_eq!(d.active_pct, Reading::Value(25.));
+        assert_eq!(d.response_ms, Reading::Value(200.));
+        assert_eq!(d.iops, Some([Reading::Value(6.), Reading::Value(2.)]));
+    }
+    #[test]
+    fn invalid_first_idle_and_reset_are_distinct() {
+        for malformed in [
+            "",
+            "0 0 0 0",
+            "0 0 -1 0 0 0 0 0 0 0 0",
+            "0 0 18446744073709551615 0 0 0 0 0 0 0 0",
+        ] {
+            assert!(BlockStats::parse(malformed).is_none());
+        }
+        assert_eq!(capacity(" 2048\n"), Some(1 << 20));
+        assert_eq!(capacity("0"), None);
+        let a = BlockStats::parse(FIRST).unwrap();
+        let second = Some(Duration::from_secs(1));
+        for (old, gap) in [
+            (None, second),
+            (Some(a), None),
+            (Some(a), Some(Duration::ZERO)),
+        ] {
+            let d = a.sample("a".into(), old, gap);
+            assert!(d.read_bps.is_unavailable() && d.active_pct.is_unavailable());
+            assert_eq!(d.total_written, Reading::Value(200 * 512));
+        }
+        let idle = a.sample("a".into(), Some(a), second);
+        assert_eq!(idle.active_pct, Reading::Value(0.));
+        assert!(idle.response_ms.is_unavailable());
+        let reset =
+            BlockStats::parse("0 0 1 0 0 0 0 0 0 0 0")
+                .unwrap()
+                .sample("a".into(), Some(a), second);
+        assert!(reset.active_pct.is_unavailable() && reset.response_ms.is_unavailable());
+        assert!(reset.iops.unwrap().iter().all(Reading::is_unavailable));
+        let fast = BlockStats::parse("11 0 104 22 5 0 200 10 0 1091 1350")
+            .unwrap()
+            .sample("a".into(), Some(a), second);
+        assert_eq!(fast.active_pct, Reading::Value(100.));
+        assert_eq!(fast.response_ms, Reading::Value(0.));
+    }
+}

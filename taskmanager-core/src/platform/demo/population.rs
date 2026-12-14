@@ -65,6 +65,9 @@ pub struct SimProcess {
     // Running totals.
     pub cpu_time_s: f64,
     pub page_faults: f64,
+    pub switches: f64,
+    pub wakeups: f64,
+    pub idle_wakeups: f64,
     pub disk_read_total: f64,
     pub disk_written_total: f64,
     pub peak_memory: u64,
@@ -119,6 +122,9 @@ fn sim_process(seed: u64, t: Traits<'_>, start_s: f64) -> SimProcess {
         channel: hash(seed, 0x9C0, (start_s * 1e6) as i64),
         cpu_time_s: 0.0,
         page_faults: 0.0,
+        switches: 0.0,
+        wakeups: 0.0,
+        idle_wakeups: 0.0,
         disk_read_total: 0.0,
         disk_written_total: 0.0,
         peak_memory: 0,
@@ -260,6 +266,9 @@ impl Population {
         fresh.channel = hash(self.seed, 0x9C0, (fresh.start_s * 1e6) as i64);
         fresh.cpu_time_s = 0.0;
         fresh.page_faults = 0.0;
+        fresh.switches = 0.0;
+        fresh.wakeups = 0.0;
+        fresh.idle_wakeups = 0.0;
         fresh.disk_read_total = 0.0;
         fresh.disk_written_total = 0.0;
         fresh.peak_memory = 0;
@@ -562,6 +571,9 @@ fn assign_pids(rng: &mut Rng, births: Vec<Birth>, uptime: f64) -> (Vec<SimProces
             };
             let age = (uptime - p.start_s).max(0.0);
             p.cpu_time_s = age * p.weight * 0.02;
+            p.switches = age * p.weight * 3.;
+            p.wakeups = age * p.weight;
+            p.idle_wakeups = p.wakeups * 0.2;
             p.page_faults = age * (p.memory_base / MB) * 0.3;
             p.disk_read_total = age * p.disk_bps * 0.01;
             p.disk_written_total = age * p.disk_bps * 0.004;

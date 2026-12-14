@@ -11,8 +11,16 @@
 use crate::page::ProcessorBrand;
 use crate::reading::Reading;
 
+/// A named channel in the machine inventory, keyed like its per-tick SensorSample.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct SensorInfo {
+    pub id: String,
+    pub name: String,
+    pub kind: super::SensorKind,
+}
+
 /// Static facts about the machine.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct MachineInfo {
     /// Host name.
     pub machine_name: Reading<String>,
@@ -27,6 +35,7 @@ pub struct MachineInfo {
     pub networks: Vec<NetInfo>,
     pub gpus: Vec<GpuInfo>,
     pub npus: Vec<NpuInfo>,
+    pub sensors: Vec<SensorInfo>,
     /// The address of the interface carrying the default route.
     pub primary_ip: Reading<String>,
 }
@@ -35,6 +44,10 @@ impl MachineInfo {
     /// The processor brand for page naming.
     pub fn processor_brand(&self) -> ProcessorBrand {
         self.cpu.processor_brand()
+    }
+
+    pub fn sensor(&self, id: &str) -> Option<&SensorInfo> {
+        self.sensors.iter().find(|sensor| sensor.id == id)
     }
 
     /// The disk with this id.
@@ -47,16 +60,62 @@ impl MachineInfo {
         self.networks.iter().find(|n| n.id == id)
     }
 
+    /// Summary, Performance and the Settings picker share the primary adapter.
+    pub(crate) fn ordered_networks(&self) -> Vec<&NetInfo> {
+        let mut nets: Vec<_> = self.networks.iter().collect();
+        nets.sort_by_key(|n| {
+            (
+                !self
+                    .primary_ip
+                    .value()
+                    .is_some_and(|ip| n.ipv4.contains(ip) || n.ipv6.contains(ip)),
+                n.kind == NetKind::Loopback,
+                n.ipv4.is_empty() && n.ipv6.is_empty(),
+            )
+        });
+        nets
+    }
+
     /// The disk holding the OS, if known.
     pub fn system_disk(&self) -> Option<&DiskInfo> {
         self.disks.iter().find(|d| d.is_system)
     }
 }
 
+/// Equal-sized caches belonging to one processor class at a single level.
+/// L1 combines the instruction and data caches of each physical core.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct CacheGroup {
+    pub class: String,
+    pub count: u64,
+    pub bytes: u64,
+}
+
+impl CacheGroup {
+    pub fn new(class: impl Into<String>, count: u64, bytes: u64) -> Self {
+        Self {
+            class: class.into(),
+            count,
+            bytes,
+        }
+    }
+
+    pub fn total(groups: &[Self]) -> Reading<u64> {
+        groups
+            .iter()
+            .try_fold(0u64, |total, group| {
+                let bytes = group.count.checked_mul(group.bytes)?;
+                total.checked_add(bytes).filter(|_| bytes > 0)
+            })
+            .filter(|n| *n > 0)
+            .into()
+    }
+}
+
 /// The processor.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct CpuInfo {
-    /// Marketing name ("Apple M3 Pro", "AMD Ryzen 9 7950X").
+    /// Marketing name, or vendor and architecture when Linux omits the model.
     pub brand: Reading<String>,
     /// Vendor id ("Apple", "GenuineIntel", "AuthenticAMD").
     pub vendor: Reading<String>,
@@ -67,11 +126,28 @@ pub struct CpuInfo {
     /// Core classes (Performance / Efficiency, …); empty when the CPU has a single class
     /// or the platform cannot tell.
     pub core_classes: Vec<CoreClass>,
+    /// NUMA node ID at each logical sample index. Empty for older recordings
+    /// and hosts without a complete CPU-to-node mapping.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub numa_nodes: Vec<u32>,
     pub base_mhz: Reading<f32>,
+    /// Frequency policy at inventory time. Distinct values are joined only
+    /// when every logical processor reports the corresponding field.
+    #[serde(default, skip_serializing_if = "Reading::is_unavailable")]
+    pub frequency_driver: Reading<String>,
+    #[serde(default, skip_serializing_if = "Reading::is_unavailable")]
+    pub governor: Reading<String>,
+    #[serde(default, skip_serializing_if = "Reading::is_unavailable")]
+    pub power_preference: Reading<String>,
     /// Cache sizes in bytes (total across the package).
     pub l1: Reading<u64>,
     pub l2: Reading<u64>,
     pub l3: Reading<u64>,
+    /// Optional breakdowns. Older captures have only package totals.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub l1_groups: Vec<CacheGroup>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub l2_groups: Vec<CacheGroup>,
     /// "Enabled", "Disabled", "VT-x", …
     pub virtualization: Reading<String>,
     /// Whether this OS is running in a virtual machine.
@@ -79,6 +155,38 @@ pub struct CpuInfo {
 }
 
 impl CpuInfo {
+    /// Keep host hypervisor capability separate from guest detection.
+    pub const APPLE_HV_SUPPORTED: &'static str = "Apple Hypervisor supported";
+    pub const APPLE_HV_UNSUPPORTED: &'static str = "Apple Hypervisor unsupported";
+
+    /// Positive firmware feature report. A missing feature flag cannot
+    /// distinguish disabled firmware from an OS that masks the feature.
+    pub const FIRMWARE_VIRTUALIZATION: &'static str = "Enabled in firmware";
+    /// Skip grouping work on the common single-node path.
+    pub fn numa_count(&self) -> usize {
+        if self.numa_nodes.is_empty() || self.numa_nodes.len() != self.logical_cores {
+            return 0;
+        }
+        if self.numa_nodes.iter().all(|&n| n == self.numa_nodes[0]) {
+            return 1;
+        }
+        self.numa_nodes
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+    }
+
+    /// Group by the OS node number, which need not be contiguous.
+    pub fn numa_groups(&self) -> std::collections::BTreeMap<u32, Vec<usize>> {
+        let mut groups = std::collections::BTreeMap::<u32, Vec<usize>>::new();
+        if self.numa_nodes.len() == self.logical_cores {
+            for (index, &node) in self.numa_nodes.iter().enumerate() {
+                groups.entry(node).or_default().push(index);
+            }
+        }
+        groups
+    }
+
     /// The processor brand for page naming (generic when neither text is known).
     pub fn processor_brand(&self) -> ProcessorBrand {
         let vendor = self.vendor.value().map_or("", String::as_str);
@@ -88,7 +196,7 @@ impl CpuInfo {
 }
 
 /// A group of logical CPUs of one kind.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct CoreClass {
     /// "Performance", "Efficiency" or "Super".
     pub name: String,
@@ -97,7 +205,7 @@ pub struct CoreClass {
 }
 
 /// Installed memory.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct MemoryInfo {
     /// Bytes of physical memory.
     pub total: Reading<u64>,
@@ -111,17 +219,29 @@ pub struct MemoryInfo {
     pub slots_total: Reading<u32>,
 }
 
+impl MemoryInfo {
+    /// Use a fraction only for internally consistent socket counts.
+    pub(crate) fn occupancy(&self) -> Option<(u32, u32)> {
+        let used = self.slots_used.into_value()?;
+        let total = self.slots_total.into_value()?;
+        (total > 0 && used <= total).then_some((used, total))
+    }
+}
+
 /// What kind of storage a disk is.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+    serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash,
+)]
 pub enum DiskKind {
     Ssd,
     Hdd,
+    Virtual,
     #[default]
     Unknown,
 }
 
 /// One physical disk.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct DiskInfo {
     /// Stable id ("disk0", "nvme0n1", "PhysicalDrive0"); `DiskSample::id` matches.
     pub id: String,
@@ -137,7 +257,9 @@ pub struct DiskInfo {
 }
 
 /// What kind of link a network interface is.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+    serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash,
+)]
 pub enum NetKind {
     Ethernet,
     WiFi,
@@ -148,7 +270,7 @@ pub enum NetKind {
 }
 
 /// One network interface.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct NetInfo {
     /// Stable id ("en0", "eth0", the adapter GUID); `NetSample::id` matches.
     pub id: String,
@@ -161,12 +283,23 @@ pub struct NetInfo {
     pub ipv4: Vec<String>,
     /// Assigned IPv6 addresses (empty: none assigned).
     pub ipv6: Vec<String>,
-    /// Negotiated link speed in bits per second.
+    /// Negotiated receive speed in bits per second, or both directions if equal.
     pub link_speed_bps: Reading<u64>,
+    /// Distinct send speed on asymmetric links. Older traces use one speed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx_link_speed_bps: Option<u64>,
+}
+
+impl NetInfo {
+    pub fn link_speeds(&self) -> Option<(u64, u64)> {
+        let rx = self.link_speed_bps.into_value()?;
+        let tx = self.tx_link_speed_bps.unwrap_or(rx);
+        (rx > 0 && tx > 0 && rx != u64::MAX && tx != u64::MAX).then_some((rx, tx))
+    }
 }
 
 /// One GPU.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct GpuInfo {
     /// Stable id; `GpuSample::id` matches.
     pub id: String,
@@ -176,7 +309,7 @@ pub struct GpuInfo {
 }
 
 /// One NPU (neural engine).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct NpuInfo {
     /// Stable id; `NpuSample::id` matches.
     pub id: String,
@@ -292,6 +425,38 @@ mod tests {
             ..CpuInfo::default()
         };
         assert_eq!(cpu.processor_brand(), ProcessorBrand::AppleSilicon);
+    }
+
+    #[test]
+    fn cache_groups_are_optional_in_recordings_and_never_wrap() {
+        let old = CpuInfo {
+            l2: Reading::Value(8 << 20),
+            ..CpuInfo::default()
+        };
+        let json = serde_json::to_string(&old).unwrap();
+        assert!(!json.contains("_groups"));
+        assert_eq!(serde_json::from_str::<CpuInfo>(&json).unwrap(), old);
+        let groups = vec![
+            CacheGroup::new("Super", 1, 16 << 20),
+            CacheGroup::new("Efficiency", 2, 6 << 20),
+        ];
+        let cpu = CpuInfo {
+            l2: CacheGroup::total(&groups),
+            l2_groups: groups,
+            ..old
+        };
+        assert_eq!(cpu.l2, Reading::Value(28 << 20));
+        assert_eq!(
+            serde_json::from_str::<CpuInfo>(&serde_json::to_string(&cpu).unwrap()).unwrap(),
+            cpu
+        );
+        for (count, bytes) in [(0, 5), (2, 0), (2, u64::MAX), (1, u64::MAX)] {
+            let groups = [
+                CacheGroup::new("A", 1, 1),
+                CacheGroup::new("B", count, bytes),
+            ];
+            assert!(CacheGroup::total(&groups).is_unavailable());
+        }
     }
 
     #[test]

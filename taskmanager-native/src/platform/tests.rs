@@ -85,6 +85,15 @@ fn a_real_sample_is_plausible() {
         }
     }
     let memory = &second.memory;
+    #[cfg(target_os = "macos")]
+    for (start, next) in [
+        (first.memory.swap_pages, memory.swap_pages),
+        (first.memory.page_reuse, memory.page_reuse),
+        (first.memory.compressor_pages, memory.compressor_pages),
+    ] {
+        assert_eq!(start, Some([Reading::Unavailable; 2]));
+        assert!(next.is_some_and(|pair| pair.iter().all(Reading::is_value)));
+    }
     let (used, total) = (memory.used.value().copied(), memory.total.value().copied());
     assert!(used.zip(total).is_some_and(|(u, t)| u <= t), "{memory:?}");
     assert!(second.uptime.is_value());
@@ -171,6 +180,10 @@ fn a_stale_key_is_refused() {
     let listed = row(&sample(&mut provider), pid).expect("child is listed");
     let stale = ProcessKey::new(pid, listed.key.start_time.wrapping_add(1));
     assert_eq!(
+        services.end_process(stale, false),
+        Err(ActionError::IdentityChanged)
+    );
+    assert_eq!(
         services.end_process(stale, true),
         Err(ActionError::IdentityChanged)
     );
@@ -217,6 +230,10 @@ fn fallback_keys_are_never_acted_on() {
     let key = ProcessKey::new(pid, fallback_stamp(1_700_000_000));
     lock(&services.shared).fallback_keys.insert(key);
     assert_eq!(
+        services.end_process(key, false),
+        Err(ActionError::PermissionDenied)
+    );
+    assert_eq!(
         services.end_process(key, true),
         Err(ActionError::PermissionDenied)
     );
@@ -258,6 +275,12 @@ fn machine_info_between_samples_keeps_cpu_load_measured() {
     sleep(GAP);
     let info = provider.machine_info();
     assert!(info.cpu.brand.is_value());
+    // A quiet VM can legitimately be idle for every tick between reads.
+    // Supply a short burst so this check actually exercises measured load.
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_millis(80) {
+        std::hint::spin_loop();
+    }
     sleep(GAP);
     let after = sample(&mut provider);
     let total = *after
@@ -268,3 +291,497 @@ fn machine_info_between_samples_keeps_cpu_load_measured() {
     assert!(total > 0.0 && total <= 100.0, "{total}");
     assert!(after.cpu.per_cpu.iter().all(|c| c.util_pct.is_value()));
 }
+
+mod power;
+
+#[test]
+fn reveal_checks_identity_and_executable_without_opening_a_window() {
+    let (mut provider, services) = native_platform();
+    let pid = std::process::id();
+    let me = row(&sample(&mut provider), pid).expect("own row");
+    let path = me.exe.expect("own executable");
+    assert_eq!(
+        verified_executable(me.key, &path)
+            .expect("verified")
+            .to_string_lossy(),
+        path
+    );
+    assert!(verified_executable(me.key, "unexpected path").is_err());
+    let stale = ProcessKey::new(pid, me.key.start_time.wrapping_add(1));
+    assert_eq!(
+        verified_executable(stale, &path),
+        Err(ActionError::IdentityChanged)
+    );
+    lock(&services.shared).fallback_keys.insert(me.key);
+    let (tx, rx) = std::sync::mpsc::channel();
+    services.reveal_executable(me.key, path, tx);
+    assert_eq!(
+        rx.recv().expect("reply"),
+        Err(ActionError::PermissionDenied)
+    );
+}
+
+/// Opt-in on machines with an exposed GPU activity counter.
+#[test]
+fn live_gpu_reaches_performance() {
+    if std::env::var_os("TASKMANAGER_CHECK_GPU").is_none() {
+        return;
+    }
+    use agg_gui::{ui_thread, widget::find_widget_by_id, Framebuffer, GfxCtx, Label, Size};
+    use taskmanager_core::{build_app, install_theme_and_fonts, AppState, SeriesId, ThemeChoice};
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let (provider, services) = native_platform();
+    let mut producer = taskmanager_core::SampleProducer::new(Box::new(provider));
+    let gap = producer.set_interval(GAP);
+    let mut machine = (*producer.machine_info()).clone();
+    machine.machine_name = Reading::Unavailable;
+    machine.primary_ip = Reading::Unavailable;
+    let groups = machine.cpu.core_classes.clone();
+    let gpu = machine.gpus.first().expect("GPU metadata").clone();
+    let id = SeriesId::GpuUtil(gpu.id.clone());
+    let state = AppState::new();
+    state.set_services(Arc::new(services));
+    state.start_native(Arc::new(machine));
+    state.set_theme(ThemeChoice::Dark);
+    state.show_performance(id.clone());
+    let fonts = install_theme_and_fonts(1.).expect("fonts");
+    let mut app = build_app(&state, &fonts);
+    let mut fb = Framebuffer::new(1100, 700);
+    let panel_preview = std::env::var_os("TASKMANAGER_PROCESSOR_PREVIEW");
+    let check_media = std::env::var_os("TASKMANAGER_CHECK_MEDIA").is_some();
+    let mut peaks = [0f32; 2];
+    let check_clusters = std::env::var_os("TASKMANAGER_CHECK_CLUSTERS").is_some();
+    let frames = if panel_preview.is_some() || std::env::var_os("TASKMANAGER_GPU_PREVIEW").is_some()
+    {
+        61
+    } else {
+        12
+    };
+    for i in 0..frames {
+        if i > 0 {
+            sleep(gap);
+        }
+        let snapshot = producer.tick(Instant::now()).expect("sample due");
+        if check_media {
+            for (peak, key) in peaks.iter_mut().zip(["AVD", "AVE"]) {
+                let id = format!("media/floor/{key}");
+                let value = snapshot.sensor(&id).expect("media block").value;
+                if i == 0 {
+                    assert!(value.is_unavailable())
+                } else {
+                    let n = value.into_value().expect("valid voltage residency");
+                    assert!((0.0..=100.).contains(&n));
+                    *peak = peak.max(n);
+                }
+                eprintln!("{id} {value:?}");
+            }
+        }
+        if check_clusters {
+            assert!(groups.len() >= 2);
+            for class in &groups {
+                let id = format!("cpu/residency/{}", class.name);
+                let reading = snapshot.sensor(&id).expect("cluster sensor").value;
+                if i == 0 {
+                    assert!(reading.is_unavailable());
+                } else {
+                    assert!(
+                        reading.value().is_some_and(|v| (0.0..=100.).contains(v)),
+                        "{id}: {reading:?}"
+                    );
+                }
+                eprintln!("{id} {reading:?}");
+            }
+        }
+        let actual = snapshot.gpu(&gpu.id).expect("stable GPU identity").clone();
+        if cfg!(windows) && i == 0 {
+            assert_eq!(actual.util_pct, Reading::Unavailable);
+            state.ingest(snapshot);
+            continue;
+        }
+        let peak = snapshot
+            .gpus
+            .iter()
+            .filter_map(|g| g.util_pct.into_value())
+            .filter(|v| (0.0..=100.).contains(v))
+            .reduce(f32::max);
+        let value = actual.util_pct.into_value().expect("measured activity");
+        assert!((0.0..=100.).contains(&value));
+        state.ingest(snapshot);
+        assert_eq!(state.desktop_readings().gpu, peak.map(|v| v.round() as u8));
+        app.layout(Size::new(1100., 700.));
+        app.paint(&mut GfxCtx::new(&mut fb));
+        let label = find_widget_by_id(app.root(), "performance-value")
+            .expect("live readout")
+            .as_any()
+            .and_then(|a| a.downcast_ref::<Label>())
+            .expect("label");
+        assert_eq!(
+            label.text_str(),
+            taskmanager_core::format::format_percent(value.into())
+        );
+        assert_eq!(
+            state
+                .telemetry()
+                .unwrap()
+                .history()
+                .get(&id)
+                .unwrap()
+                .latest(),
+            Some(actual.util_pct)
+        );
+        assert!(find_widget_by_id(app.root(), "gpu-util-plot").is_some());
+        if let (Some(limit), Some(Reading::Value(used))) = (actual.shared_limit, actual.shared_used)
+        {
+            use taskmanager_core::format::format_bytes;
+            assert!(limit > 0);
+            let shown = find_widget_by_id(app.root(), "stat-Shared memory")
+                .and_then(|w| w.as_any())
+                .and_then(|w| w.downcast_ref::<Label>())
+                .expect("shared allocation and DXGI limit");
+            assert_eq!(
+                shown.text_str(),
+                format!("{} / {}", format_bytes(used), format_bytes(limit))
+            );
+            assert!(find_widget_by_id(app.root(), "gpu-shared-meter").is_some());
+        }
+        let memory = if actual.shared_used.is_some() {
+            (SeriesId::GpuDedicated(gpu.id.clone()), "gpu-dedicated-plot")
+        } else {
+            (SeriesId::GpuMemory(gpu.id.clone()), "gpu-memory-plot")
+        };
+        for ((key, widget), bytes) in [
+            (memory, actual.memory_used),
+            (
+                (SeriesId::GpuShared(gpu.id.clone()), "gpu-shared-plot"),
+                actual.shared_used.unwrap_or_default(),
+            ),
+        ] {
+            if let Reading::Value(bytes) = bytes {
+                assert!(find_widget_by_id(app.root(), widget).is_some());
+                let data = state.telemetry().unwrap();
+                let sample = data.history().get(&key).unwrap().latest();
+                assert_eq!(sample, Some(Reading::Value(bytes as f32)));
+            }
+        }
+        if let Some(engines) = &actual.engines {
+            for (widget, reading) in [
+                ("gpu-renderer", engines.renderer_pct),
+                ("gpu-tiler", engines.tiler_pct),
+            ] {
+                if let Reading::Value(n) = reading {
+                    let shown = find_widget_by_id(app.root(), widget)
+                        .and_then(|w| w.as_any())
+                        .and_then(|a| a.downcast_ref::<Label>())
+                        .expect("engine readout");
+                    assert_eq!(
+                        shown.text_str(),
+                        taskmanager_core::format::format_percent(n.into())
+                    );
+                }
+            }
+        }
+        for (kind, &value) in &actual.queues {
+            let shown = find_widget_by_id(app.root(), &format!("gpu-{kind:?}"))
+                .and_then(|w| w.as_any())
+                .and_then(|a| a.downcast_ref::<Label>())
+                .expect("engine readout");
+            assert_eq!(
+                shown.text_str(),
+                taskmanager_core::format::format_percent(value.into())
+            );
+        }
+        eprintln!("GPU sample {i}: {actual:?}");
+    }
+    if let Some(path) = std::env::var_os("TASKMANAGER_GPU_PREVIEW") {
+        // Finish the final sample transition before comparing the image and labels.
+        sleep(Duration::from_millis(390));
+        app.layout(Size::new(1100., 700.));
+        app.paint(&mut GfxCtx::new(&mut fb));
+        std::fs::write(
+            path,
+            agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 1100, 700).unwrap(),
+        )
+        .unwrap();
+    }
+    state.set_page(taskmanager_core::Page::Processor);
+    if panel_preview.is_some() {
+        app.layout(Size::new(1100., 700.));
+        app.paint(&mut GfxCtx::new(&mut fb));
+        sleep(Duration::from_millis(390));
+    }
+    app.layout(Size::new(1100., 700.));
+    app.paint(&mut GfxCtx::new(&mut fb));
+    let check = |id: &str, reading: Reading<f32>| {
+        if let Reading::Value(n) = reading {
+            let shown = find_widget_by_id(app.root(), id)
+                .and_then(|w| w.as_any())
+                .and_then(|a| a.downcast_ref::<Label>())
+                .expect("processor engine readout");
+            assert_eq!(
+                shown.text_str(),
+                taskmanager_core::format::format_percent(n.into())
+            );
+        }
+    };
+    let data = state.telemetry().unwrap();
+    if check_clusters {
+        for (index, class) in data.machine().cpu.core_classes.iter().enumerate() {
+            let id = format!("cpu/residency/{}", class.name);
+            let latest = data.latest().unwrap().sensor(&id).unwrap().value;
+            assert!(latest.is_value());
+            check(&format!("cluster-active-{index}"), latest);
+        }
+    }
+    if check_media {
+        for (peak, key) in peaks.into_iter().zip(["AVD", "AVE"]) {
+            let id = format!("media/floor/{key}");
+            let value = data.latest().unwrap().sensor(&id).unwrap().value;
+            assert_eq!(
+                data.history().get(&SeriesId::Sensor(id)).unwrap().latest(),
+                Some(value)
+            );
+            check(&format!("media-{key}"), value);
+            eprintln!("{key} peak {peak}");
+        }
+    }
+    let last = data.latest().unwrap().gpu(&gpu.id).unwrap();
+    if let Some(e) = &last.engines {
+        check("processor-0-gpu-renderer", e.renderer_pct);
+        check("processor-0-gpu-tiler", e.tiler_pct);
+    }
+    for (kind, &value) in &last.queues {
+        check(&format!("processor-0-gpu-{kind:?}"), Reading::Value(value));
+    }
+    if let Some(path) = panel_preview {
+        std::fs::write(
+            path,
+            agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 1100, 700).unwrap(),
+        )
+        .unwrap();
+    }
+    ui_thread::unbind_current_thread();
+}
+
+/// Opt in on a host with an active link. This reads existing OS counters
+/// without sending traffic or printing interface names or addresses.
+#[test]
+fn live_link_speeds_match_sampled_interfaces() {
+    if std::env::var_os("TASKMANAGER_CHECK_LINK").is_none() {
+        return;
+    }
+    let (mut provider, _) = native_platform();
+    let info = provider.machine_info();
+    sample(&mut provider);
+    sleep(GAP);
+    let measured = sample(&mut provider);
+    let mut found = false;
+    for net in info.networks {
+        if let Some((rx, tx)) = net.link_speeds() {
+            let rates = measured
+                .network(&net.id)
+                .expect("interface with reported speed");
+            assert!(rates.rx_bps.is_value() && rates.tx_bps.is_value());
+            println!("Receive {rx} bit/s, send {tx} bit/s");
+            found = true;
+        }
+    }
+    assert!(found, "No interface reported a usable link speed");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_process_counters_follow_the_same_task_across_ticks() {
+    let (mut provider, _services) = native_platform();
+    let me = std::process::id();
+    let checked_sample = |provider: &mut NativeProvider| {
+        let before = unix::own_cpu_split().unwrap();
+        let p = row(&sample(provider), me).expect("test process");
+        let after = unix::own_cpu_split().unwrap();
+        let split = p.cpu_split.unwrap();
+        eprintln!("getrusage {before:?} .. {after:?}, task {split:?}");
+        // getrusage returns whole microseconds.
+        for (lo, actual, hi) in [
+            (before.user, split.user, after.user),
+            (before.kernel, split.kernel, after.kernel),
+        ] {
+            assert!((lo..hi + Duration::from_micros(1)).contains(&actual));
+        }
+        p
+    };
+    let first = checked_sample(&mut provider);
+    sleep(GAP);
+    let second = checked_sample(&mut provider);
+    assert_eq!(first.key, second.key);
+    for p in [&first, &second] {
+        assert!(p.threads.value().is_some_and(|&n| n > 0));
+        let times = p.cpu_split.expect("own CPU breakdown");
+        assert_eq!(p.cpu_time, Reading::Value(times.user + times.kernel));
+        assert!(p.priority.is_value());
+        assert!(p.page_faults.value().is_some_and(|&n| n > 0));
+        assert!(p.peak_memory.value().is_some_and(|&n| n > 0));
+        assert!(p.memory.value().is_some_and(|&n| n > 0));
+        assert!(p.peak_memory.value() >= p.memory.value());
+        assert!(p.uptime_secs.is_value());
+        assert_eq!(
+            p.arch.value().map(String::as_str),
+            Some(std::env::consts::ARCH)
+        );
+        assert!(p.disk_total_read.is_value() && p.disk_total_written.is_value());
+    }
+    assert!(second.page_faults.value() >= first.page_faults.value());
+    assert!(second.peak_memory.value() >= first.peak_memory.value());
+    assert!(first.disk_read_bps.is_unavailable());
+    assert!(second.disk_read_bps.is_value());
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+fn native_process_properties_include_priority_faults_and_resident_peak() {
+    let (mut provider, _) = native_platform();
+    let p = row(&sample(&mut provider), std::process::id()).expect("own process");
+    assert!(p.threads.value().is_some_and(|&n| n > 0));
+    let times = p.cpu_split.expect("own CPU breakdown");
+    assert_eq!(p.cpu_time, Reading::Value(times.user + times.kernel));
+    assert!(p.priority.is_value());
+    assert!(p.page_faults.value().is_some_and(|&n| n > 0));
+    assert!(p.peak_memory.value().is_some_and(|&n| n > 0));
+    #[cfg(windows)]
+    {
+        assert!(p.private_memory.value().is_some_and(|&n| n > 0));
+        assert_eq!(
+            p.arch.value().map(String::as_str),
+            Some(std::env::consts::ARCH)
+        );
+        assert!(p.disk_total_read.is_value() && p.disk_total_written.is_value());
+        let mut stale = ProcessRow::new(ProcessKey::new(p.key.pid.0, p.key.start_time + 1), "old");
+        let original = stale.clone();
+        assert_eq!(os::sample_task(&mut stale), None);
+        assert_eq!(stale, original);
+    }
+}
+
+/// Use the production async inventory path without opening Finder. The
+/// optional image contains driver names, so keep it in the local target tree.
+#[cfg(target_os = "macos")]
+#[test]
+fn local_driver_panel() {
+    if std::env::var_os("TASKMANAGER_CHECK_REPORTS").is_none() {
+        return;
+    }
+    use agg_gui::{ui_thread, widget::find_widget_by_id, Framebuffer, GfxCtx, Label, Size};
+    use taskmanager_core::{build_app, install_theme_and_fonts, AppState, Page};
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let (_, services) = native_platform();
+    let state = AppState::new();
+    state.set_services(Arc::new(services));
+    state.set_page(Page::Drivers);
+    let fonts = install_theme_and_fonts(1.).unwrap();
+    let mut app = build_app(&state, &fonts);
+    let mut fb = Framebuffer::new(1100, 700);
+    let start = Instant::now();
+    loop {
+        ui_thread::invoke_pending_actions();
+        app.layout(Size::new(1100., 700.));
+        app.paint(&mut GfxCtx::new(&mut fb));
+        if find_widget_by_id(app.root(), "driver-title").is_some() {
+            break;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(15),
+            "driver inventory did not appear"
+        );
+        sleep(Duration::from_millis(50));
+    }
+    for id in [
+        "drivers-loaded",
+        "drivers-wired",
+        "driver-copy",
+        "driver-note",
+    ] {
+        assert!(find_widget_by_id(app.root(), id).is_some(), "{id}");
+    }
+    let count = find_widget_by_id(app.root(), "drivers-loaded")
+        .unwrap()
+        .as_any()
+        .unwrap()
+        .downcast_ref::<Label>()
+        .unwrap();
+    assert!(count.text_str().parse::<usize>().unwrap() > 0);
+    let filter = agg_gui::widget::find_widget_screen_rect(app.root(), "drivers-filter-1").unwrap();
+    let (x, y) = (
+        filter.x + filter.width / 2.,
+        700. - filter.y - filter.height / 2.,
+    );
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(x, y, agg_gui::MouseButton::Left, Default::default());
+    app.on_mouse_up(x, y, agg_gui::MouseButton::Left, Default::default());
+    app.on_mouse_move(0., 0.);
+    app.layout(Size::new(1100., 700.));
+    app.paint(&mut GfxCtx::new(&mut fb));
+    for id in [
+        "driver-index",
+        "driver-size",
+        "driver-refs",
+        "driver-dependencies",
+    ] {
+        let shown = find_widget_by_id(app.root(), id)
+            .and_then(|w| w.as_any())
+            .and_then(|a| a.downcast_ref::<Label>())
+            .expect("loaded module field");
+        assert!(!shown.text_str().is_empty());
+    }
+    if let Some(path) = std::env::var_os("TASKMANAGER_LIVE_DRIVERS_PREVIEW") {
+        sleep(Duration::from_millis(400));
+        app.layout(Size::new(1100., 700.));
+        app.paint(&mut GfxCtx::new(&mut fb));
+        std::fs::write(
+            path,
+            agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 1100, 700).unwrap(),
+        )
+        .unwrap();
+    }
+    ui_thread::unbind_current_thread();
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+mod artwork;
+#[cfg(target_os = "linux")]
+mod linux_cpu;
+#[cfg(target_os = "linux")]
+mod linux_desktop;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod load;
+mod process_faults;
+#[cfg(target_os = "macos")]
+mod services;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+mod startup;
+#[cfg(any(target_os = "macos", windows))]
+mod storage;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+mod ui;
+
+#[cfg(target_os = "macos")]
+#[test]
+fn process_artwork_worker_returns_visible_bundle_pixels_and_skips_plain_binaries() {
+    let worker = inventory::process_icons().expect("icon thread");
+    let finder = "/System/Library/CoreServices/Finder.app";
+    worker.requests.send(finder.into()).unwrap();
+    worker.requests.send("/bin/sh".into()).unwrap();
+    let next = || {
+        worker
+            .results
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap()
+    };
+    let (path, artwork) = next();
+    assert_eq!(path, finder);
+    let icon = artwork.expect("Finder artwork");
+    assert!(icon.pixels().chunks_exact(4).any(|p| p[3] > 0));
+    let (path, artwork) = next();
+    assert_eq!(path, "/bin/sh");
+    assert!(artwork.is_none());
+}
+
+mod network;
+mod paging;

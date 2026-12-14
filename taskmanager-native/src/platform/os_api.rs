@@ -13,7 +13,8 @@
 //!   (PLAN §4.4) and, where the same read gives it, the thread count;
 //! - `end_verified(key, force)` — re-read the stamp, refuse on mismatch, then end the
 //!   process;
-//! - `disk_io_readable(pid)` — whether sysinfo's disk counters for a process are a
+//! - `sample_task(row)` (macOS, Windows) — identity-checked task details and I/O totals;
+//! - `disk_io_readable(pid)` (Linux) — whether sysinfo's disk counters for a process are a
 //!   measurement rather than a zero it reports for an unreadable counter;
 //! - `process_cpu_time()` — our own CPU time so far (for `TASKMANAGER_STATS`);
 //! - `is_system_mount(path)` — whether a volume is the one the OS boots from;
@@ -70,11 +71,60 @@ pub struct KernelSplit {
     pub per_cpu: Vec<Option<f32>>,
 }
 
+/// Information returned together by a Windows Toolhelp snapshot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ThreadDetails {
+    pub count: u32,
+    pub priority: i32,
+}
+
 /// Thread counts this tick.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ThreadInfo {
     /// Threads across the whole system.
     pub total: Reading<u64>,
     /// Threads per pid, when the OS lists them all at once (Windows).
-    pub per_pid: Option<HashMap<u32, u32>>,
+    pub per_pid: Option<HashMap<u32, ThreadDetails>>,
+}
+
+/// Convert the provider's rational nanoseconds per tick without rounding
+/// long-running tasks through floating point or overflowing intermediate sums.
+pub(super) fn cpu_split(
+    user: u64,
+    kernel: u64,
+    numer: u64,
+    denom: u64,
+) -> Option<taskmanager_core::process::CpuSplit> {
+    if numer == 0 {
+        return None;
+    }
+    let duration = |ticks: u64| {
+        let ns = (u128::from(ticks) * u128::from(numer)).checked_div(u128::from(denom))?;
+        Some(std::time::Duration::new(
+            u64::try_from(ns / 1_000_000_000).ok()?,
+            (ns % 1_000_000_000) as u32,
+        ))
+    };
+    Some(taskmanager_core::process::CpuSplit {
+        user: duration(user)?,
+        kernel: duration(kernel)?,
+    })
+}
+
+#[test]
+fn converts_mach_linux_and_filetime_ticks() {
+    use std::time::Duration;
+    let mach = cpu_split(24_000_000, 12_000_000, 125, 3).unwrap();
+    let linux = cpu_split(100, 50, 1_000_000_000, 100).unwrap();
+    let win = cpu_split(10_000_000, 5_000_000, 100, 1).unwrap();
+    assert_eq!(mach, linux);
+    assert_eq!(win, linux);
+    assert_eq!(mach.user, Duration::from_secs(1));
+    assert_eq!(mach.kernel, Duration::from_millis(500));
+    assert_eq!(cpu_split(1, 1, 1, 0), None);
+    assert_eq!(cpu_split(0, 0, 1, 1).unwrap().kernel_pct(), None);
+    assert_eq!(
+        cpu_split(u64::MAX, 1, 100, 1).unwrap().user.as_nanos(),
+        u128::from(u64::MAX) * 100
+    );
 }

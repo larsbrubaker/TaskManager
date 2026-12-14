@@ -15,7 +15,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use super::history::{History, DEFAULT_HISTORY_CAPACITY};
-use super::snapshot::Snapshot;
+use super::snapshot::{MemorySample, PageFaults, Snapshot};
 use crate::reading::Reading;
 
 /// One graphed quantity. Device-specific series carry the device id from the snapshot.
@@ -33,28 +33,110 @@ pub enum SeriesId {
     CpuTemperature,
     /// Watts.
     CpuPower,
+    /// Ready threads waiting for CPU time.
+    CpuQueue,
+    /// Running plus ready threads.
+    CpuRunnable,
+    IoBlocked,
+    /// System load, keyed by averaging interval in minutes.
+    LoadAverage(u8),
     /// Bytes (as f32: graph precision, not accounting precision).
     MemoryUsed,
     /// Percent.
     MemoryPressure,
+    /// Time waiting for a processor or I/O, percent.
+    CpuStall,
+    IoStall,
+    /// Virtual memory activity in pages per sample.
+    SwapIn,
+    SwapOut,
+    Compress,
+    Decompress,
+    PageIn,
+    PageOut,
+    /// Page faults per sample. The subset depends on the source.
+    Faults,
+    CopyOnWrite,
+    MajorFaults,
     /// Percent active time.
     DiskActive(String),
+    /// Mean request duration in milliseconds.
+    DiskResponse(String),
     /// Bytes per second.
     DiskRead(String),
     /// Bytes per second.
     DiskWrite(String),
+    /// Completed operations per second, independently of request size.
+    DiskReadIops(String),
+    DiskWriteIops(String),
     /// Bytes per second.
     NetRx(String),
     /// Bytes per second.
     NetTx(String),
+    /// Packets per second, independent of the byte rate.
+    NetRxPackets(String),
+    NetTxPackets(String),
     /// Percent.
     GpuUtil(String),
+    /// Bytes in use. Separate dedicated and unified accounting across provider changes.
+    GpuMemory(String),
+    GpuDedicated(String),
+    GpuShared(String),
+    /// Percent.
+    GpuRenderer(String),
+    GpuTiler(String),
+    GpuQueue(String, super::EngineClass),
     /// Percent.
     NpuActive(String),
     /// Watts.
     SystemPower,
+    /// Maximum measured sensor temperature in °C, recomputed on each sample.
+    Hotspot,
     /// In the sensor's own unit.
     Sensor(String),
+    /// Compressor contents before compression and physical occupancy in bytes.
+    CompressorOriginal,
+    CompressorResident,
+    Reactivated,
+    Purged,
+    Committed,
+    CommitLimit,
+    /// Resident bytes by backing type.
+    Anonymous,
+    FileBacked,
+    ActiveBytes,
+    InactiveBytes,
+    CachedBytes,
+    PurgeableBytes,
+    FreeBytes,
+    SpeculativeBytes,
+    ZeroFilled,
+}
+
+impl MemorySample {
+    /// Keep full integer precision for live and replayed readouts. Convert
+    /// only the chart histories to floating point.
+    pub(crate) fn page_counts(&self) -> impl Iterator<Item = ([SeriesId; 2], [Reading<u64>; 2])> {
+        use SeriesId as Id;
+        let io = (self.page_ins.is_value() || self.page_outs.is_value())
+            .then_some(([Id::PageIn, Id::PageOut], [self.page_ins, self.page_outs]));
+        let faults = self.page_faults.map(|faults| match faults {
+            PageFaults::CopyOnWrite(pair) => ([Id::Faults, Id::CopyOnWrite], pair),
+            PageFaults::Major(pair) => ([Id::Faults, Id::MajorFaults], pair),
+        });
+        [
+            io,
+            faults,
+            self.swap_pages
+                .map(|pair| ([Id::SwapIn, Id::SwapOut], pair)),
+            self.page_reuse
+                .map(|pair| ([Id::Reactivated, Id::Purged], pair)),
+            self.compressor_pages
+                .map(|pair| ([Id::Compress, Id::Decompress], pair)),
+        ]
+        .into_iter()
+        .flatten()
+    }
 }
 
 /// Every series a snapshot carries, with this sample's reading, in a stable order.
@@ -69,24 +151,128 @@ pub fn snapshot_series(s: &Snapshot) -> Vec<(SeriesId, Reading<f32>)> {
         (SeriesId::MemoryPressure, s.memory.pressure_pct),
         (SeriesId::SystemPower, s.power.system_w),
     ];
+    if let Some(purgeable) = s.memory.purgeable {
+        out.push((SeriesId::PurgeableBytes, purgeable.map(|n| n as f32)));
+    }
+    if s.memory.purgeable.is_some() || s.memory.cached.is_value() {
+        out.push((SeriesId::CachedBytes, s.memory.cached.map(|n| n as f32)));
+    }
+    if let Some(pool) = s.memory.free_pages {
+        out.push((SeriesId::FreeBytes, pool.free.map(|n| n as f32)));
+        out.push((
+            SeriesId::SpeculativeBytes,
+            pool.speculative.map(|n| n as f32),
+        ));
+    }
+    if let Some(lists) = s.memory.page_lists {
+        out.push((SeriesId::ActiveBytes, lists.active.map(|n| n as f32)));
+        out.push((SeriesId::InactiveBytes, lists.inactive.map(|n| n as f32)));
+    }
+    if let Some(backing) = s.memory.backing {
+        out.push((SeriesId::Anonymous, backing.anonymous.map(|n| n as f32)));
+        out.push((SeriesId::FileBacked, backing.file_backed.map(|n| n as f32)));
+    }
+    if let Some(limit) = s.memory.commit_limit {
+        out.push((SeriesId::CommitLimit, limit.map(|n| n as f32)));
+    }
+    if s.memory.commit_limit.is_some() || s.memory.committed.is_value() {
+        out.push((SeriesId::Committed, s.memory.committed.map(|n| n as f32)));
+    }
+    if let Some(original) = s.memory.compressor_original {
+        out.push((SeriesId::CompressorOriginal, original.map(|n| n as f32)));
+    }
+    if s.memory.compressor_original.is_some() || s.memory.compressed.is_value() {
+        out.push((
+            SeriesId::CompressorResident,
+            s.memory.compressed.map(|n| n as f32),
+        ));
+    }
+    if let Some(load) = s
+        .load_average
+        .filter(|values| values.iter().all(|v| v.is_finite() && *v >= 0.))
+    {
+        for (minutes, value) in [1, 5, 15].into_iter().zip(load) {
+            out.push((SeriesId::LoadAverage(minutes), Reading::Value(value)));
+        }
+    }
+    if let Some(n) = s.io_blocked {
+        out.push((SeriesId::IoBlocked, n.map(|v| v as f32)));
+    }
+    if let Some(demand) = s.cpu_demand {
+        use super::CpuDemand;
+        let (id, n) = match demand {
+            CpuDemand::Queued(n) => (SeriesId::CpuQueue, n),
+            CpuDemand::Runnable(n) => (SeriesId::CpuRunnable, n),
+        };
+        out.push((id, n.map(|v| v as f32)));
+    }
+    for (id, stall) in [
+        (SeriesId::CpuStall, s.cpu_stall),
+        (SeriesId::IoStall, s.io_stall),
+    ] {
+        if let Some(stall) = stall {
+            out.push((id, Reading::Value(stall.pct)));
+        }
+    }
+    if let Some(count) = s.memory.zero_filled {
+        out.push((SeriesId::ZeroFilled, count.map(|n| n as f32)));
+    }
+    for (ids, counts) in s.memory.page_counts() {
+        out.extend(ids.into_iter().zip(counts.map(|r| r.map(|n| n as f32))));
+    }
     for (i, core) in s.cpu.per_cpu.iter().enumerate() {
         out.push((SeriesId::CpuCore(i), core.util_pct));
         out.push((SeriesId::CpuCoreKernel(i), core.kernel_pct));
     }
     for d in &s.disks {
         out.push((SeriesId::DiskActive(d.id.clone()), d.active_pct));
+        out.push((SeriesId::DiskResponse(d.id.clone()), d.response_ms));
         out.push((SeriesId::DiskRead(d.id.clone()), f64_to_f32(d.read_bps)));
         out.push((SeriesId::DiskWrite(d.id.clone()), f64_to_f32(d.write_bps)));
+        if let Some([reads, writes]) = d.iops {
+            out.push((SeriesId::DiskReadIops(d.id.clone()), f64_to_f32(reads)));
+            out.push((SeriesId::DiskWriteIops(d.id.clone()), f64_to_f32(writes)));
+        }
     }
     for n in &s.networks {
         out.push((SeriesId::NetRx(n.id.clone()), f64_to_f32(n.rx_bps)));
         out.push((SeriesId::NetTx(n.id.clone()), f64_to_f32(n.tx_bps)));
+        if let Some(packets) = n.packets {
+            let [rx, tx] = packets.per_second;
+            out.push((SeriesId::NetRxPackets(n.id.clone()), f64_to_f32(rx)));
+            out.push((SeriesId::NetTxPackets(n.id.clone()), f64_to_f32(tx)));
+        }
     }
     for g in &s.gpus {
         out.push((SeriesId::GpuUtil(g.id.clone()), g.util_pct));
+        let memory = if let Some(shared) = g.shared_used {
+            out.push((SeriesId::GpuShared(g.id.clone()), shared.map(|n| n as f32)));
+            SeriesId::GpuDedicated(g.id.clone())
+        } else {
+            SeriesId::GpuMemory(g.id.clone())
+        };
+        if !g.memory_used.is_unsupported() {
+            out.push((memory, g.memory_used.map(|n| n as f32)));
+        }
+        for (&class, &value) in &g.queues {
+            out.push((
+                SeriesId::GpuQueue(g.id.clone(), class),
+                Reading::Value(value),
+            ));
+        }
+        if let Some(e) = &g.engines {
+            out.push((SeriesId::GpuRenderer(g.id.clone()), e.renderer_pct));
+            out.push((SeriesId::GpuTiler(g.id.clone()), e.tiler_pct));
+        }
     }
     for n in &s.npus {
         out.push((SeriesId::NpuActive(n.id.clone()), n.active_pct));
+    }
+    if s.sensors
+        .iter()
+        .any(|sensor| sensor.kind == super::SensorKind::Temperature)
+    {
+        out.push((SeriesId::Hotspot, s.hotspot().map(|(_, c)| c).into()));
     }
     for sensor in &s.sensors {
         out.push((SeriesId::Sensor(sensor.id.clone()), sensor.value));
@@ -108,7 +294,31 @@ impl Default for HistoryStore {
     }
 }
 
+pub(crate) type Columns = BTreeMap<SeriesId, (usize, Vec<Reading<f32>>)>;
 impl HistoryStore {
+    pub(super) fn window(columns: &Columns, end: usize, capacity: usize) -> Self {
+        let mut result = Self::new(capacity);
+        result.samples_recorded = end as u64;
+        let start = end.saturating_sub(capacity);
+        for (id, (first, values)) in columns {
+            if *first >= end || first + values.len() <= start {
+                continue;
+            }
+            let mut h = History::new(capacity);
+            h.pad_unavailable(start.max(*first) as u64);
+            for i in start.max(*first)..end {
+                h.push(
+                    values
+                        .get(i - first)
+                        .copied()
+                        .unwrap_or(Reading::Unavailable),
+                );
+            }
+            result.series.insert(id.clone(), h);
+        }
+        result
+    }
+
     /// An empty store whose histories hold `capacity` samples each.
     pub fn new(capacity: usize) -> Self {
         Self {
@@ -203,6 +413,43 @@ mod tests {
             .get(id)
             .map(|h| h.iter().collect())
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn gpu_engines_preserve_gaps_and_old_traces() {
+        use crate::telemetry::{GpuEngines, GpuSample};
+        let mut s = snap(10., &[]);
+        let legacy = serde_json::json!({"id":"card","util_pct":{"Value":48.0},"memory_used":"Unavailable","memory_total":"Unsupported"});
+        let mut gpu: GpuSample = serde_json::from_value(legacy).expect("legacy GPU");
+        assert_eq!(gpu.engines, None);
+        let mut history = HistoryStore::new(10);
+        s.gpus.push(gpu.clone());
+        history.record(&s);
+        gpu.engines = Some(GpuEngines {
+            renderer_pct: Reading::Value(0.),
+            tiler_pct: Reading::Value(35.),
+        });
+        gpu.memory_used = Reading::Value(1024);
+        gpu.shared_used = Some(Reading::Value(0));
+        s.gpus[0] = gpu;
+        history.record(&s);
+        s.gpus.clear();
+        history.record(&s);
+        for (id, n) in [
+            (SeriesId::GpuDedicated("card".into()), 1024.),
+            (SeriesId::GpuShared("card".into()), 0.),
+            (SeriesId::GpuRenderer("card".into()), 0.),
+            (SeriesId::GpuTiler("card".into()), 35.),
+        ] {
+            assert_eq!(
+                all(&history, &id),
+                vec![
+                    Reading::Unavailable,
+                    Reading::Value(n),
+                    Reading::Unavailable
+                ]
+            );
+        }
     }
 
     #[test]
