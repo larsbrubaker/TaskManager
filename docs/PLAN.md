@@ -295,7 +295,7 @@ IDs, reboot requests and refresh with a substitute installer. Set `TASKMANAGER_M
 to a PNG path to render the installer_review fixture. TASKMANAGER_MSIX_PREVIEW captures the compact review for current-user MSIX and AppX apps. The worker rechecks a unique signed package with a single Start entry and verifies its absence after removal. Other registrations offer Copy name and Open Settings (ms-settings:appsfeatures), followed by manual refresh.
 
 Live load averages matched macOS vm.loadavg and Ubuntu 24.04 ARM /proc/loadavg through Performance. Ubuntu VM checks covered XDG startup overrides, user systemd controls, read-only system service listings, Debian metadata and XPM icons through Summary. A 32 MiB zswap workload registered 8,192 pages compressed and 8,192 expanded, matching the kernel counters.
-**Remaining work** includes physical Windows GPU and multi-group CPU checks, Windows icon and Settings desktop checks and Installer verification, live Windows logon task switches, packaged startup verification and remaining Windows startup sources,
+**Remaining work** includes physical Windows GPU and multi-group CPU checks, visual Windows icon and Settings desktop checks and Installer verification, live Windows logon task switches, packaged startup verification and remaining Windows startup sources,
 additional counters, real macOS startup writes, physical desktop and system service checks,
 interactive package authorization and live Windows MSIX/AppX verification. Classic non-MSI uninstallers still use Settings.
 The detailed sections below describe targets. Run `cargo run -p taskmanager-core --example summary`
@@ -319,7 +319,7 @@ score suite locally and animate switches between completed measurements. Dial ha
 Run `cargo run -p taskmanager-core --example desktop_settings` to render the
 Desktop and Updates sections without invoking OS integrations or GitHub. The opt-in
 `cargo run -p taskmanager-native --example desktop_smoke` opens a temporary
-window and briefly requests the global shortcut without saving preferences. The separate `window_settings` example checks rapid theme changes and Always on Top in a hidden window. On macOS it verifies the AppKit appearance and level after each change, including a return to the same pinned theme before the next idle pass.
+window and briefly requests the global shortcut without saving preferences. The separate `window_settings` example checks rapid theme changes and Always on Top in a hidden window. On macOS it verifies the AppKit appearance and level after each change, including a return to the same pinned theme before the next idle pass. Windows CI checks the native topmost style and reads back both icon handles as the live meter changes and returns to Off.
 
 License MIT. Repo github.com/larsbrubaker/TaskManager (rust-apps submodule).
 

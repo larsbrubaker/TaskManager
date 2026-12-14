@@ -75,6 +75,10 @@ jobs:
           cargo test -p taskmanager-core --example motion
           cargo test -p taskmanager-native --example cpu_benchmark capture::
 
+      - name: Exercise Settings and taskbar artwork on a hidden Windows window
+        if: runner.os == 'Windows'
+        run: cargo run -p taskmanager-native --example window_settings
+
       - name: Check the PackageKit client against a private D-Bus service
         if: runner.os == 'Linux'
         run: dbus-run-session -- sh -c 'DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" TASKMANAGER_CHECK_KIT=1 cargo test -p taskmanager-native packagekit_private_bus'

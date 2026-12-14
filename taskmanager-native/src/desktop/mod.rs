@@ -158,7 +158,8 @@ impl Desktop {
             language: prefs.language,
         };
         if self.last != Some(next) {
-            let prior = self.last.replace(next).unwrap_or_default();
+            let previous = self.last.replace(next);
+            let prior = previous.unwrap_or_default();
             if prior.tray.0 != prefs.tray {
                 self.tray_error = None;
             }
@@ -177,7 +178,7 @@ impl Desktop {
                     self.tray = None;
                 }
             }
-            if prior.dock != next.dock {
+            if previous.is_none() || prior.dock != next.dock {
                 self.dock_error = self.dock.apply(&self.window, prefs.live_icon, live).err();
             }
             changed = true;

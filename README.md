@@ -602,7 +602,9 @@ Run `cargo run -p taskmanager-native --example window_settings` in a desktop
 session to exercise the theme picker and Always on Top. It renders Settings
 in software, uses a hidden native window and leaves saved preferences alone.
 It checks the native window level on macOS and Windows, the title bar theme
-on macOS and the control state on Linux.
+on macOS and the control state on Linux. Windows CI also reads back the
+title bar and taskbar icons as Settings switches from CPU to all meters
+and back to the original artwork.
 
 On Linux the tray keeps the newest reading while the desktop is busy. To test
 delayed registration, icon updates, menu commands and loss of the tray service,

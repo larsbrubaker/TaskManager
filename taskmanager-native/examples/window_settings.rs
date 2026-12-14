@@ -1,5 +1,8 @@
 //! Exercise Settings against a hidden native window. Software rendering keeps
 //! the checks independent of GPU availability and display refresh timing.
+#[cfg(windows)]
+#[path = "../src/desktop/mod.rs"]
+mod desktop;
 #[path = "../src/theme.rs"]
 mod theme;
 use agg_gui::{
@@ -91,6 +94,69 @@ fn click(app: &mut App, id: &str) {
     frame(app);
 }
 
+#[cfg(windows)]
+fn icons(window: &Window) -> (isize, isize) {
+    use agg_gui_shell::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SendMessageW, ICON_BIG, ICON_SMALL, WM_GETICON,
+    };
+    let RawWindowHandle::Win32(handle) = window.window_handle().unwrap().as_raw() else {
+        panic!("expected Win32 window")
+    };
+    // SAFETY: our hidden window is live on this thread. WM_GETICON only reads
+    // borrowed handles, which we compare without taking ownership.
+    let read = |kind| unsafe { SendMessageW(handle.hwnd.get() as _, WM_GETICON, kind, 0) };
+    (read(ICON_SMALL as usize), read(ICON_BIG as usize))
+}
+
+fn check_meter(app: &mut App, window: &Arc<Window>, state: &AppState) {
+    use taskmanager_core::settings::MeterIcon;
+    #[cfg(windows)]
+    let mut desktop = desktop::Desktop::new(window.clone());
+    #[cfg(windows)]
+    let original = {
+        assert!(!desktop.sync(state));
+        let (small, big) = icons(window);
+        assert_ne!(big, 0, "missing application icon");
+        assert_eq!(small, big);
+        big
+    };
+    #[cfg(not(windows))]
+    let _ = window;
+
+    click(app, "jump-desktop");
+    clock::advance(Duration::from_millis(450));
+    frame(app);
+    for (key, steps, expected) in [
+        (Key::ArrowDown, 1, MeterIcon::Cpu),
+        (Key::ArrowDown, 6, MeterIcon::All),
+        (Key::ArrowUp, 7, MeterIcon::Off),
+    ] {
+        click(app, "pref-live-icon");
+        for _ in 0..steps {
+            app.on_key_down(key.clone(), Modifiers::default());
+        }
+        app.on_key_down(Key::Enter, Modifiers::default());
+        frame(app);
+        assert_eq!(state.settings().live_icon, expected);
+        #[cfg(windows)]
+        {
+            let before = icons(window);
+            assert!(!desktop.sync(state));
+            let (small, big) = icons(window);
+            assert_eq!(small, original);
+            assert_ne!(big, 0);
+            assert_ne!(big, before.1);
+            assert_eq!(big == original, expected == MeterIcon::Off);
+            assert!(!desktop.sync(state));
+            assert_eq!(icons(window), (small, big));
+            eprintln!("Verified Windows taskbar icon for {expected:?}");
+        }
+    }
+    #[cfg(windows)]
+    assert!(desktop.close(state));
+}
+
 fn exercise(window: Arc<Window>) {
     ui_thread::mark_current_thread_as_ui_thread();
     let _time = clock::scoped_virtual(None);
@@ -135,6 +201,7 @@ fn exercise(window: Arc<Window>) {
         assert_eq!(state.theme(), expected);
         check();
     }
+    check_meter(&mut app, &window, &state);
     click(&mut app, "jump-window");
     clock::advance(Duration::from_millis(450));
     frame(&mut app);
