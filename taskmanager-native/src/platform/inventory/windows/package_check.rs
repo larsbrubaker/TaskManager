@@ -27,11 +27,19 @@ fn check(apps: &Report, startup: &Report, reference: &str) {
     for (row, app) in apps.rows.iter().zip(&apps.apps) {
         if app.package_source == PackageSource::Msix {
             assert!(app.package.as_ref() == Some(&row[3]));
-            let (name, version) = appx::identity(&row[3]).unwrap();
+            let (name, version, resource) = appx::registration(&row[3]).unwrap();
+            if !resource.is_empty() {
+                assert!(app.revision.is_none());
+            }
             assert!(name == app.identifier && version == row[1]);
             assert!(found.insert(row[3].clone()));
         }
     }
+    let qualified = found
+        .iter()
+        .filter(|id| appx::identity(id).is_none())
+        .count();
+    eprintln!("Visible resource-qualified packages {qualified}");
     let sources = startup.startup_sources.as_ref().unwrap();
     assert_eq!(sources.len(), startup.rows.len());
     let commands = sources

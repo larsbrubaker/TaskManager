@@ -17,6 +17,13 @@ pub(super) fn merge(mut desktop: Report, packages: Result<Report, String>) -> Re
 }
 
 pub(super) fn identity(id: &str) -> Option<(&str, &str)> {
+    let (name, version, resource) = registration(id)?;
+    resource.is_empty().then_some((name, version))
+}
+
+// Some Windows components include a resource ID even when returned
+// as Main. List these without issuing a removal revision for them.
+pub(super) fn registration(id: &str) -> Option<(&str, &str, &str)> {
     let mut parts = id.split('_');
     let name = parts.next()?;
     let version = parts.next()?;
@@ -32,30 +39,47 @@ pub(super) fn identity(id: &str) -> Option<(&str, &str)> {
             v.len() <= 5 && v.bytes().all(|b| b.is_ascii_digit()) && v.parse::<u16>().is_ok()
         })
         && matches!(arch, "x86" | "x64" | "arm" | "arm64" | "neutral" | "x86a64")
-        && resource.is_empty()
+        && resource.len() <= 30
+        && resource
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
         && publisher.len() == 13
         && publisher.bytes().all(|b| b.is_ascii_alphanumeric())
         && parts.next().is_none())
-    .then_some((name, version))
+    .then_some((name, version, resource))
 }
 
 pub(super) fn parse(text: &str) -> Result<Report, String> {
     let mut report = Report::default();
     let mut lines = text.trim_start_matches('\u{feff}').lines();
     if lines.next_back() != Some("TM-END") {
+        #[cfg(test)]
+        eprintln!("Package inventory did not finish");
         return Err(UNAVAILABLE.into());
     }
     let mut names = std::collections::HashMap::new();
     for line in lines {
         let fields: Vec<_> = line.split('\t').collect();
         let [id, title, publisher, signature, mode] = fields[..] else {
+            #[cfg(test)]
+            eprintln!("Unexpected package record width {}", fields.len());
             return Err(UNAVAILABLE.into());
         };
-        let (name, version) = identity(id).ok_or(UNAVAILABLE)?;
+        let Some((name, version, resource)) = registration(id) else {
+            #[cfg(test)]
+            eprintln!(
+                "Unexpected Windows package field lengths: {:?}",
+                id.split('_').map(str::len).collect::<Vec<_>>()
+            );
+            return Err(UNAVAILABLE.into());
+        };
         if title.trim().is_empty() || !matches!(mode, "allow" | "deny") {
+            #[cfg(test)]
+            eprintln!("Package record missing title or policy");
             return Err(UNAVAILABLE.into());
         }
-        let mut eligible = mode == "allow"
+        let mut eligible = resource.is_empty()
+            && mode == "allow"
             && matches!(signature, "Store" | "Enterprise")
             && !publisher.trim().is_empty();
         if let Some(index) = names.insert(name.to_ascii_lowercase(), report.apps.len()) {
@@ -132,6 +156,8 @@ fn invoke(target: Option<&str>) -> Result<String, String> {
         .output()
         .map_err(|_| UNAVAILABLE)?;
     if !output.status.success() {
+        #[cfg(test)]
+        eprintln!("Package query exited with {}", output.status);
         return Err(UNAVAILABLE.into());
     }
     String::from_utf8(output.stdout).map_err(|_| UNAVAILABLE.into())
@@ -199,6 +225,26 @@ mod tests {
             .revision
             .is_none());
     }
+    #[test]
+    fn resource_qualified_packages_remain_visible_but_cannot_be_removed() {
+        let qualified = ENTRY
+            .replace("Studio.Editor", "Studio.Reader")
+            .replace("_x64__", "_neutral_neutral_");
+        let report = listing(&format!("{qualified}\n{ENTRY}"));
+        assert_eq!(report.apps.len(), 2);
+        assert_eq!(report.apps[0].identifier, "Studio.Reader");
+        assert!(report.apps[0].revision.is_none());
+        assert!(identity(&report.rows[0][3]).is_none());
+        assert_eq!(choice().verify(&report), Ok(1));
+        for invalid in ["one/two", "hello*", &"a".repeat(31)] {
+            assert!(parse(&format!(
+                "{}\nTM-END",
+                qualified.replace("_neutral_neutral_", &format!("_x64_{invalid}_"))
+            ))
+            .is_err());
+        }
+    }
+
     #[test]
     fn changed_or_ambiguous_packages_never_run() {
         for line in [
