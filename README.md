@@ -63,7 +63,7 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   (COW) on macOS and Windows or
   major faults on Linux. Windows and Linux also chart committed memory
   and its changing limit. The graph allows for Linux overcommit and the
-  Windows details include the peak since boot. Counts cover one sampling interval. Hover over
+  Windows graph includes the peak since boot in both Performance and Settings. Counts cover one sampling interval. Hover over
   any memory chart to compare the same instant across all charts. A gap
   means a measurement is missing, while zero means no activity. Recordings
   without these counters keep the full-height memory graph. The legend

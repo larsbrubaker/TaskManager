@@ -101,6 +101,8 @@ pub enum SeriesId {
     Purged,
     Committed,
     CommitLimit,
+    /// System peak since boot as observed at each sample, in bytes.
+    CommitPeak,
     /// Resident bytes by backing type.
     Anonymous,
     FileBacked,
@@ -171,6 +173,9 @@ pub fn snapshot_series(s: &Snapshot) -> Vec<(SeriesId, Reading<f32>)> {
     if let Some(backing) = s.memory.backing {
         out.push((SeriesId::Anonymous, backing.anonymous.map(|n| n as f32)));
         out.push((SeriesId::FileBacked, backing.file_backed.map(|n| n as f32)));
+    }
+    if let Some(peak) = s.memory.commit_peak {
+        out.push((SeriesId::CommitPeak, peak.map(|n| n as f32)));
     }
     if let Some(limit) = s.memory.commit_limit {
         out.push((SeriesId::CommitLimit, limit.map(|n| n as f32)));

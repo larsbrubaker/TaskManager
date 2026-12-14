@@ -355,7 +355,9 @@ fn panel(
             })
             .flatten()
     };
-    let separate = if timing
+    let separate = if comparison == Some(Comparison::Commit) {
+        true
+    } else if timing
         || gpu
         || demand.is_some()
         || load.is_some()
@@ -531,6 +533,7 @@ fn panel(
         }
     }
     let events = device.and_then(|d| performance::transfer::event_rates(data, f, prefs, d, cursor));
+    let mut peak = None;
     let cpu_name;
     let (accent, graph, series) = if let Some(d) = device {
         if matches!(d.id, SeriesId::NpuActive(_)) {
@@ -581,6 +584,7 @@ fn panel(
         let Some(plot) = kind.plot(data, f, prefs) else {
             return Box::new(label(f, f.tr("Waiting for data…"), 14.));
         };
+        peak = plot.peak;
         let series = plot
             .values
             .into_iter()
@@ -725,11 +729,29 @@ fn panel(
         Box::new(graph.with_name("settings-preview-graph"))
     };
     let content = Box::new(if separate {
+        let footer = if let Some((channel, name, value)) = peak {
+            let text = format!("{}  {}", f.tr(name), f.tr(&value));
+            let ink = color(channel);
+            Box::new(
+                row()
+                    .with_gap(7.)
+                    .add(trace_key(ink, if prefs.dashed_overlay() { 2 } else { 0 }))
+                    .add(Box::new(
+                        readout(f, prefs, &text, 13.)
+                            .with_color(ink)
+                            .with_tooltip(text)
+                            .with_name("settings-commit-peak"),
+                    ))
+                    .add_flex(history(), 1.),
+            ) as View
+        } else {
+            history()
+        };
         column()
             .with_gap(2.)
             .add(Box::new(title))
             .add_flex(graph, 1.)
-            .add(history())
+            .add(footer)
     } else {
         column()
             .with_gap(6.)

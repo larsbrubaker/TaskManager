@@ -65,9 +65,9 @@ impl TraceGraph {
         self
     }
 
-    pub(crate) fn byte_labels(mut self, names: [&'static str; 2]) -> Self {
+    pub(crate) fn byte_labels(mut self, names: Vec<&'static str>) -> Self {
         if let Some(probe) = &mut self.inspection {
-            probe.labels = names.into();
+            probe.labels = names;
             probe.format_value = |v| format_bytes(v.round() as u64);
         }
         self

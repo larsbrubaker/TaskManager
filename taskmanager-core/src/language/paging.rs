@@ -30,6 +30,9 @@ pub(super) fn spanish(original: &str) -> &str {
         "Pages in RAM backed by files" => "Páginas en RAM respaldadas por archivos",
         "Commit charge" => "Memoria confirmada",
         "Commit limit" => "Límite de compromiso",
+        "Highest commit charge since system startup" => {
+            "Máximo de memoria confirmada desde el inicio del sistema"
+        }
         "Peak commit" => "Máximo confirmado",
         "Virtual memory committed by the system" => "Memoria virtual confirmada por el sistema",
         "Current system limit, which may change or be exceeded" => {

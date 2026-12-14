@@ -163,6 +163,7 @@ fn hardware(mut line: FlexRow, f: &Fonts, memory: &MemoryInfo, style: Settings) 
 
 pub(in crate::ui::pages) struct MemoryPlot {
     pub graph: TraceGraph,
+    pub peak: Option<(Channel, &'static str, String)>,
     pub values: [(Channel, &'static str, String); 2],
 }
 
@@ -242,10 +243,17 @@ impl Comparison {
         else {
             return None;
         };
+        // A peak can exceed today's limit after a pagefile resize. Use the
+        // measured series, never the maximum of just the visible window.
+        let peak_history = (self == Self::Commit)
+            .then(|| data.history().get(&Id::CommitPeak))
+            .flatten()
+            .filter(|h| h.values().next_back().is_some());
         let histories = [first, second];
         let ceiling = |prior: bool| {
             let peak = histories
                 .into_iter()
+                .chain(peak_history)
                 .flat_map(|h| {
                     if prior {
                         h.previous_window(style.columns(), style.regions()).0
@@ -255,7 +263,7 @@ impl Comparison {
                 })
                 .filter_map(Reading::into_value)
                 .fold(0f32, f32::max);
-            // Round up to a stable binary scale. Include both traces since
+            // Round up to a stable binary scale. Include every trace since
             // committed memory can exceed the reported limit.
             let step = (1u64 << 20) as f64;
             (f64::from(peak) / step).max(1.).log2().ceil().exp2() * step
@@ -304,10 +312,27 @@ impl Comparison {
         for ((channel, ..), history) in values.iter().zip(histories) {
             graph = graph.with_scale(*channel, Some(history), old, new);
         }
+        let mut names = names.to_vec();
+        let peak = if let Some(history) = peak_history {
+            let channel = Channel::Energy;
+            graph = graph.with_scale(channel, Some(history), old, new);
+            names.push("Peak commit");
+            Some((
+                channel,
+                "Peak commit",
+                display(ram.commit_peak.unwrap_or_default(), format_bytes),
+            ))
+        } else {
+            None
+        };
         let graph = graph
             .inspect(fonts, &data.timeline, Some(first))
             .byte_labels(names);
-        Some(MemoryPlot { graph, values })
+        Some(MemoryPlot {
+            graph,
+            values,
+            peak,
+        })
     }
 
     pub(super) fn chart(
@@ -317,7 +342,11 @@ impl Comparison {
         style: Settings,
         cursor: &LinkedCursor,
     ) -> Option<View> {
-        let MemoryPlot { graph, values } = self.plot(data, fonts, style)?;
+        let MemoryPlot {
+            graph,
+            values,
+            peak,
+        } = self.plot(data, fonts, style)?;
         // Usage, one slot per activity and pressure precede the comparisons.
         let panel = paging::COUNT + 2 + self as usize;
         let (name, labels) = match self {
@@ -376,9 +405,23 @@ impl Comparison {
                 ],
             ),
         };
-        let mut legend = agg_gui::widgets::WeightedWrapRow::new(205., 21., 5.);
-        for (i, (channel, name, reading)) in values.into_iter().enumerate() {
-            let (id, hint) = labels[i];
+        // Keep three keys on one line at the default desktop size. Allow
+        // more room for translated labels and fixed-width instrument text.
+        let minimum = if peak.is_some()
+            && style.language == crate::language::Language::English
+            && style.display_font == crate::settings::DisplayFont::NotoSans
+        {
+            184.
+        } else {
+            205.
+        };
+        let mut legend = agg_gui::widgets::WeightedWrapRow::new(minimum, 21., 5.);
+        let labels = labels
+            .into_iter()
+            .chain([("commit-peak", "Highest commit charge since system startup")]);
+        for (i, ((channel, name, reading), (id, hint))) in
+            values.into_iter().chain(peak).zip(labels).enumerate()
+        {
             let color = if style.colored {
                 ink(channel)
             } else {
@@ -388,7 +431,7 @@ impl Comparison {
             let item = row()
                 .with_gap(6.)
                 .with_v_anchor(VAnchor::STRETCH)
-                .add(line_key(color, i > 0 && style.dashed_overlay()))
+                .add(trace_key(color, if style.dashed_overlay() { i } else { 0 }))
                 .add_flex(
                     Box::new(
                         readout(fonts, style, &text, 13.)

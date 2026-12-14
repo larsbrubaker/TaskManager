@@ -106,3 +106,91 @@ fn legacy_cow_alone_does_not_offer_page_creation_or_turn_a_gap_into_zero() {
     );
     assert_eq!(h.label_text("settings-page-second"), "COW  3");
 }
+
+#[test]
+fn peak_commit_follows_windows_samples_without_inventing_a_legacy_peak() {
+    use taskmanager_core::SeriesId;
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _time = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_native(Default::default());
+    state.edit_settings(|s| s.motion = Motion::Off);
+    let sample = |generation, peak| {
+        clock::advance(std::time::Duration::from_secs(1));
+        let mut s = Snapshot::new(clock::now());
+        s.generation = generation;
+        s.memory.used = Value(4 << 30);
+        s.memory.total = Value(8 << 30);
+        s.memory.committed = Value(6 << 30);
+        s.memory.commit_limit = Some(Value(12 << 30));
+        s.memory.commit_peak = peak;
+        let json = serde_json::to_string(&s).unwrap();
+        state.ingest(serde_json::from_str::<Snapshot>(&json).unwrap().into());
+    };
+    sample(1, None);
+    state.show_performance(SeriesId::MemoryUsed);
+    let mut h = Harness::with_state(state.clone());
+    h.size = agg_gui::Size::new(800., 600.);
+    h.frame();
+    assert!(h.visible("commit-limit"));
+    assert!(!h.visible("commit-peak"));
+    sample(2, Some(Value(20 << 30)));
+    h.frame();
+    assert_eq!(h.label_text("commit-peak"), "Peak commit  20.0 GB");
+    h.size = agg_gui::Size::new(1100., 900.);
+    h.frame();
+    assert_eq!(h.rect("commit-peak").y, h.rect("commit-limit").y);
+    h.size = agg_gui::Size::new(800., 600.);
+    state.set_page(Page::Settings);
+    h.frame();
+    h.click("jump-graphs");
+    h.click("preview-memory");
+    h.click("preview-device");
+    h.app.on_key_down(Key::ArrowDown, Modifiers::default());
+    h.app.on_key_down(Key::Enter, Modifiers::default());
+    h.frame();
+    assert_eq!(h.label_text("settings-commit-peak"), "Peak commit  20.0 GB");
+    let peak = h.rect("settings-commit-peak");
+    let range = h.rect("settings-preview-range");
+    assert!(peak.x + peak.width <= range.x && peak.y >= 0.);
+    sample(3, None);
+    h.frame();
+    assert_eq!(
+        h.label_text("settings-commit-peak"),
+        "Peak commit  Unavailable"
+    );
+    sample(4, Some(Value(22 << 30)));
+    h.frame();
+    assert_eq!(h.label_text("settings-commit-peak"), "Peak commit  22.0 GB");
+    let gib = (1u64 << 30) as f32;
+    let data = state.telemetry().unwrap();
+    let history = data.history().get(&SeriesId::CommitPeak).unwrap();
+    assert_eq!(
+        history.iter().collect::<Vec<_>>(),
+        [Unavailable, Value(20. * gib), Unavailable, Value(22. * gib)]
+    );
+    drop(data);
+    state.edit_settings(|s| {
+        s.language = taskmanager_core::language::Language::Spanish;
+        s.display_font = taskmanager_core::settings::DisplayFont::CascadiaCode;
+        s.colored = false;
+        s.compress = true;
+    });
+    h.frame();
+    assert_eq!(
+        h.label_text("settings-commit-peak"),
+        "Máximo confirmado  22.0 GB"
+    );
+    let peak = h.rect("settings-commit-peak");
+    let range = h.rect("settings-preview-range");
+    assert!(peak.x + peak.width <= range.x && range.width > 90.);
+    if let Some(path) = std::env::var_os("TASKMANAGER_PEAK_PREVIEW") {
+        let mut fb = agg_gui::Framebuffer::new(800, 600);
+        h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+        std::fs::write(
+            path,
+            agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 800, 600).unwrap(),
+        )
+        .unwrap();
+    }
+}
