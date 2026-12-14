@@ -294,7 +294,9 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   menu entry, check the full package ID before choosing **Remove app**. This
   affects your account only and may delete local app data. Task Manager checks
   the registration again and verifies removal before reporting success.
-  The list refreshes after successful removal. For other Windows entries,
+  The list refreshes after successful removal. Packages with a resource ID
+  appear in the list and stay read-only in Task Manager. For these and other
+  Windows entries without a direct uninstall button,
   use **Copy name** and **Open Settings**. Search for the name in Installed apps,
   choose Uninstall if available, then return and choose **Refresh**. Replay
   stays read-only. Demo changes last for the session.
