@@ -51,7 +51,7 @@ fn live_startup_filters_match_host_definitions() {
         )
     };
     check(&app, total);
-    if let Some(sources) = report.startup_sources {
+    if let Some(sources) = &report.startup_sources {
         use taskmanager_core::platform::inventory::StartupSource;
         assert_eq!(sources.len(), total);
         if std::env::var("TASKMANAGER_CHECK_STARTUP").as_deref() == Ok("packaged") {
@@ -59,16 +59,10 @@ fn live_startup_filters_match_host_definitions() {
                 sources.contains(&StartupSource::PackagedApp),
                 "no packaged startup declarations"
             );
-            assert_ne!(
-                report.note,
-                "Some packaged startup entries could not be read."
-            );
+            assert!(!report.startup_incomplete(StartupSource::PackagedApp));
         }
-        assert_ne!(
-            report.note,
-            "Logon tasks unavailable. Other entries use Windows Settings."
-        );
-        for (row, source) in report.rows.iter().zip(&sources) {
+        assert!(!report.note.starts_with("Logon tasks unavailable"));
+        for (row, source) in report.rows.iter().zip(sources) {
             let task = report.startup.get(&row[3]);
             assert_eq!(task.is_some(), *source == StartupSource::LogonTask);
             if let Some(item) = task {
@@ -78,7 +72,13 @@ fn live_startup_filters_match_host_definitions() {
         assert!(find_widget_by_id(app.root(), "startup-settings").is_some());
         for (i, source) in StartupSource::ALL.into_iter().enumerate() {
             let n = sources.iter().filter(|&&s| s == source).count();
-            assert_eq!(text(&app, source.label()), n.to_string());
+            let expected = match (report.startup_incomplete(source), n) {
+                (true, 0) => "—".to_owned(),
+                (true, n) => format!("{n}+"),
+                (false, n) => n.to_string(),
+            };
+            eprintln!("Startup {} = {expected}", source.label());
+            assert_eq!(text(&app, source.label()), expected);
             click(&mut app, &mut fb, &format!("inventory-filter-{}", i + 1));
             check(&app, n);
         }

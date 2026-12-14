@@ -3,6 +3,8 @@ mod appx;
 pub(super) mod icons;
 pub(crate) mod logon;
 mod msi;
+#[cfg(test)]
+mod package_check;
 mod packaged;
 use super::*;
 use taskmanager_core::platform::parse::reports::windows_row;

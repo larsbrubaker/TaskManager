@@ -39,7 +39,7 @@ pub(super) fn identity(id: &str) -> Option<(&str, &str)> {
     .then_some((name, version))
 }
 
-fn parse(text: &str) -> Result<Report, String> {
+pub(super) fn parse(text: &str) -> Result<Report, String> {
     let mut report = Report::default();
     let mut lines = text.trim_start_matches('\u{feff}').lines();
     if lines.next_back() != Some("TM-END") {
