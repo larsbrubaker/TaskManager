@@ -257,7 +257,9 @@ fn assert_linked<const N: usize>(h: &mut Harness, names: [&str; N]) {
         plots.map(|r| {
             let x = r.x as usize;
             pixels
-                .chunks_exact(4400)
+                .as_chunks::<4400>()
+                .0
+                .iter()
                 .skip((700. - r.y - r.height) as usize)
                 .take(r.height as usize)
                 .flat_map(|line| line[x * 4..(x + r.width as usize) * 4].iter().copied())
@@ -540,7 +542,9 @@ fn linked_cursor_works_between_layout_and_first_paint_of_a_new_sample() {
         let mut fb = agg_gui::Framebuffer::new(1100, 700);
         h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
         fb.pixels_flipped()
-            .chunks_exact(4400)
+            .as_chunks::<4400>()
+            .0
+            .iter()
             .skip((700. - target.y - target.height) as usize)
             .take(target.height as usize)
             .flat_map(|line| {

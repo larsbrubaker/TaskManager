@@ -247,7 +247,7 @@ fn live_icon_is_upright_in_list_and_detail_and_does_not_follow_another_row() {
     let mut pixels = vec![0; AppIcon::LEN];
     let top = [255, 0, 145, 255];
     let bottom = [32, 255, 7, 255];
-    for (i, px) in pixels.chunks_exact_mut(4).enumerate() {
+    for (i, px) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         px.copy_from_slice(if i < AppIcon::LEN / 8 { &top } else { &bottom });
     }
     service
@@ -278,7 +278,7 @@ fn live_icon_is_upright_in_list_and_detail_and_does_not_follow_another_row() {
     };
     let image = paint(&mut h);
     for (x, y) in [(312, 178), (699, 154)] {
-        for (dy, color) in [(-8, top), (8, bottom)] {
+        for (dy, color) in [(-8i32, top), (8, bottom)] {
             let start = ((y + dy) * 1100 + x) as usize * 4;
             assert_eq!(&image[start..start + 4], &color, "at {x}, {y}, {dy}");
         }
@@ -287,7 +287,7 @@ fn live_icon_is_upright_in_list_and_detail_and_does_not_follow_another_row() {
     h.app.on_text_input("Beta");
     h.frame();
     assert_eq!(h.label_text("app-name"), "Beta");
-    assert!(!paint(&mut h).chunks_exact(4).any(|px| px == top));
+    assert!(!paint(&mut h).as_chunks::<4>().0.contains(&top));
 }
 
 #[test]
@@ -440,7 +440,9 @@ fn startup_and_service_row_highlights_move_and_settle() {
             let mut fb = agg_gui::Framebuffer::new(1100, 700);
             h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
             fb.pixels_flipped()
-                .chunks_exact(4400)
+                .as_chunks::<4400>()
+                .0
+                .iter()
                 .skip(y as usize - 80)
                 .take(100)
                 .flat_map(|line| line[985 * 4..1030 * 4].iter().copied())

@@ -145,7 +145,9 @@ fn moving_selection_keeps_marks_and_closes_previous_review() {
             let mut fb = agg_gui::Framebuffer::new(1100, 700);
             h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
             fb.pixels_flipped()
-                .chunks_exact(1100 * 4)
+                .as_chunks::<{ 1100 * 4 }>()
+                .0
+                .iter()
                 .skip(124)
                 .take(60)
                 .flat_map(|row| row[670 * 4..930 * 4].iter().copied())

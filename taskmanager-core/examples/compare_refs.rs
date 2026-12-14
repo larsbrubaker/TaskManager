@@ -18,7 +18,9 @@ fn read(path: &Path) -> Result<Vec<u8>> {
     match frame.color_type {
         png::ColorType::Rgba => Ok(pixels),
         png::ColorType::Rgb => Ok(pixels
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .flat_map(|p| [p[0], p[1], p[2], 255])
             .collect()),
         _ => Err(format!("Expected RGB or RGBA in {}", path.display()).into()),
@@ -27,7 +29,7 @@ fn read(path: &Path) -> Result<Vec<u8>> {
 fn grid(image: &[u8]) -> [[f64; 3]; 640] {
     let mut cells = [[0.; 3]; 640];
     let mut n = [0.; 640];
-    for (i, pixel) in image.chunks_exact(4).enumerate() {
+    for (i, pixel) in image.as_chunks::<4>().0.iter().enumerate() {
         let j = (i / W as usize * 20 / H as usize) * 32 + (i % W as usize) * 32 / W as usize;
         let [r, g, b] = [pixel[0], pixel[1], pixel[2]].map(|v| f64::from(v) / 255.);
         let l = 0.2126 * r + 0.7152 * g + 0.0722 * b;

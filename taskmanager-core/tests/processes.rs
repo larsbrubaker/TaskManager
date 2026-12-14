@@ -624,8 +624,9 @@ fn verify_artwork(page: Page) {
                 let y = (h.size.height - r.y - r.height * 0.5) as usize;
                 let start = (y * 1100 + r.x as usize) * 4;
                 pixels[start..start + r.width as usize * 4]
-                    .chunks_exact(4)
-                    .any(|px| px == rgba)
+                    .as_chunks::<4>()
+                    .0
+                    .contains(&rgba)
             });
         }
         let r = h.rect("process-table");

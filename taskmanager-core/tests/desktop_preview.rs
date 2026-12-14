@@ -16,7 +16,9 @@ fn pixels(h: &mut Harness) -> Vec<u8> {
     h.app.paint(&mut GfxCtx::new(&mut fb));
     let x = rect.x as usize;
     fb.pixels_flipped()
-        .chunks_exact(4400)
+        .as_chunks::<4400>()
+        .0
+        .iter()
         .skip((700. - rect.y - rect.height) as usize)
         .take(rect.height as usize)
         .flat_map(|row| row[4 * x..4 * (x + rect.width as usize)].iter().copied())

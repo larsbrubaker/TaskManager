@@ -73,7 +73,7 @@ fn measure(
         let mut elapsed = Duration::ZERO;
         for (i, batch) in order.chunks_exact(buffer.len() / block).enumerate() {
             if writing {
-                for word in buffer.chunks_exact_mut(8) {
+                for word in buffer.as_chunks_mut::<8>().0.iter_mut() {
                     word.copy_from_slice(&next(&mut seed).to_ne_bytes());
                 }
             }

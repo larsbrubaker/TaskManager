@@ -710,10 +710,12 @@ fn transfer_plots_follow_the_selected_theme() {
             let pixels = fb.pixels_flipped();
             // Sample an interior patch common to both rate charts, avoiding the legend.
             let light = pixels
-                .chunks_exact(4400)
+                .as_chunks::<4400>()
+                .0
+                .iter()
                 .skip(250)
                 .take(75)
-                .flat_map(|row| row[600 * 4..980 * 4].chunks_exact(4))
+                .flat_map(|row| row[600 * 4..980 * 4].as_chunks::<4>().0.iter())
                 .filter(|px| px[0] > 150)
                 .count();
             assert_eq!(light > 75 * 380 / 2, theme == ThemeChoice::Light);

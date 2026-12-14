@@ -46,7 +46,10 @@ impl Capture {
             self.bytes = self.base.len();
         }
         let mut changes = Vec::new();
-        for (y, (line, initial)) in lines.zip(self.base.chunks_exact(WIDTH * 4)).enumerate() {
+        for (y, (line, initial)) in lines
+            .zip(self.base.as_chunks::<{ WIDTH * 4 }>().0.iter())
+            .enumerate()
+        {
             if line == initial {
                 continue;
             }

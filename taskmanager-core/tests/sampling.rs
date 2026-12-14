@@ -114,7 +114,9 @@ fn status_dot_pulses_once_per_live_sample_and_respects_motion_off() {
         let x = (r.x + r.width / 2.) as usize;
         let y = (700. - r.y - r.height / 2.) as usize;
         fb.pixels_flipped()
-            .chunks_exact(4400)
+            .as_chunks::<4400>()
+            .0
+            .iter()
             .skip(y - 10)
             .take(20)
             .flat_map(|line| line[4 * (x - 10)..4 * (x + 10)].iter().copied())

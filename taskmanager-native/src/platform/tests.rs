@@ -777,7 +777,7 @@ fn process_artwork_worker_returns_visible_bundle_pixels_and_skips_plain_binaries
     let (path, artwork) = next();
     assert_eq!(path, finder);
     let icon = artwork.expect("Finder artwork");
-    assert!(icon.pixels().chunks_exact(4).any(|p| p[3] > 0));
+    assert!(icon.pixels().as_chunks::<4>().0.iter().any(|p| p[3] > 0));
     let (path, artwork) = next();
     assert_eq!(path, "/bin/sh");
     assert!(artwork.is_none());

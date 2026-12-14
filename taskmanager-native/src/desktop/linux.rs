@@ -26,7 +26,7 @@ struct Item {
 impl Item {
     fn icon(mode: MeterIcon, r: Readings) -> ksni::Icon {
         let mut data = r.pixels(mode, 32);
-        for pixel in data.chunks_exact_mut(4) {
+        for pixel in data.as_chunks_mut::<4>().0.iter_mut() {
             pixel.rotate_right(1);
         }
         ksni::Icon {

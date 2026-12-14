@@ -57,7 +57,9 @@ pub(super) fn verify(name: &str, exe: &str) {
         let y = (700. - r.y - r.height * 0.5) as usize;
         let x = r.x as usize;
         pixels
-            .chunks_exact(1100 * 4)
+            .as_chunks::<{ 1100 * 4 }>()
+            .0
+            .iter()
             .skip(y - 8)
             .take(16)
             .flat_map(|line| line[x * 4..(x + r.width as usize) * 4].iter().copied())
@@ -71,15 +73,19 @@ pub(super) fn verify(name: &str, exe: &str) {
         sleep(Duration::from_millis(25));
         let now = frame();
         let changed = now
-            .chunks_exact(4)
-            .zip(badge.chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(badge.as_chunks::<4>().0.iter())
             .filter(|(a, b)| a != b)
             .count();
         if changed > 64 {
             assert!(changed <= 18 * 18);
             let visible = now
-                .chunks_exact(4)
-                .zip(badge.chunks_exact(4))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(badge.as_chunks::<4>().0.iter())
                 .filter(|(a, b)| a != b && a[..3].iter().any(|c| *c > 128))
                 .count();
             assert!(visible > 32, "{name} icon disappeared into the background");

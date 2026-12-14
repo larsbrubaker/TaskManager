@@ -484,7 +484,7 @@ mod tests {
         for value in [200., 400., 600., 800.] {
             let moving = paint(value);
             let mut count = 0;
-            for (i, pixel) in parked.chunks_exact(4).enumerate() {
+            for (i, pixel) in parked.as_chunks::<4>().0.iter().enumerate() {
                 let radius = (i as f64 % 300. - 149.5).hypot((i / 300) as f64 - 149.5);
                 if (88. ..108.).contains(&radius) && pixel[..3].iter().all(|&c| c > 160) {
                     count += 1;

@@ -409,7 +409,9 @@ fn packaged_startup_filter_is_read_only_and_keeps_distinct_tasks_on_refresh() {
         h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
         let x = (r.x as usize + 148) * 4;
         fb.pixels_flipped()
-            .chunks_exact(3200)
+            .as_chunks::<3200>()
+            .0
+            .iter()
             .skip((600. - r.y) as usize + 143)
             .take(26)
             .flat_map(|line| line[x..x + 320].iter().copied())

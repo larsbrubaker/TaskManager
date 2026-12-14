@@ -51,7 +51,12 @@ fn compose(mut black: Vec<u8>, white: &[u8]) -> Option<AppIcon> {
         return None;
     }
     let mut visible = false;
-    for (dark, light) in black.chunks_exact_mut(4).zip(white.chunks_exact(4)) {
+    for (dark, light) in black
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(white.as_chunks::<4>().0.iter())
+    {
         dark[3] = 255 - light[1].saturating_sub(dark[1]);
         dark.swap(0, 2);
         visible |= dark[3] > 0;

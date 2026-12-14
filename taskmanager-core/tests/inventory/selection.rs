@@ -24,7 +24,9 @@ fn crop(h: &mut Harness, id: &str, ms: u64) -> Vec<u8> {
     h.app.paint(&mut GfxCtx::new(&mut fb));
     let x = r.x as usize * 4;
     fb.pixels_flipped()
-        .chunks_exact(4400)
+        .as_chunks::<4400>()
+        .0
+        .iter()
         .skip((700. - r.y - r.height) as usize)
         .take(r.height as usize)
         .flat_map(|row| row[x..x + 4 * (r.width as usize).min(120)].iter().copied())
@@ -199,7 +201,9 @@ fn refreshed_switches_follow_each_job_through_reordering_and_reversal() {
             let pixels = fb.pixels_flipped();
             [0, 31].map(|dy| {
                 pixels
-                    .chunks_exact(4400)
+                    .as_chunks::<4400>()
+                    .0
+                    .iter()
                     .skip(y + dy)
                     .take(21)
                     .flat_map(|row| row[x * 4..(x + 30) * 4].iter().copied())

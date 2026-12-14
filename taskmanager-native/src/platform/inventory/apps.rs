@@ -317,7 +317,7 @@ pub(super) fn icon(location: &str) -> Option<taskmanager_core::platform::invento
             CGContext::draw_image(Some(&ctx), rect, Some(&src));
         }
         agg_gui::framebuffer::unpremultiply_rgba_inplace(&mut pixels);
-        if pixels.chunks_exact(4).any(|px| px[3] != 0) {
+        if pixels.as_chunks::<4>().0.iter().any(|px| px[3] != 0) {
             AppIcon::new(pixels)
         } else {
             None

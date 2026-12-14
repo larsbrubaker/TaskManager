@@ -109,8 +109,8 @@ fn load(path: &Path) -> Option<AppIcon> {
             if bytes.get(12..16)? != b"IHDR" {
                 return None;
             }
-            for dimension in bytes.get(16..24)?.chunks_exact(4) {
-                if u32::from_be_bytes(dimension.try_into().ok()?) > 2048 {
+            for dimension in bytes.get(16..24)?.as_chunks::<4>().0.iter() {
+                if u32::from_be_bytes(*dimension) > 2048 {
                     return None;
                 }
             }
@@ -146,7 +146,7 @@ fn load(path: &Path) -> Option<AppIcon> {
     }
     let mut rgba = dest.take();
     agg_gui::framebuffer::unpremultiply_rgba_inplace(&mut rgba);
-    if rgba.chunks_exact(4).any(|p| p[3] > 0) {
+    if rgba.as_chunks::<4>().0.iter().any(|p| p[3] > 0) {
         AppIcon::new(rgba)
     } else {
         None

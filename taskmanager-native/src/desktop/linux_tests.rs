@@ -101,7 +101,7 @@ fn linux_tray_registration_updates_actions_and_watcher_loss() {
     assert_eq!(tray.ready(), std::env::var_os("WAYLAND_DISPLAY").is_none());
     let icons: Vec<(i32, i32, Vec<u8>)> = item.get_property("IconPixmap").unwrap();
     let mut argb = reading(89).pixels(MeterIcon::All, 32);
-    for pixel in argb.chunks_exact_mut(4) {
+    for pixel in argb.as_chunks_mut::<4>().0.iter_mut() {
         pixel.rotate_right(1);
     }
     assert_eq!(icons, vec![(32, 32, argb)]);

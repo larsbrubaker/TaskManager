@@ -84,7 +84,11 @@ mod tests {
             assert!(render(1., true, area) == render(1., false, area));
             let high = render(2., true, area);
             assert!(high != render(2., false, area));
-            assert!(high.chunks_exact(240 * 4).all(|row| row[120 * 4 + 3] == 0));
+            assert!(high
+                .as_chunks::<{ 240 * 4 }>()
+                .0
+                .iter()
+                .all(|row| row[120 * 4 + 3] == 0));
         }
     }
 

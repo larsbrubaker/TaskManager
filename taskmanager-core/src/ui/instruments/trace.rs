@@ -619,7 +619,9 @@ mod motion {
         for pixels in [0..64 * 4, 71 * 4..590 * 4] {
             let region = |frame: &[u8]| {
                 frame
-                    .chunks_exact(596 * 4)
+                    .as_chunks::<{ 596 * 4 }>()
+                    .0
+                    .iter()
                     .flat_map(|row| row[pixels.clone()].iter().copied())
                     .collect::<Vec<_>>()
             };
@@ -655,8 +657,10 @@ mod motion {
             assert!(moving != old);
             if i % 2 == 0 {
                 assert!(old
-                    .chunks_exact(596 * 4)
-                    .zip(moving.chunks_exact(596 * 4))
+                    .as_chunks::<{ 596 * 4 }>()
+                    .0
+                    .iter()
+                    .zip(moving.as_chunks::<{ 596 * 4 }>().0.iter())
                     .all(|(a, b)| a[..395 * 4] == b[..395 * 4]));
             }
             clock::advance(std::time::Duration::from_millis(400));
@@ -739,8 +743,10 @@ mod motion {
         history.push(Reading::Value(35.));
         let start = render(&history, false);
         assert!(old
-            .chunks_exact(596 * 4)
-            .zip(start.chunks_exact(596 * 4))
+            .as_chunks::<{ 596 * 4 }>()
+            .0
+            .iter()
+            .zip(start.as_chunks::<{ 596 * 4 }>().0.iter())
             .all(|(a, b)| a[..40] == b[..40]));
         assert!(render(&history, true) != old);
     }

@@ -32,7 +32,9 @@ fn a_new_power_peak_does_not_jump_at_the_sample_boundary() {
         let title = h.rect("flight-value-3");
         let start = (706. - title.y) as usize;
         pixels
-            .chunks_exact(4400)
+            .as_chunks::<4400>()
+            .0
+            .iter()
             .skip(start)
             .take(130)
             .flat_map(|line| line[680 * 4..1080 * 4].iter().copied())
@@ -486,7 +488,9 @@ fn plot(h: &mut Harness, ms: u64) -> Vec<u8> {
     let mut fb = agg_gui::Framebuffer::new(1100, 700);
     h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
     fb.pixels_flipped()
-        .chunks_exact(4400)
+        .as_chunks::<4400>()
+        .0
+        .iter()
         .skip((700. - r.y - r.height).ceil() as usize)
         .take(r.height as usize - 1)
         .flat_map(|row| {

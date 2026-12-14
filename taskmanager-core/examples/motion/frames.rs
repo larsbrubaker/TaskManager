@@ -30,11 +30,16 @@ impl Frames {
             // In an opaque rectangle, transparent pixels can skip large
             // unchanged areas between moving controls. For translucent
             // artwork replace the rectangle verbatim to preserve alpha.
-            let blend = if self.patch.chunks_exact(4).all(|p| p[3] == 255) {
+            let blend = if self.patch.as_chunks::<4>().0.iter().all(|p| p[3] == 255) {
                 for (row, line) in self.patch.chunks_exact_mut(w * 4).enumerate() {
                     let offset = ((row + y) * width + x) * 4;
                     let old = &self.previous[offset..offset + w * 4];
-                    for (a, b) in line.chunks_exact_mut(4).zip(old.chunks_exact(4)) {
+                    for (a, b) in line
+                        .as_chunks_mut::<4>()
+                        .0
+                        .iter_mut()
+                        .zip(old.as_chunks::<4>().0.iter())
+                    {
                         if a == b {
                             a.fill(0);
                         }
@@ -65,7 +70,7 @@ fn changes(width: usize, before: &[u8], after: &[u8]) -> (usize, usize, usize, u
         }
         top = top.min(y);
         bottom = y + 1;
-        let mut pairs = a.chunks_exact(4).zip(b.chunks_exact(4));
+        let mut pairs = a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0.iter());
         left = left.min(pairs.clone().position(|(p, q)| p != q).unwrap_or(0));
         right = right.max(pairs.rposition(|(p, q)| p != q).unwrap_or(width - 1) + 1);
     }
@@ -117,13 +122,15 @@ mod tests {
                 let at = ((control.y_offset as usize + y) * 6 + control.x_offset as usize) * 4;
                 let n = frame.line_size;
                 for (pixel, update) in canvas[at..at + n]
-                    .chunks_exact_mut(4)
-                    .zip(patch[y * n..(y + 1) * n].chunks_exact(4))
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(patch[y * n..(y + 1) * n].as_chunks::<4>().0.iter())
                 {
                     if !over || update[3] == 255 {
                         pixel.copy_from_slice(update);
                     } else {
-                        assert_eq!(update, [0; 4]);
+                        assert_eq!(*update, [0; 4]);
                     }
                 }
             }

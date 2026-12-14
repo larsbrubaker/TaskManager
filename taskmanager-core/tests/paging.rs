@@ -191,7 +191,9 @@ fn newest_memory_point_remains_reachable_beside_the_scrollbar() {
         h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
         let pixels = fb.pixels_flipped();
         pixels
-            .chunks_exact(1242 * 4)
+            .as_chunks::<{ 1242 * 4 }>()
+            .0
+            .iter()
             .skip(y as usize - 20)
             .take(40)
             .flat_map(|line| line[1080 * 4..1180 * 4].iter().copied())
@@ -364,7 +366,9 @@ fn assert_linked_cursor<const N: usize>(h: &mut Harness, names: [&str; N], sourc
         plots.map(|r| {
             let x = r.x as usize;
             pixels
-                .chunks_exact(1100 * 4)
+                .as_chunks::<{ 1100 * 4 }>()
+                .0
+                .iter()
                 .skip((700. - r.y - r.height) as usize)
                 .take(r.height as usize)
                 .flat_map(|line| line[x * 4..(x + r.width as usize) * 4].iter().copied())
