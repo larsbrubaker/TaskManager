@@ -113,8 +113,11 @@ fn windows_live_memory_and_kernel_counters() {
     if std::env::var_os("TASKMANAGER_CHECK_PDH").is_none() {
         return;
     }
-    let (mut provider, _) = native_platform();
-    let first = sample(&mut provider);
+    let (provider, _) = native_platform();
+    let mut producer = taskmanager_core::SampleProducer::new(Box::new(provider));
+    let state = taskmanager_core::AppState::new();
+    state.start_native(producer.machine_info());
+    let first = producer.force_sample(Instant::now());
     assert!(matches!(
         first.cpu_demand,
         Some(taskmanager_core::telemetry::CpuDemand::Queued(
@@ -124,7 +127,7 @@ fn windows_live_memory_and_kernel_counters() {
     assert!(first.memory.page_faults.is_none());
     assert!(first.memory.page_ins.is_unavailable() && first.memory.page_outs.is_unavailable());
     sleep(std::time::Duration::from_secs(1));
-    let second = sample(&mut provider);
+    let second = producer.force_sample(Instant::now());
     let Some(PageFaults::CopyOnWrite([total, copies])) = second.memory.page_faults else {
         panic!("missing PDH page faults");
     };
@@ -136,8 +139,153 @@ fn windows_live_memory_and_kernel_counters() {
     assert!(second.memory.page_ins.is_value() && second.memory.page_outs.is_value());
     if let Some(n) = topology::windows_processor_count() {
         assert_eq!(second.cpu.per_cpu.len(), n);
-        for processor in second.cpu.per_cpu {
+        assert!(second.cpu.kernel_pct.is_value());
+        for processor in &second.cpu.per_cpu {
             assert!(processor.kernel_pct.is_value());
+        }
+    }
+    state.ingest(first);
+    state.ingest(second.clone());
+    verify_windows_views(state, &second);
+}
+
+// Drive the same widgets with deterministic samples locally and real PDH
+// readings on Windows. Keep the measurements attached to their own tick.
+fn verify_windows_views(state: taskmanager_core::AppState, second: &Snapshot) {
+    use agg_gui::{widget::find_widget_by_id, Framebuffer, Key};
+    use taskmanager_core::{
+        build_app,
+        format::{format_bytes, format_count, format_percent},
+        install_theme_and_fonts,
+        settings::Motion,
+        telemetry::{CpuDemand, PageFaults},
+        Page, SeriesId,
+    };
+    agg_gui::ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    state.edit_settings(|s| s.motion = Motion::Off);
+    state.show_performance(SeriesId::MemoryUsed);
+    let mut app = build_app(&state, &install_theme_and_fonts(1.).unwrap());
+    let mut fb = Framebuffer::new(1100, 700);
+    ui::frame(&mut app, &mut fb);
+    let ram = &second.memory;
+    let bytes = [
+        (
+            "commit-used",
+            "settings-committed",
+            "Committed",
+            ram.committed,
+        ),
+        (
+            "commit-limit",
+            "settings-commit-limit",
+            "Commit limit",
+            ram.commit_limit.unwrap(),
+        ),
+        (
+            "commit-peak",
+            "settings-commit-peak",
+            "Peak commit",
+            ram.commit_peak.unwrap(),
+        ),
+    ]
+    .map(|(id, setting, title, value)| {
+        (
+            id,
+            setting,
+            format!("{title}  {}", format_bytes(value.into_value().unwrap())),
+        )
+    });
+    let Some(PageFaults::CopyOnWrite([total, copies])) = ram.page_faults else {
+        panic!("missing page faults")
+    };
+    let counts = [
+        ("stat-Page ins", "In", ram.page_ins),
+        ("stat-Page outs", "Out", ram.page_outs),
+        ("stat-Faults", "Total", total),
+        ("stat-COW", "COW", copies),
+    ]
+    .map(|(id, title, value)| {
+        (
+            id,
+            format!("{title}  {}", format_count(value.into_value().unwrap())),
+        )
+    });
+    for (id, _, value) in &bytes {
+        assert_eq!(ui::text(&app, id), *value);
+    }
+    for (id, value) in &counts {
+        assert_eq!(ui::text(&app, id), *value);
+    }
+    state.set_page(Page::Settings);
+    ui::frame(&mut app, &mut fb);
+    ui::click(&mut app, &mut fb, "jump-graphs");
+    if let Reading::Value(kernel) = second.cpu.kernel_pct {
+        assert_eq!(
+            ui::text(&app, "settings-kernel"),
+            format!("Kernel  {}", format_percent(kernel.into()))
+        );
+    }
+    let Some(CpuDemand::Queued(Reading::Value(queue))) = second.cpu_demand else {
+        panic!("missing processor queue")
+    };
+    let choose = |app: &mut agg_gui::App, fb: &mut Framebuffer, steps: usize| {
+        ui::click(app, fb, "preview-device");
+        for _ in 0..steps {
+            app.on_key_down(Key::ArrowDown, Default::default());
+        }
+        app.on_key_down(Key::Enter, Default::default());
+        ui::frame(app, fb);
+    };
+    let options = find_widget_by_id(app.root(), "preview-device")
+        .unwrap()
+        .properties()
+        .into_iter()
+        .find(|(name, _)| *name == "options")
+        .unwrap()
+        .1
+        .parse::<usize>()
+        .unwrap();
+    choose(&mut app, &mut fb, options - 1);
+    assert_eq!(
+        ui::text(&app, "settings-demand"),
+        format!("CPU queue  {}", format_count(queue.into()))
+    );
+    ui::click(&mut app, &mut fb, "preview-memory");
+    choose(&mut app, &mut fb, 1);
+    for (_, id, value) in bytes {
+        assert_eq!(ui::text(&app, id), value);
+    }
+    for pair in counts.as_chunks::<2>().0 {
+        choose(&mut app, &mut fb, 1);
+        assert_eq!(ui::text(&app, "settings-page-first"), pair[0].1);
+        assert_eq!(ui::text(&app, "settings-page-second"), pair[1].1);
+    }
+}
+
+#[test]
+fn windows_commit_and_paging_legends_match_across_views() {
+    use taskmanager_core::{telemetry::CpuDemand, AppState, Reading::Value};
+    let state = AppState::new();
+    state.start_native(Default::default());
+    let mut paging = super::super::paging::WindowsPaging::default();
+    for i in 1..=2 {
+        let mut s = Snapshot::new(Instant::now());
+        s.generation = i;
+        s.cpu.total_pct = Value(32.);
+        s.cpu.kernel_pct = Value(7.25);
+        s.cpu_demand = Some(CpuDemand::Queued(Value(2)));
+        s.memory.total = Value(8 << 30);
+        s.memory.used = Value(4 << 30);
+        super::super::paging::windows_memory(
+            &mut s.memory,
+            4096,
+            [1500000, 3000000, 2000000, 500000, 30000],
+        );
+        paging.fill(&mut s.memory, [17, 0, 16777217, 320].map(|n| Some(n * i)));
+        let s = Arc::new(s);
+        state.ingest(s.clone());
+        if i == 2 {
+            verify_windows_views(state.clone(), &s);
         }
     }
 }
