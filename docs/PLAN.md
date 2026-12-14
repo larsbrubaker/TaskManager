@@ -6,12 +6,320 @@ implementation of the design of TMOG** (Task Manager OG, tmog.org, by Dave Plumm
 reproduce its screens closely by looking at them, and nothing else. We never read,
 decompile or reuse TMOG code, and we ship under our own name, logo and copy.
 
-Status (2026-10-17, paused): **M0 done; M1.1–M1.3 done** (telemetry core, demo platform,
-native platform). **Resume at M1.4**: run the sampler in the app (native worker thread →
-Arc<Snapshot> via ui_thread; wasm steps the demo Sampler), show "providers healthy · N
-processes · Generation G" in the status bar, `--demo` flag, and a shared sensor display-name
-source (MachineInfo sensor list) for both platforms. First Linux/Windows CI run of the native
-code was pending at pause.
+**Status · 2026-12-13** — All 15 sidebar destinations have initial working views.
+Native sampling runs on a worker with bounded delivery. The browser and native demo
+step a seeded sampler on the UI clock. Live traces and dashboard meters ease between
+successive measurements over 360 ms, timed from sample arrival. Changing a preference
+keeps the current frame and the selected CPU view. Missing samples break traces
+and their shading. In compressed mode, incoming samples merge into the first
+partial bucket and older buckets stay still. The Summary CPU plot labels
+percentages and, when available, temperatures on separate axes. Its footer
+includes measured frequency and package power where available. Memory limits
+move with the fitted graph when a peak enters or leaves history.
+Segmented meters fade the leading cell, halo and highlight together so even
+a change smaller than one segment is visible.
+The sidebar opens and closes in 240 ms, reversing from its current width. The highlight takes 210 ms and follows rapid changes from its last painted
+position. Page content fades in over 210 ms, sharing the original deadline across rapid clicks. Settings crossfades the selection between the sidebar and footer. Floating Settings preserves the current page highlight. Inspect with `--nav-settings --animation` or click through all 16 pages with `--pages --animation`. Turning motion off makes transitions immediate. Short windows hide the logo and tighten row spacing to keep Settings and the theme switch visible.
+
+Performance remembers the CPU view when switching devices. Providers reporting
+multiple core classes enable a chart per class alongside the overall and logical
+CPU views. Each chart averages its members at each sample, leaving gaps for
+incomplete readings and keeping compressed history aligned. The NUMA option
+appears for complete mappings with multiple nodes. Charts use the OS node IDs.
+Hover over a heading to see its logical processor indices. Per-core, class and NUMA plots share a cursor and update their captions together (`--cores --animation`). The CPU mode survives
+theme changes and playback when the topology supports it. Older recordings
+open without a NUMA mapping. Device labels and backgrounds change together as the marker crosses them. Thumbnails stay live. Long jumps ease in and out while the
+detail pane fades in. Automatic scrolling follows the marker, clears the edge fades and yields to wheel input.
+Disk, network and power plots ease between scales as peaks change. Disks with
+active-time data get a separate percentage plot. Disk and network details link
+to Disk Space and Connections. Transfer charts round their scales up in
+quarter steps within each power of two, with 5% headroom and synchronized rate ticks.
+
+Summary shows the higher of receive and send utilization when the interface
+reports both link speeds. Performance shows separate animated meters with
+rates in bytes per second and capacity in decimal bits per second. Missing
+capacity keeps the adaptive throughput view. Linux uses sysfs. Windows
+uses GetIfEntry2 for active Ethernet and Wi-Fi adapters at inventory refresh.
+macOS reads the single 64-bit interface line rate from the kernel MIB
+for active Wi-Fi and Ethernet hardware ports. Older traces with one speed
+use it for both directions. A partial transfer sample shows the measured
+direction by name in Performance and leaves a gap for the missing value. Packet rates share the byte graph’s cursor. Performance also shows cumulative packet and interface error totals (Darwin interface MIB, Linux /proc/net/dev with sysfs fallback, Windows interface counters). Linux queries addresses only during inventory via nix getifaddrs.
+Run `cargo run -p taskmanager-core --example motion -- --network --animation`
+for a burst, `--packets` for paired graphs or `--traffic` for dashed traces and compression bands. Run
+`TASKMANAGER_CHECK_LINK=1 cargo test -p taskmanager-native live_link_speeds_match_sampled_interfaces -- --nocapture`
+on a connected host to check the live counters. On macOS, packet totals matched loopback exactly and fell between two successive `netstat -ibn` snapshots during active traffic.
+
+Thermals tracks the hottest reading and preserves gaps in live and recorded data.
+Supported Macs expose AppleSMC CPU and GPU peaks and fan speeds. Fan cards
+open RPM charts with uncompressed window statistics. Preview the sliding list
+with `--cooling --animation`. On a fan-equipped Mac, check the live readings with
+`TASKMANAGER_CHECK_COOLING=1 cargo test -p taskmanager-native cooling_reaches_thermals`.
+
+On Macs with AppleSMC PSTR, Energy plots measured system power with a
+moving watt scale. Average and peak use uncompressed readings in the selected
+history. Power & Freq links to Energy. Without watts, power source, charge,
+energy saver, thermal state and process rankings remain available when supported. macOS reports interrupt and CPU package idle wakeups/sec in Energy and Properties (`--wakeups --animation`). The native process test compares ri_pkg_idle_wkups against independent V2 readings and follows the top row into Properties. Power cards wrap into pairs when the localized readings need more space.
+The five busiest visible processes link to Processes. Bars track PID and start
+time. Demo, native, Properties and replay share the unitless score in the README.
+Run `TASKMANAGER_CHECK_WATTS=1 cargo test -p taskmanager-native power_page_matches_native_sample`
+on a supported Mac to compare the displays and history with live samples.
+
+**Current scope** — Inventories use snapshots with background native
+queries, search, sorting and details. The macOS providers use launch definitions,
+launchd jobs, standard application folders, visible Internet sockets and loaded kernel
+extensions. Linux and Windows providers still need on-device verification. The Users page
+groups processes by owner with animated CPU and memory fills. A separate snapshot of
+visible logins comes from who on macOS and Linux and WTS on Windows. Refresh is
+manual. The recording stores the visible records without remote hostnames.
+The macOS query has run locally and the Windows reader has been cross-compiled.
+Power & Freq groups sensors with session ranges and animated utilization bars.
+Gaps preserve ranges. Source and charge use IOKit, GetSystemPowerStatus or Linux
+power supply uevents. macOS adds NSProcessInfo thermal state and has live coverage.
+Flight Recorder captures up to 3,600 samples or
+one million process rows. Six linked charts adapt to available counters. Hover to compare or click to seek in replay.
+Sample steps pause playback. Rates from 0.25× to 4× apply across pages. Desktop reads and writes
+versioned, checksummed zstd chunks in `.tmtrace` files. Browser replay is in memory.
+Performance uses whole drives via macOS IOKit, Linux sysfs and Windows PDH. Disk and network plots share spare window height. Average request sizes use matching byte and completion rates. Optional macOS read/write error and retry totals survive replay.
+Active time requires a busy or idle counter. Both meters share that percentage. Hover links disk throughput, IOPS, activity and latency by sample index (`--iops --animation`).
+Set `TASKMANAGER_CHECK_DISK=1` and optionally `TASKMANAGER_DISK_PREVIEW` to a PNG path. Use `TASKMANAGER_STORAGE_STATS` for the tall layout.
+Run `cargo test -p taskmanager-native storage_reaches_performance` on macOS or Windows (Windows cross-compiled only), or `linux_disk_reaches_performance` on Linux (verified on ARM VirtIO).
+Disk Space supports native volume and folder scans, a bounded Downloads shortcut,
+session history, reversible hover lighting, and animated circle-to-treemap transitions.
+The filter bar reserves room for both drawer captions and fades menu labels in as space permits. Both maps show up to 100 files or group the full scan by type or top-level folder.
+Folder colors indicate the largest file category by bytes. Sidebar shares
+use the entire scan. Choosing a type or folder narrows the map and table to
+matching tracked files without rescanning. Group selection also offers Show
+files. The map retains positions through selection and animates filtering
+and the reversible Largest files drawer. Drawer height drives tile placement on each frame, including short reversals and window resizes. Restoring a scan or replaying one
+selects its deepest matching mount when volume data is available.
+Benchmarks measures single-thread and parallel CPU throughput on desktop, single-thread
+average and peak in the browser, and memory copy speed on both. Summary adjusts the
+process count to the window height. Settings supports a page or floating panel,
+persisted preferences, live graph preview, temperature units, Noto Sans or Cascadia
+Code readouts, fitted or fixed graph spacing (2–16 logical pixels), 30/60/120 fps or
+reduced motion, process display options, desktop always-on-top and About. New or unreadable profiles use Match System for motion. The desktop checks accessibility during idle passes on macOS and Windows, Linux subscribes to Settings portal changes and the web shell listens for prefers-reduced-motion. The hint shows the effective rate. Changing other settings preserves this choice. Explicit rates and older saved profiles stay fixed until Match System is selected. Graphs, meters and navigation schedule the next frame so the shell can sleep between ticks. Settings keeps the section slide on its original schedule when a resize clips the scroll position.
+Desktop options include independent CPU, GPU and memory combinations for both icons (highest measured GPU utilization),
+a tray menu, Control-Shift-Escape registration and hide on close. These are
+opt-in. If a tray cannot restore the window, close minimizes instead. A Quit
+button remains available in Settings. Meter previews ease for 360 ms between readings. Native icons update once per change and tray menus follow the app language. The macOS smoke check exercises native
+icon updates, shortcut registration and window hiding/restoration. Linux
+uses StatusNotifierItem and limits the global shortcut and app icon to X11.
+An Ubuntu ARM VM verified delayed tray registration, latest readings, menu actions and watcher loss on a private D-Bus session.
+Real X11 and Wayland desktops and Windows still need on-device checks.
+Desktop Settings checks the latest public GitHub release on demand and optionally
+at launch (off by default). The check runs on a worker and survives page changes.
+Only newer stable versions get a dismissible notice. The user opens the release
+in their browser. The opt-in `cargo run -p taskmanager-native --example check_release`
+checks the live feed without opening a browser or writing preferences.
+Benchmarks runs integer and floating-point CPU workloads and a 1 MiB copy.
+Run score combines the three sustained single-thread rates as documented in the README.
+Progress spans all three tests. A cancelled run leaves the last complete score intact.
+The test list shows the latest primary reading for each workload. Select a history
+row to review its readings without starting a job. Back restores the original view. Desktop also measures
+sequential and randomized buffered disk I/O on demand, with distinct write and
+read gauges. A worker writes a 32 MiB temporary file, syncs every MiB, then
+reads it back. Cache effects are included. All benchmark progress bars follow
+the latest batch with the same timing as the needles. Run
+`cargo run -p taskmanager-native --example disk_benchmark -- --animation`
+to exercise both disk tests and save the random pass as an animated PNG at
+`target/disk-benchmark.png`.
+The desktop GPU test runs a WGSL integer kernel on a hardware compute adapter.
+After warm-up and calibration it verifies the first and last lanes of each of
+64 batches. A hardware check on Apple M5 with Metal passed. Windows and Linux
+still need hardware checks. Run
+`cargo run -p taskmanager-native --example gpu_benchmark -- --animation`
+to run the same test through the page and save `target/gpu-benchmark.png`.
+Internet measures a single user-initiated, bounded desktop HTTP(S) download
+with live Mbps gauges. The URL stays in the page. Session history shows only
+the host and rates. Run
+`cargo run -p taskmanager-native --example download_benchmark -- --animation`
+to test the real page against a paced local HTTP server. The animation in
+`target/download-benchmark.png` shows loopback traffic.
+Use screenshot_pages for both themes and compare_refs for local reference comparisons.
+
+Desktop uses Cmd on macOS and Ctrl elsewhere with comma for Settings, B for the sidebar and F to select the active filter. Section jumps report their own frame deadlines even when the graph preview is idle. Settings accepts Page Up/Down and Home/End for section jumps. Escape dismisses menus before returning to the previous page. Search, sort, grouping, process scroll and the inspected scan survive Settings and appearance changes within a page visit. Switching pages or crossing between live and recorded data resets these choices. Settings has a fixed section bar with localized titles and a compact icon
+layout. Section jumps use the selected frame rate and yield to manual
+scrolling. The bar, cards and viewport share one eased transition (210–380 ms).
+Reversals start at the last painted position and shorten to as little as 100 ms. Cards at the same scroll limit crossfade in place. The page and
+floating panel keep independent positions during a session. Both sync preference changes in place. Switches and press rings follow the chosen frame rate, snap with motion off and reverse from the last painted frame and open menus defer external selections until they close. Changing theme
+or language preserves an in-progress jump. Resizing or clicking the destination again keeps the original timing. The chosen section stays
+visible until the user scrolls manually. Graphs previews CPU, GPU activity and allocations, NPU active residency, memory, drives, network adapters, power, temperature and fan speed. Narrow previews use icon tabs and place extended history captions below the plot. The Memory picker adds Compressor, Page backing, Page lists, Memory cache, Free pages and Commit charge independently when both readings in each pair have been measured. It shares Performance’s byte scale and preserves gaps. Swap, compression, page I/O, faults and page reuse use Performance’s activity graphs and integer counts per sample. A new choice only rebuilds its own picker. Disk and Network pair throughput with IOPS or packets per second when recorded. Both plots track one cursor. Disk can switch to linked active time and response time, showing only measured histories and returning to the same drive’s throughput on rewind. Narrow previews show the event rates on hover. The GPU preview links adapter activity with allocation plots or a measured renderer, tiler or engine queue. Engine selections follow the hardware ID across reordering and keep gaps in the history. Overall CPU shares Summary’s temperature scale, units and sensor history. The picker also offers core classes, NUMA nodes and logical CPUs with their own usage and kernel histories. Missing group members leave gaps, as in Performance. CPU also offers Load average and the recorded scheduler counter (CPU queue or Runnable). When available, I/O blocked shares the scheduler axis and cursor. Its count stays separate from CPU demand and the percentage of time stalled.
+CPU view and preview buttons share a reversible sliding underline. CPU tabs keep the title, meter and scroll view in place. Only the charts fade, finishing the same 210 ms transition across rapid clicks and incoming samples. Common grids share the height of Overall, with additional rows for large topologies. Logical CPUs reflow on resize, using two rows of five on the demo at 1100 pixels. Use `--preview --animation` for a 27-second loop through the graph previews with compressed averages. Each graph and its border fade out over 105 ms and the next fades in over 105 ms. Preview selections follow device IDs across hardware reordering. CPU previews use Performance’s class and NUMA averages or individual logical processors, with a separate selection for Settings. Package temperature appears only on Overall. Graphs share a timestamp history for live ages and replay offsets, including both ends of compressed columns.
+Run `cargo run -p taskmanager-core --example motion -- --settings --animation`
+for Appearance to Desktop and back, followed by a reversal after 100 ms. Use `--desktop --animation` for the three live meters at 500 ms. Use `--sampling` for the 500 ms preview and status dot. Use `--floating` in place of `--settings` for the reversible 180 ms window fade, which follows the selected rate or snaps with motion off.
+
+Settings → Appearance switches between English and Spanish in the page or floating
+window. The choice persists and applies during recording. Spanish covers navigation,
+page controls, common states and Settings. Native error messages, some tooltips
+and system-provided text can still appear in English.
+
+Process Properties displays sampled uptime, including during replay. User CPU and Kernel CPU show lifetime times and animate each share of the process total. macOS converts Mach ticks, Linux reads stat fields 14 and 15 using CLK_TCK and Windows reuses GetProcessTimes. A zero total has no shares. The optional split survives replay and older traces keep their original totals. Older
+traces without elapsed time show an unavailable value. Energy, GPU and NPU
+meters and visible CPU and memory cell fills animate from the previous
+reading for the same process key, even after sorting. On macOS,
+libproc supplies architecture, threads, priority, context switches, page faults, current and
+peak footprint and disk totals for readable tasks. A final task identity
+check discards these measurements if the PID has changed owners.
+
+Linux reads signed scheduling priority and minor plus major faults from
+stat. A single open process directory ties the VmHWM peak to that identity.
+Windows reads base priority alongside thread counts. A creation-time check
+on a limited-query handle precedes reading architecture, current and peak
+working set, private commit, page faults and I/O totals. Windows cross-compiles.
+On Ubuntu 24.04 ARM, `linux_process_times_reach_properties` checked both 100 Hz counters against getrusage and verified the exact Properties tooltips. Run
+`cargo test -p taskmanager-native native_process_properties` on each OS.
+The display font applies to process details. Hover over private memory
+or I/O totals for the exact byte count. Use `--properties --mono --animation`
+in the motion example to preview the panel with Cascadia Code.
+
+Processes and Users share a row menu keyed by PID and start time. Delete in the
+table requests a normal exit with confirmation. Replay offers inspection and path
+copying. Use `--groups --animation` to preview disclosure arrows. Windows Close window
+requests WM_CLOSE on one visible, unowned, titled application window. Only Force quit
+requests termination rights. The module and window test still need to run on Windows.
+
+Linux reads NUMA node links in sysinfo sample order, counts distinct package
+IDs and shows a base clock when all CPUs agree. The frequency driver, governor and power preference each require complete CPU coverage.
+Windows counts processor packages across groups and reports firmware virtualization when exposed. NUMA mapping requires a single group.
+macOS reads package count, Hypervisor support and guest status independently. Windows still needs hardware verification.
+Run
+`TASKMANAGER_NUMA_PREVIEW="$PWD/target/numa.png" cargo test -p taskmanager-core --test performance numa_charts`
+to render the Spanish chart with a two-node test fixture.
+
+Processor compares CPU classes and opens their charts in Performance.
+Apple silicon cluster meters use non-idle IOReport state deltas. Demo clusters model independent core activity (`--processor --animation`).
+Add `TASKMANAGER_CHECK_CLUSTERS=1 TASKMANAGER_PROCESSOR_PREVIEW=target/clusters.png` to the GPU test below to verify both classes.
+Apple media blocks report PMP SOC Floor residency above VMIN, separate from GPU
+queue utilization. Add `TASKMANAGER_CHECK_MEDIA=1` to verify AVD and AVE on M5.
+Recorder prefers measured video queues (simulated in demo), then peak block residency.
+The macOS GPU provider reads IOKit accelerator statistics on the sampling worker.
+Renderer and tiler graphs share the timeline and preserve missing intervals in
+live and recorded views. Linux supports DRM busy percentages and optional VRAM
+counters. The Linux reader has fixture tests and a cross-build. The macOS provider
+has run on Apple M5 hardware. On a supported GPU, run
+`TASKMANAGER_CHECK_GPU=1 TASKMANAGER_GPU_PREVIEW="$PWD/target/gpu-live.png" cargo test -p taskmanager-native live_gpu_reaches_performance`
+to compare 61 samples with the displayed readings and capture the last frame.
+
+On Windows, DXGI identifies hardware adapters and PDH supplies per-engine
+activity and dedicated and shared memory. DXGI supplies the maximum shared system memory separately from dedicated capacity. Performance animates each fraction only between comparable samples. Settings, snapshot dumps and recordings preserve the two limits. Process activity requires matching
+PID and creation time on consecutive polls. The platform module cross-compiles
+for Windows. Counter aggregation and the Performance and recorder views have
+fixture coverage. Run the live check above on a Windows machine with GPU
+counters to verify driver behavior. The simulated adapter in `TASKMANAGER_QUEUE_PREVIEW=target/queues.png cargo test -p taskmanager-core --test performance engine_categories_keep` exercises both limits and replay. Set `TASKMANAGER_GPU_SETTINGS_PREVIEW=target` for `--test settings_devices gpu_preview_tracks` to capture both Settings widths.
+
+Startup apps reads launchd overrides and plist defaults on macOS. The switch
+requests confirmation in the details pane and animates for 210 ms on verified
+success. Edits are restricted to unambiguous non-Apple login agents in the
+current GUI domain. Demo changes survive navigation. Recordings preserve
+status and suppress all actions. Live macOS startup filters verified with TASKMANAGER_CHECK_STARTUP=1. Writes
+are tested with an isolated substitute for launchctl and a readback check. Windows groups commands by source and opens Startup Apps in Settings for registrations without confirmed state. Direct switches are available for existing, visible logon tasks with one trigger and one program running under the current account’s non-elevated interactive token. The worker verifies the definition fingerprint and reads back the switch. Use TASKMANAGER_TEST_PWSH with the path to PowerShell to exercise the isolated scheduler and AppX fixtures outside Windows. TASKMANAGER_LOGON_COMPACT captures the 800 × 600 confirmation. The MSIX / AppX filter reads current-user desktop and UAP5 startup declarations. Manifest defaults never supply switch state. TASKMANAGER_PACKAGED_STARTUP captures the compact view and `--packaged --animation` switches between packaged apps and Startup folder entries. Use TASKMANAGER_CHECK_STARTUP=packaged on Windows with at least one packaged declaration to require a nonempty set.
+
+Linux resolves XDG autostart entries in config directory order. Changes update
+writable user definitions or create and remove a TaskManager Hidden override for
+a system definition. Other minimal overrides are read-only. File revisions are
+checked again on both macOS and Linux before writing and excluded from recordings.
+Linux write tests use temporary directories. Startup, Services, Connections,
+Installed Apps and Drivers keep the old rows during refresh and preserve an
+unchanged selection. Failed reads preserve prior results. Startup and Services cards filter rows, with the
+filter ring tracking the visible fraction. Changed row labels brighten over 210 ms while stationary rows and switches stay opaque. Switches follow each unique job or definition across refreshes and reverse from the current position. Selection text fades in over 210 ms while controls and confirmation prompts stay opaque. Use `--service-selection` and `--startup-selection` with `--animation`. Turn off motion to snap to each result.
+
+Connections separates a manually refreshed socket list from the live receive
+and send chart. Both traces sum available interface rates per tick and leave
+gaps when no interface reports a rate. The list supports six scopes and keeps
+its selection while the chart advances. Public uses numeric remote addresses
+outside common local and reserved ranges. The process count uses distinct
+visible PIDs. macOS reads lsof fields including user and descriptor. Linux
+reads ss and Windows reports TCP and UDP endpoints. Named Unix sockets
+appear on macOS and Linux. Recordings retain the original four fields plus
+optional socket metadata so older recordings still open.
+
+Drivers matches loaded macOS modules to local extension bundles by ID.
+Third-party labels use the bundle ID namespace. Wired totals require every
+loaded value. Linked modules expand in 210 ms and resolve by load index
+within the current snapshot. Search and copy include linked IDs. Finder
+rechecks live bundle identity. Windows and Linux show reported states.
+Use `--driver-links --animation` for a demo or `TASKMANAGER_CHECK_REPORTS=1`
+with the native local_driver_panel test for a live macOS check.
+
+Services offers confirmed Start, Stop and Restart from the selected row's
+details and context menu. Switches and category rings follow the result.
+macOS checks user LaunchAgent paths, launchd labels and PIDs. Linux distinguishes
+user and system units and only acts on eligible user jobs. Dead references to missing units are excluded. Set `TASKMANAGER_CHECK_SYSTEMD=1` to check system rows are read-only and compare journald with systemctl. Windows checks SCM
+access and queries the service state and PID again on its open handle. The worker
+checks a fresh report before sending a command and reads the result back.
+Refresh retains a unique service by manager and name through PID changes and clears confirmations. The read-only macOS search, PID and refresh check passed with `TASKMANAGER_CHECK_SERVICES=1 cargo test -p taskmanager-native live_services_selection`. Commands have been tested against simulated
+managers, including denial, timeout, stale identity and automatic relaunch cases.
+Windows and Linux platform modules have been cross-compiled.
+
+Installed Apps uses a split list and detail pane. The macOS provider reads
+bundle and Spotlight metadata, checks for exact matches to unique bundle IDs
+in five user Library folders and rechecks selected paths before moving them
+to Trash. Related files start unchecked. Size marks only affect the total.
+Tests use temporary bundles. The opt-in macOS check
+`TASKMANAGER_CHECK_TRASH=1 cargo test -p taskmanager-native live_trash_round_trip`
+passed locally. It restores a disposable bundle and preferences file via
+Foundation's returned URLs and verifies the unchecked cache stayed put.
+Recordings omit icon pixels and removal authority. A new snapshot clears marks, including those set during refresh.
+Summary and process rankings share the table’s animated icon renderer. Late replies blend from the badge over 210 ms while respecting row opacity and reduced motion. Set `TASKMANAGER_CHECK_ARTWORK=1` to verify Finder on macOS. Live icons come from NSWorkspace on macOS, local registered DisplayIcon
+resources on Windows and PNG, SVG or XPM launcher icons on Linux. Windows tests cover indexed ICO colors and alpha plus shell32 artwork through Summary. These checks have only been cross-compiled here. Linux checks
+absolute paths, hicolor folders and pixmaps under XDG data roots. Unsupported
+icons fall back to a badge. Recording drops icon buffers and live identity
+tokens at capture time so repeated refreshes release their artwork. List
+selection glides over 210 ms, with a matching title fade that survives updates to the same selection. Reduced motion
+makes both immediate. Windows reads publisher, scope and estimated size.
+Linux uses dpkg-query to match desktop launchers to installed packages.
+The marked total counts each shared package once. The package panel lists
+all matching launchers, regardless of the search filter. Eligible optional
+and extra packages have an explicit system-wide removal confirmation. The
+worker verifies package ownership, version and launcher membership before
+and after a dpkg dry run, then requests removal via pkexec and reads back
+the package database. Ubuntu CI exercises dependency refusal and verified removal in a private dpkg root. Set
+`TASKMANAGER_PACKAGE_PREVIEW` to a PNG path for the package_review UI test.
+Installed Apps shows animated activity while a removal or refresh is pending. Confirmation disables the actions immediately and eases the review closed.
+
+Exact RPM owners can use a PackageKit 1.x simulation with dnf, dnf5 or zypp.
+Only a single matching removal may proceed. The worker verifies the launcher set
+and identity, checks the RPM label before and after a dry run, requests pkexec
+authorization for that label and rechecks installed packages. A private RPM database exercises ownership, epoch checks, dependency refusal and database-only removal. On Fedora 43 ARM, scripts/check-packagekit.sh verified single and dependent removals through PackageKit 1.3.6 with DNF in simulation. Both packages remained installed.
+Flatpak follows both installation roots for icons and filters duplicate exported launchers. Confirmation displays
+the full reference and scope. The worker rechecks the installed commit,
+requests removal of that app only and verifies the updated listing. Ubuntu ARM checks covered stale commits, removal in each private installation while retaining the other copy, and refusal without a system helper.
+Set `TASKMANAGER_RPM_PREVIEW` or `TASKMANAGER_FLATPAK_PREVIEW` for the corresponding review test.
+
+Windows offers removal for unique, eligible MSI registrations matched by
+product code, name and version to Windows Installer. Confirmation rechecks
+the registration on a worker before invoking the system msiexec interactively
+with the product code and /norestart. The reader never executes a registry
+command. Tests cover cancellation, failure, stale registrations, duplicate
+IDs, reboot requests and refresh with a substitute installer. Set `TASKMANAGER_MSI_PREVIEW`
+to a PNG path to render the installer_review fixture. TASKMANAGER_MSIX_PREVIEW captures the compact review for current-user MSIX and AppX apps. The worker rechecks a unique signed package with a single Start entry and verifies its absence after removal. Other registrations offer Copy name and Open Settings (ms-settings:appsfeatures), followed by manual refresh.
+
+Live load averages matched macOS vm.loadavg and Ubuntu 24.04 ARM /proc/loadavg through Performance. Ubuntu VM checks covered XDG startup overrides, user systemd controls, read-only system service listings, Debian metadata and XPM icons through Summary. A 32 MiB zswap workload registered 8,192 pages compressed and 8,192 expanded, matching the kernel counters.
+**Remaining work** includes Windows GPU, paging, kernel, icons, Settings and Installer verification, live Windows logon task switches, packaged startup verification and remaining Windows startup sources,
+additional counters, real macOS startup writes, physical desktop and system service checks,
+interactive package authorization and live Windows MSIX/AppX verification. Classic non-MSI uninstallers still use Settings.
+The detailed sections below describe targets. Run `cargo run -p taskmanager-core --example summary`
+for the current views in both themes and `cargo run -p taskmanager-core --example motion`
+for animated layout and paint timings. The native `gpu_pages` example exercises both themes at 1× and optionally 2× on an offscreen GPU target. The separate drawer reversal check compares map pixels before, during and after a partial opening and verifies that search stays fixed. On Apple M5 Metal the 1× mean fell from 5.67 to 2.84 ms and p95 from 22.40 to 6.28 ms over 1,020 frames. The renderer separates grid directions, skips offscreen plot geometry, draws chords for rises up to one physical pixel and reuses immutable dot-matrix headings. These timings exclude presentation. With `--switches --2x`, repeated first frames on the same M5 averaged 9 ms for Summary, 12 ms for Performance and 7.4 ms for Settings after switching native page labels to shared text masks, skipping clipped device faces and batching dot-matrix circles. The first visit to Performance still exceeded 16.7 ms. Use `-- --summary --animation` for
+a minute of history or `-- --compressed --animation` for four minutes of
+simulated activity with the bucket transitions visible. Append `-- --animation` for a looping Flight
+Recorder PNG in `target/motion`. Add `--sidebar --animation` for the Settings sidebar slide, `--nav` for page navigation, `--power` for sensor readings or
+`--disk` for the disk map transition. Use `--devices` for CPU and memory, `--device-scroll` for a jump from CPU to Fan 1,
+`--classes` for the CPU cycle through Core classes, Logical CPUs and Overall, `--energy` for process demand, `--thermals` for sensor history or `--storage` for disk and network
+activity. Use `--disk-filter` to toggle Media or
+`--disk-list` to open, close and reverse the largest-files table. Use `--users` for owner usage bars, `--sessions` for login records, `--startup` for startup switches, `--startup-filters` for animated category changes
+or `--properties` for the process details pane. Use `--services` to exercise a
+confirmed stop and start on the demo machine. Use `--apps` to toggle a size mark
+and open and cancel the demo uninstall review. Use `--app-selection` to
+switch between Chat and Code Editor. Use `--drivers` to switch
+between two driver rows with different shares of wired memory. Use
+`--connections` to switch between established connections and all sockets
+while the system traffic traces advance. Use `--benchmarks` to run the portable
+score suite locally and animate switches between completed measurements. Dial hands and rim markers leave the scale clear. The dot-matrix readout switches to fitted text at small sizes. Compact dials move their titles and units outside the face. System Info and Benchmarks move the selection fill and marker together, including on reversals. Test rows adapt to available height and history stacks when needed. Use `cargo run -p taskmanager-native --example cpu_benchmark -- --compact --animation` for live desktop CPU passes. Benchmark captures buffer changed pixels against the initial frame, reducing cadence only when the 150 MiB storage budget is reached.
+Run `cargo run -p taskmanager-core --example desktop_settings` to render the
+Desktop and Updates sections without invoking OS integrations or GitHub. The opt-in
+`cargo run -p taskmanager-native --example desktop_smoke` opens a temporary
+window and briefly requests the global shortcut without saving preferences. The separate `window_settings` example checks rapid theme changes and Always on Top in a hidden window. On macOS it verifies the AppKit appearance and level after each change, including a return to the same pinned theme before the next idle pass.
 
 License MIT. Repo github.com/larsbrubaker/TaskManager (rust-apps submodule).
 
@@ -138,7 +446,7 @@ row; graphs break the line across non-`Value` samples.
 ### 4.2 Samples and history
 
 - One **Sampler** owns the providers and produces a `Snapshot` per tick (default 1 s,
-  settable 0.5–5 s): system totals, per-CPU, memory composition, per-disk, per-NIC,
+  Settings → Graphs offers 500 ms or 1–5 s and persists the interval): system totals, per-CPU, memory composition, per-disk, per-NIC,
   GPU/NPU, power, thermals and the process table. Each snapshot gets the next
   **Generation** number.
 - **History** keeps a fixed-capacity ring per series (`Reading<f32>`, 3600 samples by
@@ -156,8 +464,9 @@ row; graphs break the line across non-`Value` samples.
   `Arc<Snapshot>`; `TelemetryState` (latest snapshot, `HistoryStore`,
   `Arc<MachineInfo>`, health) ingests them. `Sampler` composes both on one thread.
 - Natively the `SampleProducer` runs on a worker thread and hands `Arc<Snapshot>`s to
-  the UI's `TelemetryState` through agg-gui's `ui_thread` drain; on wasm the demo
-  `Sampler` is stepped from the frame clock.
+  the UI's `TelemetryState` through a bounded channel. The worker wakes agg-gui's UI
+  queue and the host drains the channel on idle. Both demo shells step the `Sampler` from
+  the frame clock.
 
 ### 4.3 Providers: the platform seam
 
@@ -191,7 +500,7 @@ Implementations:
     without root, `launchctl`/plists for startup items and services, `kextstat`-style
     listing via `KextManager` for drivers, `proc_pidinfo` + `proc_pidfdinfo` for sockets,
     `/Applications` bundles for installed apps, `system_profiler -json` for System Info.
-  - **Windows**: PDH counters (per-CPU, kernel time, disk active time), DXGI/D3DKMT for
+  - **Windows**: PDH counters (single-group per-CPU kernel time, page activity, disk active time), DXGI and PDH for
     GPU engines, `GetSystemPowerStatus`, Services via the SCM, startup items from Run keys
     and the Startup folder, installed apps from Uninstall keys, drivers via
     `EnumDeviceDrivers`/SetupAPI, TCP/UDP tables via `GetExtendedTcpTable`, WMI for
@@ -238,7 +547,7 @@ Bottom: four MetricTiles — Network (blue, rate, link speed and utilisation), t
 disk by model name (green, %, R/W, SMART health), NPU (red/amber), and **System
 Pressure** (CPU queue, memory pressure, I/O, headline NORMAL/ELEVATED/CRITICAL with a
 green→yellow→red bar). The older layout (website) shows six tiles in two rows (Disks,
-Network, Energy, GPU, NPU, Thermals); the tile set adapts to window height.
+Network, Energy, GPU, NPU, Thermals); the tile set adapts to window height. Linux and demo now show CPU wait time, RAM and I/O stalls with linked Memory history. The Summary CPU card and linked CPU history show ready threads on Windows and demo, running plus ready threads on Linux. The Ubuntu ARM VM check compared /proc/stat procs_blocked with Performance and Settings. Repeat with TASKMANAGER_CHECK_LOAD=1 cargo test -p taskmanager-native linux_scheduler_reaches. Performance and Settings also plot 1-, 5- and 15-minute load averages from getloadavg on macOS and /proc/loadavg on Linux. The demo applies elapsed-time exponential smoothing to active and queued work. Only recordings with measured history show this comparison. Use `--queue --animation` to inspect all three plots after a CPU burst. Run `TASKMANAGER_CHECK_LOAD=1 cargo test -p taskmanager-native live_load_average` to compare with the OS and verify the displayed precision.
 
 ### 5.2 Performance — `app/02-performance-*.png`
 Left: device list (~470 px at 2x), one row per device: icon, large name, two grey
@@ -248,23 +557,23 @@ combined), Network (combined, or per interface), Energy, Thermals.
 
 Right: detail page for the selected device. Common header: large device name (~48 pt),
 a long SegmentBar with the headline value at the right in the channel colour, a subtitle
-line, then the graph area and a StatGrid.
+line, then the graph area and a StatGrid. Readings, link meters, GPU engines and disk activity charts wrap to the pane width even while paused. Address cards reserve extra space for MAC and IPv6 values.
 - **CPU**: "% Utilization by processor class" with a *Core classes* menu (Overall /
   Core classes / Logical processors / NUMA): Super/Performance and Efficiency cores
   side by side, or a grid of per-logical-CPU MiniGraphs. StatGrid: Utilization, Speed,
   Processes, Threads, Up time; spec table: base speed, cores, sockets, logical
-  processors, virtualization, VM, L1/L2/L3, frequency driver/governor, power preference.
+  processors, virtualization, VM, L1/L2/L3, frequency driver/governor, power preference. On Apple silicon, hover over L1 or L2 for cache counts and sizes by core class. System Info includes the breakdown in reports. Only complete levels contribute package totals.
 - **Memory**: big magenta TraceGraph; StatGrid: In use, Available, Committed, Cached,
   Swap used/available/total, Speed, Slots used, Form factor, Type, Compressed, Wired,
-  App memory, Pressure, Pressure load, Page ins/outs.
-- **GPU**: utilisation graph(s) per engine, memory, model and cores.
-- **NPU**: active residency / blocks powered.
+  App memory, Pressure, Pressure load, Page ins/outs. Inventory uses System Profiler or readable SMBIOS arrays. The usage graph grows with window height. In use, Available, Cached and Swap used sit directly beneath it and wrap into pairs at narrow widths. Swap activity uses Mach or Linux pswpin/pswpout. Compression activity uses Mach or Linux zswpout/zswpin, excluding writebacks. Set `TASKMANAGER_CHECK_ZSWAP=idle` for a baseline or `active` with an external workload that compresses and reads pages back during the six-second test. The compressor chart compares original and occupied bytes on macOS and Linux with zswap. Windows and Linux compare committed bytes with the current commit limit, allowing overcommit. Windows also shows peak commit since boot. Set `TASKMANAGER_PDH_PREVIEW` to a PNG path for the Windows counter fixture. Run the motion example with `--compressor --animation` to inspect it alongside paging and pressure. Mach and Windows PDH provide page I/O and copy-on-write faults, Linux reports major faults. Linked charts show counts per sample. macOS reads RAM usage, composition and page activity from one Mach reply per tick. Page backing charts anonymous and file-backed bytes from that reply before moving purgeable pages to cache. The optional recording field shares the memory cursor in Performance and the byte scale in Settings. Inspect with `--backing --animation`. Memory cache shows cached bytes and their purgeable subset from the same Mach reply. Older recordings omit the chart. Free pages splits the Mach free count into unused RAM and speculative read-ahead in both views. Inspect with `--free-pages --animation`. Run `--cache --animation` or use the page list check below to compare both figures against vm_stat on macOS. Page lists compares active and inactive bytes on macOS and Linux using the same Mach or meminfo sample. Run `--page-lists --animation` for the linked cursor or set `TASKMANAGER_CHECK_PAGE_LISTS=1` for a live comparison against vm_stat or /proc/meminfo at display precision. Page creation compares zero-filled pages with copy-on-write faults in Memory and Settings (`--creation --animation`). Compare zero-filled, reactivated and purged pages (`--reuse --animation`) and translation faults with vm_stat at 1 s and 500 ms. The live check requires consecutive fresh Mach snapshots because XNU can return cached statistics. Activity charts stack and pressure legends wrap in narrow panes.
+- **GPU**: linked utilisation, engine and memory graphs with separate dedicated and shared histories where reported (`--gpu --animation` and `--gpu-memory --animation`), model and cores.
+- **NPU**: active residency, average and peak, hardware block count and linked power for single-NPU captures with an ANE power sensor (`--npu --animation`). Live powered block counts remain outstanding. On the tested M5, ANE timing buckets stayed empty and the energy counter did not advance.
 - **Disk**: "% Active time" graph and "Disk transfer rate" graph; read/write speed,
   totals, active time, response time, capacity, formatted, system disk, type; "Storage
   details…" button.
 - **Network**: throughput graph with adaptive scale; receive/send, totals, interface,
   connection type, hardware address, IPv4/IPv6; "Connection details…" (opens
-  Connections).
+  Connections). Receive and send drops are separate from errors. macOS uses interface MIB counters, Linux reads /proc/net/dev with a sysfs fallback and Windows uses GetIfEntry2. Set TASKMANAGER_CHECK_DROPS=1 to check both totals in Performance. Verified on 22 macOS interfaces and three Ubuntu 24.04 ARM interfaces. The Linux sysfs fallback also passed with nonzero drops.
 - **Energy**: power consumption graph; three status chips (Thermal state, Power mode,
   Power source); "Processes with the highest estimated energy demand" as name + bar +
   score rows, with a footnote on how the score is estimated.
@@ -282,15 +591,17 @@ Bottom **details pane** for the selection: name (PID), executable path, and five
 columns Identity (parent, user, status, architecture), Lifetime (started, uptime,
 threads, priority), Processor (CPU, CPU time, GPU, NPU), Memory (footprint, private,
 peak, page faults), Disk (reading, writing), Network (throughput).
-Context menu: End task, Force quit, Reveal executable, Copy path, Properties. Delete key
-= End task with confirmation.
+Context menu: End task, Force quit, Reveal executable, Copy path, Properties. Delete confirms End task.
+Before selection rank matching rows by CPU, memory, page faults/sec or context switches/sec (macOS and demo). Preview with `--processes --animation`, `--faults --animation` or `--switches --animation`. Both cards fade out for 105 ms and in for 105 ms independently. Fault rankings and Properties switch together between all faults and copy-on-write faults on macOS (pti_cow_faults) or major faults on Linux (stat field 12). The optional recording field carries the kind, total and sampled rate. The native process_fault_rate_matches test brackets the current process with Mach TASK_EVENTS_INFO on macOS or getrusage on Linux and checks the ranking against Properties. Both paths passed on macOS and Ubuntu 24.04.4 ARM respectively. TASKMANAGER_FAULT_PREVIEW supplies an existing directory for compact Spanish replay captures.
 
 ### 5.4 System Info — `app/04-system-info.png`
 Left: category list with icons (Hardware Overview, Memory, Audio, Bluetooth, Camera,
 Card Reader, Graphics/Displays, Controller, NVMExpress, SPI, Secure Element, Smart
 Cards, Thunderbolt/USB4, USB, Power — per-OS set). Right: icon + category title,
 **Export…** menu (text, JSON), and a two-column key/value table with row separators.
-**Reload** in the title row.
+**Reload** runs on the sampling worker and preserves the selected category and history.
+Recording and playback freeze the inventory. Export saves every section locally as
+text or ordered JSON pairs. Use `--system --animation` to check category motion.
 
 ### 5.5 Startup apps — `app/05-startup-apps.png`
 Filter field. Table Enabled (checkbox), Name, Command; empty pill rows fill the rest;
@@ -299,7 +610,7 @@ Toggling a checkbox enables/disables the item (with confirmation for system item
 
 ### 5.6 Users — `app/06-users.png`
 Filter field. Table User (expandable to the user's processes), Status, Processes, CPU,
-Memory (UsageCell green/orange), PID. Details area as 5.5.
+Memory (UsageCell green/orange), PID. Login details fade over 210 ms. Refresh keeps the current record until a new report arrives, including on failure. A successful refresh starts at the first record.
 
 ### 5.7 Services — `app/07-services.png`
 Filter field. Table Running (checkbox), Name, Description (executable), Group (plist /
@@ -325,7 +636,17 @@ panel cards in a 2x3 grid: Performance cores, GPU cores, Neural Engine, Media En
 Thermals, Memory — each a TraceGraph with a small per-unit SegmentBar strip. Recording
 writes our own `.tmtrace` format (versioned, chunked, zstd-compressed snapshots);
 replay scrubs with the status-bar transport and drives every page from the trace
-instead of the live sampler.
+instead of the live sampler. Use `--replay --animation` in the motion example to preview 2× playback. Use `--replay-end --animation` to check the final slide after the transport stops. Compact layouts wrap the recording actions below the scrubber. Use `--fast-replay --animation` for a 500 ms capture at 4×. Transitions follow the scheduled sample time, reserving one frame before the next reading and snapping across seeks and missed samples.
+
+Desktop v1 files store machine data and snapshot chunks with offsets from the first
+sample. File I/O, compression and indexing run on a worker. The format includes
+process and account names, paths and network addresses. It has no encryption.
+The browser shares the playback clock and seek index. During replay, telemetry
+pages read a separate history, the live sampler continues, and process actions
+are unavailable. The recorder also keeps up to 256
+on-demand reports (100,000 rows total) received while recording. Inventory and
+Disk Space pages show the latest captured report as of the selected sample.
+Benchmarks still run locally.
 
 ### 5.11 Connections — `app/11-connections.png`
 Five stat cards (Connections, Listening, Public, Processes, System traffic with a two-line
@@ -337,7 +658,7 @@ user), Protocol (TCP/UDP + IPv4/6), State (LISTEN in green, monospace), Local en
 ### 5.12 Installed Apps — `app/12-installed-apps.png`
 Left: sortable list Name / Size with checkboxes and icons, footer "All Apps ˅ ·
 n applications". Right: big icon, name + version, Editor/Opened/Modified, **Uninstall…**
-(moves to Trash; on Windows runs the registered uninstaller), Related Files (n) list of
+(moves to Trash on macOS, uses Windows Installer or reviewed AppX removal on Windows), Related Files (n) list of
 support files outside the bundle.
 
 ### 5.13 Drivers — `app/13-drivers.png`
@@ -366,7 +687,7 @@ sequential/random, an HTTP download test against a URL the user configures).
 ### 5.16 Settings — `app/16-settings-*.png`
 Settings is a page (optionally a floating window) of grouped cards: **Appearance**
 (Language, Temperature unit, Display font, Live dock/taskbar icon, menu bar/tray item
-and its contents, High-frequency visuals 30/60/120 fps, Show Settings as a dialog);
+and its contents, Animation rate with Match System, Off or 30/60/120 fps, Show Settings as a dialog);
 **Graphs** (Color keyed graphs, Dashed lines on summary graph, Smooth graph curves,
 Compress older history, History multiplier, Pixels per update); **Processes**
 (include TaskManager itself, per-core CPU statistics); **Updates**; **Global shortcut**
@@ -396,7 +717,7 @@ taskmanager-core/     rlib, everything testable, no platform code
                         PSI, loadavg), sysfs (caches, link speed), desktop (.desktop),
                         net (interface kinds, networksetup), logical_processor (Windows
                         cache records); later launchctl, netstat tables, …
-  src/recorder/         .tmtrace writer/reader, replay clock
+  src/state/recorder.rs replay clock and file jobs, with state/trace_index.rs for seeks
   src/settings.rs       persisted settings (JSON) + SettingsStore trait
   src/state/            AppState: current page, theme state (choice, OS appearance,
                         installed look), selection, sampler pump, notices
@@ -410,7 +731,7 @@ taskmanager-native/   bin `taskmanager`: agg-gui-shell + NativePlatform (platfor
                         base + {macos,windows,linux,unix}.rs), CLI (cli.rs, dump.rs for
                         --dump-snapshot), persistence, menu bar
 taskmanager-wasm/     cdylib: agg-gui-web-shell + DemoPlatform
-demo/                 static page + bun/vite bundle for GitHub Pages
+demo/                 static canvas page + Bun/Vite build + Chromium smoke test
 ```
 
 ## 7. Testing and visual verification
@@ -458,6 +779,17 @@ commit.
 | M11 | Recorder | .tmtrace record/replay driving all pages (§5.10). |
 | M12 | Settings & polish | Settings page (§5.16), global shortcut, tray/menu bar item, persistence, About. |
 | M13 | Web demo & release | wasm demo on GitHub Pages; release workflow (macOS universal .app, Windows zip, Linux tar.gz/AppImage); README with hero. |
+
+### Browser delivery
+
+The interactive demo starts with 61 samples from the seeded machine. The first
+establishes rate baselines. Only simulation time advances during startup, so
+animation and input still use the frame clock. Live native sampling starts cold.
+The web build uses wasm-pack and Vite with relative asset URLs. CI serves the
+production bundle under `/TaskManager/` and checks navigation, live updates and
+Settings persistence in Chromium and Firefox. A fresh profile follows prefers-reduced-motion live, including with blocked storage. Browser checks compare the live caption, restore a saved 30 fps override and switch back to Match System. They also cover service and startup selections across refresh, CPU load averages, queue and I/O counts and the GPU tiler preview. The README hero comes from this test.
+A manual CI run on main can deploy the verified bundle to Pages. Deployment
+and physical device checks remain open. The production demo passed all 16 destinations in Chrome and Playwright WebKit on macOS and Playwright Firefox under Xvfb on Ubuntu ARM, including reduced motion, a saved 30 fps override and double-density WebGL2 fallback.
 
 ## 10. Open questions
 
