@@ -97,8 +97,11 @@ pub(crate) fn sample_task(row: &mut ProcessRow) -> Option<(u64, u64)> {
     // resident bytes, which can be larger due to shared mappings.
     row.interrupt_wakeups = Reading::Value(usage.ri_interrupt_wkups);
     row.idle_wakeups = Reading::Value(usage.ri_pkg_idle_wkups);
-    row.memory = Reading::Value(usage.ri_phys_footprint);
-    row.peak_memory = Reading::Value(usage.ri_lifetime_max_phys_footprint);
+    set_footprint(
+        row,
+        usage.ri_phys_footprint,
+        usage.ri_lifetime_max_phys_footprint,
+    );
     Some((usage.ri_diskio_bytesread, usage.ri_diskio_byteswritten))
 }
 
@@ -110,4 +113,21 @@ fn mac_process_counters_reject_stale_keys() {
     let original = row.clone();
     assert_eq!(sample_task(&mut row), None);
     assert_eq!(row, original);
+}
+
+fn set_footprint(row: &mut ProcessRow, current: u64, peak: u64) {
+    row.memory = Reading::Value(current);
+    // During allocation the reported high-water mark can lag the current
+    // measurement. Both are observed footprints of this same task.
+    row.peak_memory = Reading::Value(peak.max(current));
+}
+
+#[test]
+fn mac_footprint_includes_a_new_high_even_when_the_peak_lags() {
+    let mut row = ProcessRow::new(taskmanager_core::ProcessKey::new(1, 42), "test");
+    for (current, peak, expected) in [(8192, 4096, 8192), (4096, 8192, 8192), (0, 0, 0)] {
+        set_footprint(&mut row, current, peak);
+        assert_eq!(row.memory, Reading::Value(current));
+        assert_eq!(row.peak_memory, Reading::Value(expected));
+    }
 }
