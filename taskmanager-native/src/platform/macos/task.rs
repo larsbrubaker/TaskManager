@@ -87,6 +87,8 @@ pub(crate) fn sample_task(row: &mut ProcessRow) -> Option<(u64, u64)> {
     row.priority = Reading::Value(task.pti_priority);
     // The SDK reports a signed 32-bit counter. Reject negative values
     // after overflow instead of manufacturing a large positive delta.
+    row.unix_calls = u32::try_from(task.pti_syscalls_unix).ok().into();
+    row.mach_calls = u32::try_from(task.pti_syscalls_mach).ok().into();
     row.context_switches = u64::try_from(task.pti_csw).ok().into();
     row.page_faults = u64::try_from(task.pti_faults).ok().into();
     row.fault_detail = u64::try_from(task.pti_cow_faults)

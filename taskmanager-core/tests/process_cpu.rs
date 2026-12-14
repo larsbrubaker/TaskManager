@@ -29,6 +29,10 @@ fn properties_show_user_and_kernel_time_only_when_reported() {
     assert!(json.get("cpu_split").is_none());
     let push = |json: &serde_json::Value, generation| {
         let p: ProcessRow = serde_json::from_value(json.clone()).unwrap();
+        let recorded = serde_json::to_value(&p).unwrap();
+        for field in ["unix_calls", "mach_calls"] {
+            assert_eq!(recorded.get(field), json.get(field));
+        }
         let mut s = Snapshot::new(clock::now());
         s.generation = generation;
         s.processes = Value(ProcessTable::new(vec![p]));
@@ -106,4 +110,82 @@ fn compact_spanish_cpu_properties_keep_their_values_inside_the_panel() {
         assert!(r.x + r.width <= 800., "{id} {r:?}");
         assert_eq!(h.property(id, "ellipsis_active"), "false");
     }
+    h.click("property-unix-toggle");
+    assert_eq!(
+        h.tooltip("property-mach-toggle").as_deref(),
+        Some("Ver tiempo de CPU del usuario y del núcleo")
+    );
+    for id in ["property-unix-calls", "property-mach-calls"] {
+        assert_eq!(h.property(id, "ellipsis_active"), "false");
+    }
+    if let Some(path) = std::env::var_os("TASKMANAGER_CALLS_PREVIEW") {
+        let mut fb = agg_gui::Framebuffer::new(800, 600);
+        h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+        std::fs::write(
+            path,
+            agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 800, 600).unwrap(),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn system_call_totals_follow_the_task_and_preserve_missing_recorded_values() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _time = clock::scoped_virtual(None);
+    let key = ProcessKey::new(71, 824);
+    let state = AppState::new();
+    state.start_native(Default::default());
+    state.set_page(taskmanager_core::Page::Processes);
+    state.edit_settings(|p| p.motion = Motion::Fps60);
+    let mut json = serde_json::to_value(ProcessRow::new(key, "Studio")).unwrap();
+    assert!(json.get("unix_calls").is_none() && json.get("mach_calls").is_none());
+    json["cpu_split"] =
+        serde_json::json!({"user":Duration::from_secs(2),"kernel":Duration::from_secs(1)});
+    let push = |json: &serde_json::Value, generation| {
+        let p: ProcessRow = serde_json::from_value(json.clone()).unwrap();
+        let recorded = serde_json::to_value(&p).unwrap();
+        for field in ["unix_calls", "mach_calls"] {
+            assert_eq!(recorded.get(field), json.get(field));
+        }
+        let mut s = Snapshot::new(clock::now());
+        s.generation = generation;
+        s.processes = Value(ProcessTable::new(vec![p]));
+        state.ingest(s.into());
+    };
+    push(&json, 1);
+    state.show_process(key);
+    let mut h = Harness::with_state(state.clone());
+    h.click("process-properties");
+    let wait = |ms| clock::advance(Duration::from_millis(ms));
+    wait(300);
+    h.frame();
+    assert!(!h.visible("property-unix-toggle"));
+    let height = h.rect("process-table").height;
+    json["unix_calls"] = serde_json::to_value(Value(4567u32)).unwrap();
+    json["mach_calls"] = serde_json::to_value(Value(0u32)).unwrap();
+    push(&json, 2);
+    h.frame();
+    assert!(h.visible("property-unix-toggle"));
+    h.click("property-unix-toggle");
+    wait(70);
+    h.frame();
+    assert!(h.visible("property-user-time"));
+    h.click("property-mach-toggle");
+    wait(100);
+    h.frame();
+    assert_eq!(h.label_text("property-user-time"), "2 s");
+    h.click("property-mach-toggle");
+    wait(230);
+    h.frame();
+    assert_eq!(h.label_text("property-unix-calls"), "4 567");
+    assert_eq!(h.label_text("property-mach-calls"), "0");
+    assert_eq!(h.rect("process-table").height, height);
+    json.as_object_mut().unwrap().remove("mach_calls");
+    push(&json, 3);
+    h.frame();
+    assert_eq!(h.label_text("property-mach-calls"), "Unavailable");
+    state.edit_settings(|p| p.motion = Motion::Off);
+    h.click("property-unix-toggle");
+    assert_eq!(h.label_text("property-kernel-time"), "1 s");
 }

@@ -141,6 +141,11 @@ pub struct ProcessRow {
     /// Absent for older recordings and total-only providers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cpu_split: Option<CpuSplit>,
+    /// Lifetime Unix and Mach system calls. Either signed OS counter may overflow.
+    #[serde(default, skip_serializing_if = "Reading::is_unavailable")]
+    pub unix_calls: Reading<u32>,
+    #[serde(default, skip_serializing_if = "Reading::is_unavailable")]
+    pub mach_calls: Reading<u32>,
     /// Start time, Unix milliseconds.
     pub started_unix_ms: Reading<u64>,
     /// Elapsed wall time at capture, in whole seconds. Older recordings omit it.

@@ -55,6 +55,10 @@ impl Details {
             .borrow()
             .as_ref()
             .and_then(Transition::deadline)
+            .into_iter()
+            .chain(self.browser.calls.deadline())
+            .chain(self.browser.subset.deadline())
+            .min()
     }
 }
 
@@ -124,6 +128,7 @@ pub(super) fn details(browser: &Rc<Browser>, fonts: &Fonts) -> View {
                 key.context.advance(mode),
                 key.ranking.advance(mode),
                 key.subset.advance(mode),
+                key.calls.advance(mode),
                 key.properties.height.get() > 0.,
             )
         }),
@@ -254,7 +259,27 @@ pub(super) fn append(
             ),
         ),
     ];
-    let columns = if let Some(times) = p.cpu_split {
+    let can_switch = p.cpu_split.is_some() && (p.unix_calls.is_value() || p.mach_calls.is_value());
+    let columns = if can_switch && b.calls.shown.get() {
+        let count = |n| display(n, |v: u32| format_count(v.into()));
+        values.insert(
+            4,
+            (
+                "Unix system calls since launch",
+                "unix-calls",
+                count(p.unix_calls),
+            ),
+        );
+        values.insert(
+            9,
+            (
+                "Mach system calls since launch",
+                "mach-calls",
+                count(p.mach_calls),
+            ),
+        );
+        5
+    } else if let Some(times) = p.cpu_split {
         values.insert(4, ("User time", "user-time", cpu_duration(times.user)));
         values.insert(
             9,
@@ -337,6 +362,8 @@ pub(super) fn append(
             };
             // Keep headings short enough for six cells in a compact panel.
             let caption = match *id {
+                "unix-calls" => "Unix calls",
+                "mach-calls" => "Mach calls",
                 "user-time" => "User CPU",
                 "kernel-time" => "Kernel CPU",
                 "fault-rate" => subset.map_or("Faults/sec", |d| faults::short_rate(d.kind)),
@@ -345,17 +372,43 @@ pub(super) fn append(
                 "idle-wakeups" => "Idle/s",
                 _ => title,
             };
-            let mut heading = row().with_gap(4.).add(Box::new(
-                label(f, f.tr(caption), 11.5)
-                    .with_tooltip(f.tr(title))
-                    .with_color(ink.with_alpha(0.62)),
-            ));
-            if *id == "faults" && p.fault_detail.is_some() {
-                heading = heading.add(Box::new(
-                    label(f, crate::fonts::fa::EXCHANGE.to_string(), 11.)
-                        .with_color(current_visuals().accent),
-                ));
-            }
+            let pair = can_switch
+                && matches!(
+                    *id,
+                    "user-time" | "kernel-time" | "unix-calls" | "mach-calls"
+                );
+            let heading_text = |name: &str| -> View {
+                let text = Box::new(
+                    label(f, f.tr(name), 11.5)
+                        .with_tooltip(f.tr(title))
+                        .with_color(ink.with_alpha(0.62)),
+                );
+                if pair || (*id == "faults" && p.fault_detail.is_some()) {
+                    Box::new(
+                        row().with_gap(4.).add(text).add(Box::new(
+                            label(f, crate::fonts::fa::EXCHANGE.to_string(), 11.)
+                                .with_color(current_visuals().accent),
+                        )),
+                    )
+                } else {
+                    text
+                }
+            };
+            let short = match caption {
+                "Page faults" => Some("Faults"),
+                "Private memory" => Some("Private"),
+                "Wakeups/sec" => Some("Wake/s"),
+                _ => None,
+            };
+            let heading = row();
+            let mut heading = if let Some(short) = short {
+                heading.add_flex(
+                    ranking::caption(heading_text(caption), heading_text(short)),
+                    1.,
+                )
+            } else {
+                heading.add(heading_text(caption))
+            };
             let level = match *id {
                 "user-time" | "kernel-time" => {
                     let share = |row: &ProcessRow| {
@@ -413,6 +466,7 @@ pub(super) fn append(
                 (Some(detail), "faults" | "fault-rate") => {
                     faults::cell(b, f, detail.kind, id, cell)
                 }
+                _ if pair => call_toggle(b, f, id, cell),
                 _ => cell,
             };
             line = line.add_flex(
@@ -436,4 +490,31 @@ pub(super) fn append(
         body = body.add(performance::fixed(42., Box::new(fade)));
     }
     body
+}
+
+/// Both cells change together, without changing the height of the drawer.
+fn call_toggle(b: &Rc<Browser>, f: &Fonts, id: &str, child: View) -> View {
+    let owner = b.clone();
+    let faded = agg_gui::widgets::Opacity::from_fn(move || owner.calls.level().abs(), child)
+        .with_h_anchor(HAnchor::STRETCH);
+    let click = b.clone();
+    Box::new(
+        Clickable::new(Box::new(faded))
+            .with_v_anchor(VAnchor::STRETCH)
+            .with_h_anchor(HAnchor::STRETCH)
+            .with_name(if matches!(id, "user-time" | "unix-calls") {
+                "property-unix-toggle"
+            } else {
+                "property-mach-toggle"
+            })
+            .with_tooltip(f.tr(if b.calls.shown.get() {
+                "Show user and kernel CPU time"
+            } else {
+                "Show Unix and Mach system calls"
+            }))
+            .on_click(move || {
+                click.calls.toggle(click.state.settings().motion);
+                click.change();
+            }),
+    )
 }

@@ -199,6 +199,9 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   total. Hover over a time for the full duration in seconds, or over the
   Processor total for the breakdown without opening Properties. Older
   recordings retain the original total alone.
+  On macOS and in the demo, click either CPU time in Properties to see
+  lifetime Unix and Mach system-call counts. Click either counter to
+  return to CPU time. The switch appears when the sample includes calls.
   On macOS, readable processes report current and lifetime peak
   physical footprint together. Linux and Windows show peak resident memory
   and page faults when readable. Windows private memory is private commit.

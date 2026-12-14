@@ -758,6 +758,8 @@ mod services;
 mod startup;
 #[cfg(any(target_os = "macos", windows))]
 mod storage;
+#[cfg(target_os = "macos")]
+mod system_calls;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub(super) mod ui;
 

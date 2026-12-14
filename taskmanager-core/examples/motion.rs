@@ -42,7 +42,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let wakeups = scene == "wakeups";
     let faults = scene == "faults";
     let switches = scene == "switches";
-    let properties = scene == "properties";
+    let calls = scene == "calls";
+    let properties = scene == "properties" || calls;
     let row_selection = matches!(scene, "startup-selection" | "service-selection");
     let startup_filters = matches!(scene, "startup-filters" | "packaged");
     let startup = scene == "startup" || scene == "startup-selection" || startup_filters;
@@ -110,7 +111,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let previews = previews::STEPS;
     // Warm both rows before capturing the loop so the selection and dials wrap smoothly.
-    let loop_start = if startup_filters || benchmarks { 2 } else { 0 };
+    let loop_start = if startup_filters || benchmarks {
+        2
+    } else if calls {
+        1
+    } else {
+        0
+    };
     let cpu_views = ["cpu-classes", "cpu-mode", "cpu-overall"];
     let loop_ticks = if pages {
         Page::ALL.len()
@@ -544,6 +551,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 navigation::ranking_button(wakeups, tick)
             } else if switches {
                 "rank-context-toggle"
+            } else if calls && tick > 0 {
+                ["property-mach-toggle", "property-unix-toggle"][tick % 2]
             } else if properties {
                 "process-properties"
             } else if links {

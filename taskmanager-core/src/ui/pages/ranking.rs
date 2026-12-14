@@ -24,6 +24,10 @@ impl Switch {
         }
     }
 
+    pub(super) fn deadline(&self) -> Option<web_time::Instant> {
+        self.fade.borrow().as_ref().and_then(Transition::deadline)
+    }
+
     pub(super) fn level(&self) -> f64 {
         let sign = if self.alternate.get() { 1. } else { -1. };
         sign * self.fade.borrow_mut().as_mut().map_or(1., Transition::tick)

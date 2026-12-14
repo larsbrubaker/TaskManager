@@ -157,7 +157,7 @@ Process Properties displays sampled uptime, including during replay. User CPU an
 traces without elapsed time show an unavailable value. Energy, GPU and NPU
 meters and visible CPU and memory cell fills animate from the previous
 reading for the same process key, even after sorting. On macOS,
-libproc supplies architecture, threads, priority, context switches, page faults, current and
+libproc supplies architecture, threads, priority, Unix and Mach system calls, context switches, page faults, current and
 peak footprint and disk totals for readable tasks. A final task identity
 check discards these measurements if the PID has changed owners.
 
@@ -168,7 +168,7 @@ on a limited-query handle precedes reading architecture, current and peak
 working set, private commit, page faults and I/O totals. Windows cross-compiles.
 On Ubuntu 24.04 ARM, `linux_process_times_reach_properties` checked both 100 Hz counters against getrusage and verified the exact Properties tooltips. Run
 `cargo test -p taskmanager-native native_process_properties` on each OS.
-Properties slides open in 210 ms. Each row fades in as the panel makes room, and reversing starts at the current height. Animation Off changes the layout immediately. The display font applies to process details. Hover over private memory
+Properties slides open in 210 ms. On macOS and the demo, either CPU time switches both cells to lifetime Unix and Mach calls with a reversible 210 ms fade. Each signed counter is checked separately. Older captures keep their original display. Use `--calls --animation` in the motion example. Each row fades in as the panel makes room, and reversing starts at the current height. Animation Off changes the layout immediately. The display font applies to process details. Hover over private memory
 or I/O totals for the exact byte count. Use `--properties --mono --animation`
 in the motion example to preview the panel with Cascadia Code.
 

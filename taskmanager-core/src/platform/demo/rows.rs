@@ -162,6 +162,9 @@ pub fn sample_rows(
                 + (a.disk_read_bps + a.disk_write_bps) / 65_536.
                 + a.net_rx_bps / 16_384.)
                 * dt;
+            // Model Unix I/O and Mach messaging as distinct sources of work.
+            p.unix_calls += (a.cpu_pct * 31. + (a.disk_read_bps + a.disk_write_bps) / 16384.) * dt;
+            p.mach_calls += (a.cpu_pct * 12. + a.gpu_pct * 9.) * dt;
             // The simulated workload includes timer and network-driven wakeups.
             let interrupts =
                 (a.cpu_pct * 8. + a.net_rx_bps / 30_000. + a.net_tx_bps / 50_000.) * dt;
@@ -205,6 +208,8 @@ pub fn sample_rows(
                 net_tx_bps: reading(open && rates, a.net_tx_bps),
                 energy_score: Reading::Unavailable,
                 cpu_time: reading(open, cpu_time),
+                unix_calls: reading(open, p.unix_calls as u32),
+                mach_calls: reading(open, p.mach_calls as u32),
                 cpu_split: open.then_some(crate::process::CpuSplit {
                     user: cpu_time - kernel,
                     kernel,
