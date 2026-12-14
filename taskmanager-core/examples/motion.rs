@@ -474,6 +474,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             || drivers
             || connections
             || settings
+            || desktop
             || floating
         {
             use agg_gui::{widget::find_widget_screen_rect, Modifiers, MouseButton};
@@ -525,6 +526,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 } else {
                     "connections-filter-0"
                 }
+            } else if desktop {
+                "pref-tray"
             } else if sidebar {
                 "sidebar-toggle"
             } else if floating {
@@ -565,9 +568,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             app.on_mouse_move(x, y);
             app.on_mouse_down(x, y, MouseButton::Left, Modifiers::default());
             app.on_mouse_up(x, y, MouseButton::Left, Modifiers::default());
-            if matches!(id, "preview-device" | "preview-disk-metric") {
+            if matches!(id, "preview-device" | "preview-disk-metric" | "pref-tray") {
                 app.layout(Size::new(1100., 700.));
-                let steps: i32 = previews[tick].1;
+                let steps: i32 = if desktop {
+                    [-6, 6][tick % 2]
+                } else {
+                    previews[tick].1
+                };
                 for _ in 0..steps.unsigned_abs() {
                     let key = if steps > 0 {
                         agg_gui::Key::ArrowDown

@@ -159,3 +159,57 @@ fn gpu_icon_uses_the_busiest_valid_live_adapter_even_during_replay() {
     assert_eq!(h.label_text("desktop-gpu"), "—");
     assert!(state.replaying());
 }
+
+#[test]
+fn changing_meter_channels_moves_from_the_visible_layout_even_on_reversal() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_native(Default::default());
+    state.enable_desktop(None);
+    state.edit_settings(|p| {
+        p.motion = Motion::Fps60;
+        p.tray = MeterIcon::Cpu;
+    });
+    state.set_page(Page::Settings);
+    let mut snapshot = Snapshot::new(clock::now());
+    snapshot.generation = 1;
+    snapshot.cpu.total_pct = Reading::Value(75.);
+    snapshot.memory.used = Reading::Value(30);
+    snapshot.memory.total = Reading::Value(100);
+    state.ingest(snapshot.into());
+    let mut h = Harness::with_state(state.clone());
+    h.size = Size::new(1100., 700.);
+    h.frame();
+    h.click("jump-desktop");
+    let wait = |ms| clock::advance(Duration::from_millis(ms));
+    wait(500);
+    let single = pixels(&mut h);
+    let select = |mode| state.edit_settings(|p| p.tray = mode);
+    select(MeterIcon::All);
+    assert!(pixels(&mut h) == single, "channel change snapped");
+    assert_eq!(
+        h.tooltip("pref-tray-preview").as_deref(),
+        Some("TaskManager · CPU 75% · GPU — · Memory 30%")
+    );
+    wait(95);
+    let halfway = pixels(&mut h);
+    assert!(halfway != single);
+    select(MeterIcon::Cpu);
+    assert!(pixels(&mut h) == halfway, "reversal snapped");
+    wait(250);
+    assert!(pixels(&mut h) == single);
+    select(MeterIcon::All);
+    h.frame();
+    wait(250);
+    let all = pixels(&mut h);
+    assert!(all != halfway && all != single);
+    select(MeterIcon::Cpu);
+    h.frame();
+    wait(60);
+    assert!(pixels(&mut h) != single);
+    state.edit_settings(|p| p.motion = Motion::Off);
+    assert!(pixels(&mut h) == single);
+    select(MeterIcon::All);
+    assert!(pixels(&mut h) == all);
+}

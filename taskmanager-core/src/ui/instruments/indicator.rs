@@ -86,7 +86,7 @@ impl Readings {
     /// Straight-alpha RGBA, top row first. A dash means no sample. An empty
     /// track is a measured zero. Green is CPU, blue is GPU and magenta is memory.
     pub fn pixels(self, mode: MeterIcon, size: u32) -> Vec<u8> {
-        render(mode, size, self.levels())
+        render(layout(mode), size, self.levels())
     }
 
     pub(in crate::ui) fn levels(self) -> [Option<f32>; 3] {
@@ -94,11 +94,39 @@ impl Readings {
     }
 }
 
-pub(in crate::ui) fn render(
-    mode: MeterIcon,
-    size: u32,
-    [cpu, gpu, memory]: [Option<f32>; 3],
-) -> Vec<u8> {
+/// Left edge and width for CPU, GPU and memory in the 44-unit icon.
+/// Absent channels collapse beside their neighbours so the tracks stay
+/// ordered and never cross as a second or third channel slides into view.
+pub(in crate::ui) type Layout = [(f64, f64); 3];
+const ORDER: [Channel; 3] = [Channel::Cpu, Channel::Gpu, Channel::Memory];
+
+pub(in crate::ui) fn layout(mode: MeterIcon) -> Layout {
+    let channels = mode.channels();
+    let (left, width, pitch) = match channels.len() {
+        1 => (7., 30., 0.),
+        2 => (6., 14., 18.),
+        _ => (5., 10., 12.),
+    };
+    let mut index = 0;
+    ORDER.map(|channel| {
+        if channels.contains(&channel) {
+            let x = left + index as f64 * pitch;
+            index += 1;
+            (x, width)
+        } else {
+            let x = if index == 0 {
+                5.
+            } else if index == channels.len() {
+                39.
+            } else {
+                22.
+            };
+            (x, 0.)
+        }
+    })
+}
+
+pub(in crate::ui) fn render(tracks: Layout, size: u32, levels: [Option<f32>; 3]) -> Vec<u8> {
     let mut fb = Framebuffer::new(size, size);
     let mut ctx = GfxCtx::new(&mut fb);
     let scale = f64::from(size) / 44.;
@@ -108,10 +136,14 @@ pub(in crate::ui) fn render(
         ctx.set_fill_color(color);
         ctx.fill();
     };
-    if mode != MeterIcon::Off {
+    if tracks.iter().any(|&(_, width)| width > 0.) {
         cell(1., 1., 42., 42., 9., Color::rgb(0.075, 0.085, 0.12));
         let palette = ChannelPalette::dark();
-        let mut meter = |x, w, v: Option<f32>, channel| {
+        for ((x, w), (v, channel)) in tracks.into_iter().zip(levels.into_iter().zip(ORDER)) {
+            if w <= 0. {
+                continue;
+            }
+            let radius = (w * 0.5).min(1.);
             let color = palette.color(channel);
             if let Some(v) = v {
                 for i in 0..7 {
@@ -122,28 +154,13 @@ pub(in crate::ui) fn render(
                         5. + 5. * i as f64,
                         w,
                         4.,
-                        1.,
+                        radius,
                         Color::rgb(0.25, 0.26, 0.30).lerp(color, fill),
                     );
                 }
             } else {
-                cell(x, 20., w, 4., 1., Color::rgb(0.8, 0.8, 0.82));
+                cell(x, 20., w, 4., radius, Color::rgb(0.8, 0.8, 0.82));
             }
-        };
-        let channels = mode.channels();
-        let (left, width, pitch) = match channels.len() {
-            1 => (7., 30., 0.),
-            2 => (6., 14., 18.),
-            _ => (5., 10., 12.),
-        };
-        for (i, &channel) in channels.iter().enumerate() {
-            let level = match channel {
-                Channel::Cpu => cpu,
-                Channel::Gpu => gpu,
-                Channel::Memory => memory,
-                _ => continue,
-            };
-            meter(left + i as f64 * pitch, width, level, channel);
         }
     }
     let mut pixels = fb.pixels_flipped();

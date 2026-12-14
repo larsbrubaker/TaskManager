@@ -2,13 +2,15 @@
 //! during interpolation. The native icon always receives the measured value.
 use super::*;
 use crate::ui::instruments::{
-    indicator::{render, Readings},
+    indicator::{layout, render, Layout, Readings},
     transition::Transition,
 };
 
 #[derive(Default)]
 struct Frames {
     mode: MeterIcon,
+    tracks: Layout,
+    resize: Option<(Layout, Transition)>,
     target: Readings,
     shown: [Option<f32>; 3],
     movement: [Option<Transition>; 3],
@@ -18,9 +20,34 @@ impl Frames {
     fn advance(&mut self, next: Readings, mode: MeterIcon, motion: Motion) -> Option<Vec<u8>> {
         let previous = self.shown;
         let changed = mode != self.mode;
+        let before = self.tracks;
+        let destination = layout(mode);
+        if motion == Motion::Off || mode == MeterIcon::Off {
+            self.resize = None;
+        } else if changed && self.mode != MeterIcon::Off {
+            self.resize = Some((before, Transition::drawer(0., 1., motion)));
+        }
+        self.tracks = destination;
+        if let Some((from, slide)) = &mut self.resize {
+            let t = slide.tick();
+            if slide.is_animating() {
+                for ((x, w), &(left, width)) in self.tracks.iter_mut().zip(from.iter()) {
+                    *x = left + (*x - left) * t;
+                    *w = width + (*w - width) * t;
+                }
+            } else {
+                self.resize = None;
+            }
+        }
         let old = self.target.levels();
         for (i, to) in next.levels().into_iter().enumerate() {
-            if changed || motion == Motion::Off || to.is_none() {
+            // Hold the last visible reading as its track shrinks. An unavailable
+            // reading on a selected channel still becomes a dash immediately.
+            if destination[i].1 == 0. && self.tracks[i].1 > 0. {
+                self.movement[i] = None;
+                continue;
+            }
+            if motion == Motion::Off || to.is_none() || before[i].1 == 0. {
                 self.movement[i] = None;
             } else if old[i] != to {
                 self.movement[i] = previous[i]
@@ -34,8 +61,8 @@ impl Frames {
         }
         self.target = next;
         self.mode = mode;
-        (mode != MeterIcon::Off && (changed || previous != self.shown))
-            .then(|| render(mode, 56, self.shown))
+        (mode != MeterIcon::Off && (before != self.tracks || previous != self.shown))
+            .then(|| render(self.tracks, 56, self.shown))
     }
 }
 
