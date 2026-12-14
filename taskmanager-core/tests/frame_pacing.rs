@@ -135,15 +135,16 @@ fn sidebar_reveals_at_the_selected_rate_without_polling_or_losing_settings() {
     }
 }
 
+fn panel(w: &dyn agg_gui::Widget) -> Option<&dyn agg_gui::Widget> {
+    if w.type_name() == "SettingsNavigation" {
+        Some(w)
+    } else {
+        w.children().iter().find_map(|c| panel(c.as_ref()))
+    }
+}
+
 #[test]
 fn settings_reports_section_deadlines_even_when_the_preview_is_idle() {
-    fn panel(w: &dyn agg_gui::Widget) -> Option<&dyn agg_gui::Widget> {
-        if w.type_name() == "SettingsNavigation" {
-            Some(w)
-        } else {
-            w.children().iter().find_map(|c| panel(c.as_ref()))
-        }
-    }
     let _time = clock::scoped_virtual(None);
     for mode in [Motion::Fps30, Motion::Fps60, Motion::Fps120, Motion::Off] {
         ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
@@ -172,5 +173,52 @@ fn settings_reports_section_deadlines_even_when_the_preview_is_idle() {
             assert!(frames <= 46);
         }
         assert_eq!(frames > 0, mode != Motion::Off, "{mode:?}");
+    }
+}
+
+#[test]
+fn settings_device_fade_wakes_the_panel_without_samples_or_tab_changes() {
+    let _time = clock::scoped_virtual(None);
+    for mode in [Motion::Fps30, Motion::Fps60, Motion::Fps120, Motion::Off] {
+        ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+        let state = AppState::new();
+        state.edit_settings(|s| s.motion = mode);
+        state.start_demo();
+        state.set_page(Page::Settings);
+        let mut h = Harness::with_state(state);
+        h.frame();
+        h.click("jump-graphs");
+        clock::advance(Duration::from_secs(1));
+        h.frame();
+        h.click("preview-network");
+        clock::advance(Duration::from_secs(2));
+        h.frame();
+        let old = h.tooltip("settings-receive").unwrap();
+        h.click("preview-device");
+        h.app
+            .on_key_down(agg_gui::Key::ArrowDown, Default::default());
+        h.app.on_key_down(agg_gui::Key::Enter, Default::default());
+        h.frame();
+        let start = clock::now();
+        let mut frames = 0;
+        while let Some(next) = panel(h.app.root()).unwrap().next_draw_deadline() {
+            assert!(!panel(h.app.root()).unwrap().needs_draw());
+            assert!(next > clock::now());
+            clock::advance(next - clock::now());
+            assert!(panel(h.app.root()).unwrap().needs_draw());
+            h.frame();
+            frames += 1;
+            assert!(frames <= 26);
+        }
+        assert_eq!(
+            frames,
+            (0.21 * f64::from(mode.fps())).ceil() as usize,
+            "{mode:?}"
+        );
+        assert_ne!(old, h.tooltip("settings-receive").unwrap());
+        assert_eq!(
+            clock::since(start),
+            Duration::from_millis(if mode == Motion::Off { 0 } else { 210 })
+        );
     }
 }

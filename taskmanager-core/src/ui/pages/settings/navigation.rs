@@ -277,13 +277,12 @@ impl Position {
     }
 }
 impl Panel {
-    fn slide_deadline(&self) -> Option<web_time::Instant> {
-        self.navigation
-            .0
-            .borrow()
-            .slide
-            .as_ref()
-            .and_then(Transition::deadline)
+    fn motion_deadline(&self) -> Option<web_time::Instant> {
+        // A device change fades the preview without moving the section
+        // or resource tabs. Keep the panel live even between samples.
+        let position = self.navigation.0.borrow();
+        let scroll = position.slide.as_ref().and_then(Transition::deadline);
+        scroll.into_iter().chain(position.preview.deadline()).min()
     }
 
     fn buttons(&mut self, icons: bool) {
@@ -355,12 +354,12 @@ impl Widget for Panel {
         VAnchor::STRETCH
     }
     fn needs_draw(&self) -> bool {
-        self.slide_deadline()
+        self.motion_deadline()
             .is_some_and(|t| agg_gui::clock::now() >= t)
             || self.children.iter().any(|c| c.needs_draw())
     }
     fn next_draw_deadline(&self) -> Option<web_time::Instant> {
-        crate::ui::instruments::transition::earliest_frame(self.slide_deadline(), &self.children)
+        crate::ui::instruments::transition::earliest_frame(self.motion_deadline(), &self.children)
     }
     fn layout(&mut self, size: Size) -> Size {
         let height = (size.height - HEIGHT).max(0.);
