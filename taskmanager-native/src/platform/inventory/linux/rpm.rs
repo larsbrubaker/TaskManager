@@ -54,9 +54,10 @@ fn query_owners(
     mut cmd: std::process::Command,
     batch: &[String],
 ) -> std::io::Result<std::process::Output> {
+    // RPM v6 stores 64-bit sizes. Older packages may only carry SIZE.
     const FIELDS: &str = concat!(
         r"%{NAME}\t%|EPOCH?{%{EPOCH}:}:{}|%{VERSION}-%{RELEASE}\t",
-        r"%{ARCH}\t%{SIZE}\t%{VENDOR}[\t%{FILENAMES}]\n"
+        r"%{ARCH}\t%|LONGSIZE?{%{LONGSIZE}}:{%{SIZE}}|\t%{VENDOR}[\t%{FILENAMES}]\n"
     );
     cmd.env("LC_ALL", "C")
         .args(["-qf", "--queryformat", FIELDS, "--"])
