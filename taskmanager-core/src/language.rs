@@ -65,18 +65,18 @@ impl Language {
             "Light" => "Claro",
             "Dark" => "Oscuro",
             "Temperature" => "Temperatura",
-            "Use this unit for current readings and sensor ranges." => {
-                "Usa esta unidad en las lecturas y los rangos de los sensores."
+            "Applies to readings and sensor ranges." => {
+                "Se aplica a las lecturas y rangos de los sensores."
             }
             "Display font" => "Fuente de los indicadores",
             "Choose the typeface for instrument readings." => {
                 "Elige la tipografía de las lecturas."
             }
-            "Reduced motion is on. Charts update with each sample." => "Movimiento reducido. Los gráficos se actualizan con cada muestra.",
-            "Animations run at 60 fps until the system requests reduced motion." => "60 fps hasta que el sistema solicite reducir el movimiento.",
+            "Reduced motion is on. One update per sample." => "Movimiento reducido. Una actualización por muestra.",
+            "60 fps unless the system reduces motion." => "60 fps salvo si el sistema reduce el movimiento.",
             "Animation rate" => "Frecuencia de animación",
-            "Turn off motion to redraw instruments only when readings change." => {
-                "Desactiva la animación para actualizar solo al cambiar los datos."
+            "Turn off animation to update only on changes." => {
+                "Sin animación, solo se muestran los cambios."
             }
             "Off" => "Desactivado",
             "Graphs" => "Gráficos",

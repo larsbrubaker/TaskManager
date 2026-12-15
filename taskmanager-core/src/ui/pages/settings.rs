@@ -101,11 +101,11 @@ fn motion_hint(state: &AppState, f: &Fonts) -> View {
             move || {
                 let p = state.settings();
                 let hint = if !p.follow_system_motion {
-                    "Turn off motion to redraw instruments only when readings change."
+                    "Turn off animation to update only on changes."
                 } else if p.motion == Motion::Off {
-                    "Reduced motion is on. Charts update with each sample."
+                    "Reduced motion is on. One update per sample."
                 } else {
-                    "Animations run at 60 fps until the system requests reduced motion."
+                    "60 fps unless the system reduces motion."
                 };
                 Box::new(option_hint(&fonts, hint).with_name("motion-hint"))
             },
@@ -205,7 +205,7 @@ fn content(s: &AppState, f: &Fonts, floating: bool, navigation: Navigation) -> V
             option(
                 f,
                 "Temperature",
-                "Use this unit for current readings and sensor ranges.",
+                "Applies to readings and sensor ranges.",
                 controls.menu(
                     f,
                     "pref-temperature",

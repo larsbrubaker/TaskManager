@@ -290,3 +290,134 @@ fn sidebar_tooltip_stays_with_the_button_after_it_moves() {
         Some(SIDEBAR_SHOW_TIP)
     );
 }
+
+fn unclipped(h: &Harness, id: &str) -> String {
+    let label = agg_gui::widget::find_widget_by_id(h.app.root(), id)
+        .unwrap()
+        .as_any()
+        .unwrap()
+        .downcast_ref::<agg_gui::Label>()
+        .unwrap();
+    assert_eq!(
+        label.shown_text(),
+        label.text_str(),
+        "{id} clipped at {:?}",
+        h.size
+    );
+    label.text_str().to_string()
+}
+
+fn status_line(h: &Harness) -> String {
+    assert_eq!(h.tooltip(STATUS_TEXT_ID).unwrap(), h.state.status().text);
+    unclipped(h, STATUS_TEXT_ID)
+}
+
+#[test]
+fn status_line_fits_while_recording_and_recovers_on_resize_without_a_sample() {
+    use agg_gui::{clock, ui_thread, Size};
+    use std::time::Duration;
+    use taskmanager_core::language::Language;
+    let _time = clock::scoped_virtual(None);
+    for language in [Language::English, Language::Spanish] {
+        ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+        let state = AppState::new();
+        state.start_interactive_demo();
+        state.set_page(Page::Settings);
+        state.edit_settings(|p| p.language = language);
+        let mut h = Harness::with_state(state.clone());
+        let full = state.status().text;
+        assert_eq!(status_line(&h), full);
+        h.size = Size::new(800., 600.);
+        h.frame();
+        unclipped(&h, "motion-hint");
+        let compact = status_line(&h);
+        assert!(compact.contains("192.168.1.42") && compact.contains("proces"));
+        assert!(compact.ends_with("#61"), "{compact}");
+        let button = h.rect("status-record");
+        assert!(h.rect(STATUS_TEXT_ID).x + h.rect(STATUS_TEXT_ID).width < button.x);
+        h.click(SIDEBAR_TOGGLE_ID);
+        for _ in 0..16 {
+            clock::advance(Duration::from_millis(16));
+            h.frame();
+            status_line(&h);
+        }
+        assert_eq!(status_line(&h), full);
+        h.click(SIDEBAR_TOGGLE_ID);
+        clock::advance(Duration::from_millis(300));
+        h.frame();
+        assert_eq!(status_line(&h), compact);
+        assert_eq!(h.rect("status-record"), button);
+        h.click("status-record");
+        // Finish the first sampling interval after both sidebar slides.
+        clock::advance(Duration::from_millis(1000 - 16 * 16 - 300));
+        state.tick_demo();
+        h.frame();
+        let recorded = status_line(&h);
+        assert!(
+            recorded.contains("192.168.1.42") && recorded.ends_with("#62"),
+            "{recorded}"
+        );
+        assert_eq!(h.label_text("status-time"), "00:00:01.00");
+        if let Some(dir) = std::env::var_os("TASKMANAGER_FOOTER_PREVIEW") {
+            let mut fb = agg_gui::Framebuffer::new(800, 600);
+            h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+            std::fs::write(
+                std::path::Path::new(&dir).join(format!("footer-{language:?}.png")),
+                agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 800, 600).unwrap(),
+            )
+            .unwrap();
+        }
+        h.click("status-stop");
+        assert!(state.replaying());
+        h.mark("status-scrub");
+        h.size.width = 1100.;
+        h.frame();
+        assert!(h.is_marked("status-scrub"));
+        h.click("status-live");
+        assert_eq!(status_line(&h), state.status().text);
+    }
+}
+
+#[test]
+fn status_line_preserves_warning_count_and_generation_with_a_long_address() {
+    use taskmanager_core::{MachineInfo, ProviderHealth, Reading, Snapshot};
+    agg_gui::ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _time = agg_gui::clock::scoped_virtual(None);
+    let state = AppState::new();
+    let ip = "2001:0db8:1234:5678:abcd:ffff:0000:0123";
+    state.start_native(
+        MachineInfo {
+            primary_ip: Reading::Value(ip.into()),
+            ..Default::default()
+        }
+        .into(),
+    );
+    let mut sample = Snapshot::new(agg_gui::clock::now());
+    sample.generation = 1234567;
+    sample.process_count = Reading::Value(1024);
+    sample.health = ProviderHealth::Degraded("Disk counters unavailable".into());
+    state.ingest(sample.clone().into());
+    let mut h = Harness::with_state(state.clone());
+    h.size = agg_gui::Size::new(800., 600.);
+    h.frame();
+    let status = status_line(&h);
+    assert!(
+        status.contains("Disk counters unavailable") && status.ends_with("#1234567"),
+        "{status}"
+    );
+    assert!(status.contains("1024 processes"));
+    assert!(h.tooltip(STATUS_TEXT_ID).unwrap().contains(ip));
+    sample.generation += 1;
+    sample.health = ProviderHealth::Degraded("A detailed provider failure ".repeat(8));
+    state.ingest(sample.into());
+    h.frame();
+    let status = status_line(&h);
+    assert!(
+        status.contains("degraded") && status.ends_with("#1234568"),
+        "{status}"
+    );
+    assert!(status.contains("1024 processes"));
+    state.sampler_stopped();
+    h.frame();
+    assert_eq!(status_line(&h), "Sampling stopped");
+}

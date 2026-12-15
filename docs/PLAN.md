@@ -397,7 +397,7 @@ Reference: every `reference/app/*.png`.
 - **Status bar** (~36 pt tall, level with the sidebar footer): green dot + "Native providers healthy" (or which provider is degraded),
   process count, primary IP, sample **Generation N** (monotonic sample counter), and on
   the right the Flight Recorder transport: record (red LED), stop, live indicator and a
-  VFD time readout `00:00:00.00` while recording or replaying.
+  VFD time readout `00:00:00.00` while recording or replaying. Narrow layouts use #N and prioritize provider warnings over addresses. Hover for the full status.
 - Window: native title bar (traffic lights on macOS). Minimum 1100 x 700 pt; default
   1242 x 791 pt (the reference window). Window size and position remembered.
 

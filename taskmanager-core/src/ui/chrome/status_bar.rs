@@ -7,7 +7,7 @@
 //! with the whole row on a look change).
 
 use crate::ui::SecondaryButton as _;
-use std::sync::Arc;
+use agg_gui::{DrawCtx, Event, EventResult, Rect, Size};
 
 use agg_gui::theme::Visuals;
 use agg_gui::{
@@ -83,24 +83,19 @@ pub fn build(state: &AppState, fonts: &Fonts) -> Box<dyn Widget> {
             )
         })
     } else {
-        let compact = if rec {
-            state.recording_status(&status)
-        } else {
-            None
-        };
-        Box::new(
-            Label::new(
-                compact.as_deref().unwrap_or(&status.text),
-                Arc::clone(&fonts.ui),
-            )
+        let choices = state.status_choices(&status, rec);
+        let label = Label::new(&choices[0], fonts.ui.clone())
             .with_tooltip(status.text)
             .with_ellipsis_if_clipped(true)
             .with_font_size(STATUS_FONT_SIZE)
             .with_color(crate::theme::caption_color(&v))
             .with_v_anchor(VAnchor::CENTER)
-            .with_margin(Insets::from_sides(TEXT_GAP, 0.0, 0.0, 0.0))
-            .with_name(STATUS_TEXT_ID),
-        )
+            .with_name(STATUS_TEXT_ID);
+        Box::new(LiveText {
+            bounds: Rect::default(),
+            children: vec![Box::new(label)],
+            choices: choices.into_iter().map(|s| (s, None)).collect(),
+        })
     };
     let mut row = FlexRow::new()
         .with_gap(6.0)
@@ -243,4 +238,64 @@ pub fn build(state: &AppState, fonts: &Fonts) -> Box<dyn Widget> {
                     )),
             )),
     )
+}
+
+/// Measure alternatives once per sample with the actual label font. The sidebar
+/// can change the flex slot every frame without replacing the label or controls.
+struct LiveText {
+    bounds: Rect,
+    children: Vec<Box<dyn Widget>>,
+    choices: Vec<(String, Option<f64>)>,
+}
+
+impl Widget for LiveText {
+    fn type_name(&self) -> &'static str {
+        "LiveText"
+    }
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+    fn set_bounds(&mut self, bounds: Rect) {
+        self.bounds = bounds;
+    }
+    fn children(&self) -> &[Box<dyn Widget>] {
+        &self.children
+    }
+    fn children_mut(&mut self) -> &mut Vec<Box<dyn Widget>> {
+        &mut self.children
+    }
+    fn v_anchor(&self) -> VAnchor {
+        VAnchor::CENTER
+    }
+    fn layout(&mut self, available: Size) -> Size {
+        let width = (available.width.floor() - TEXT_GAP).max(0.);
+        let child = &mut self.children[0];
+        if let Some(label) = child.as_any_mut().and_then(|a| a.downcast_mut::<Label>()) {
+            let last = self.choices.len() - 1;
+            for (index, (text, measured)) in self.choices.iter_mut().enumerate() {
+                let need = measured.get_or_insert_with(|| {
+                    if label.text_str() != text {
+                        label.set_text(text.as_str());
+                    }
+                    label
+                        .layout(Size::new(f64::INFINITY, available.height))
+                        .width
+                        .ceil()
+                });
+                if *need <= width || index == last {
+                    if label.text_str() != text {
+                        label.set_text(text.as_str());
+                    }
+                    break;
+                }
+            }
+        }
+        let size = child.layout(Size::new(width, available.height));
+        child.set_bounds(Rect::new(TEXT_GAP, 0., width, size.height.round()));
+        Size::new(available.width, size.height)
+    }
+    fn paint(&mut self, _: &mut dyn DrawCtx) {}
+    fn on_event(&mut self, _: &Event) -> EventResult {
+        EventResult::Ignored
+    }
 }

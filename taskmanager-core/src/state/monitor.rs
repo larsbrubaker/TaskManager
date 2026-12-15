@@ -24,10 +24,10 @@ impl Monitor {
     }
 
     fn status(&self, language: crate::language::Language) -> StatusLine {
-        self.format_status(language, false)
+        self.parts(language).full()
     }
 
-    fn format_status(&self, language: crate::language::Language, compact: bool) -> StatusLine {
+    fn parts(&self, language: crate::language::Language) -> StatusParts<'_> {
         let spanish = language == crate::language::Language::Spanish;
         let state = self.state();
         let source = match self {
@@ -57,30 +57,88 @@ impl Monitor {
             .value()
             .map(|ip| format!("{separator}IP {ip}"))
             .unwrap_or_default();
-        let generation = if compact {
-            "#"
-        } else if spanish {
-            "Generación "
-        } else {
-            "Generation "
-        };
-        StatusLine {
+        StatusParts {
             level,
-            text: format!(
-                "{source} {health}{separator}{count}{ip}{separator}{generation}{}",
-                state.generation()
-            ),
+            source,
+            health,
+            count,
+            ip,
+            generation: state.generation(),
+            spanish,
         }
     }
 }
 
+struct StatusParts<'a> {
+    level: StatusLevel,
+    source: &'static str,
+    health: &'a str,
+    count: String,
+    ip: String,
+    generation: u64,
+    spanish: bool,
+}
+
+impl StatusParts<'_> {
+    fn full(&self) -> StatusLine {
+        let prefix = if self.spanish {
+            "Generación"
+        } else {
+            "Generation"
+        };
+        StatusLine {
+            level: self.level,
+            text: format!(
+                "{} {} · {}{} · {prefix} {}",
+                self.source, self.health, self.count, self.ip, self.generation
+            ),
+        }
+    }
+
+    fn compact(&self) -> Vec<String> {
+        let Self {
+            source,
+            health,
+            count,
+            ip,
+            generation,
+            ..
+        } = self;
+        let mut choices = vec![format!("{source} {health} · {count}{ip} · #{generation}")];
+        // Prefer the actual warning over the address, even if the source must go.
+        if self.level == StatusLevel::Degraded {
+            choices.push(format!("{source} {health} · {count} · #{generation}"));
+            choices.push(format!("{health} · {count} · #{generation}"));
+            let warning = if self.spanish {
+                "con fallos"
+            } else {
+                "degraded"
+            };
+            choices.push(format!("{source} {warning} · {count} · #{generation}"));
+        } else {
+            choices.push(format!("{source} OK · {count}{ip} · #{generation}"));
+            choices.push(format!("{source} · {count}{ip} · #{generation}"));
+            choices.push(format!("{source} OK · {count} · #{generation}"));
+        }
+        choices.dedup();
+        choices
+    }
+}
+
 impl AppState {
-    /// Leave space for the recording timer. Keep custom status messages intact.
-    pub(crate) fn recording_status(&self, current: &StatusLine) -> Option<String> {
-        let monitor = self.inner.monitor.borrow();
-        let monitor = monitor.as_ref()?;
-        let language = self.settings().language;
-        (monitor.status(language) == *current).then(|| monitor.format_status(language, true).text)
+    /// Custom messages such as a stopped sampler override the last sample.
+    pub(crate) fn status_choices(&self, current: &StatusLine, recording: bool) -> Vec<String> {
+        if let Some(monitor) = self.inner.monitor.borrow().as_ref() {
+            let parts = monitor.parts(self.settings().language);
+            if parts.full() == *current {
+                let mut choices = parts.compact();
+                if !recording {
+                    choices.insert(0, current.text.clone());
+                }
+                return choices;
+            }
+        }
+        vec![current.text.clone()]
     }
 
     pub(super) fn refresh_monitor_language(&self, old: crate::language::Language) {
