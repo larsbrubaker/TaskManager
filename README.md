@@ -258,7 +258,12 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   qualify. Task Manager rechecks the definition before changing the switch and
   verifies the result. It does not launch the program. For Registry, Startup
   folder and Other, choose **Windows Settings**. Registration alone does not
-  establish whether a program is enabled. The **MSIX / AppX** filter lists
+  establish whether a program is enabled. When Windows omits a whole
+  Startup folder from its desktop report, Task Manager lists shortcuts,
+  executables, batch files, web links and ClickOnce files in that folder.
+  It reads file names and paths without following links. Select a row to
+  see the full path and whether the folder is personal or shared.
+  The **MSIX / AppX** filter lists
   startup tasks declared by your packaged apps. Select a row for the package,
   application and task identifiers. Use **Windows Settings** to check its
   current state. An unreadable manifest leaves the other sources available.

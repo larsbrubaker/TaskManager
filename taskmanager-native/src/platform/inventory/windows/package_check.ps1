@@ -34,7 +34,7 @@ if (!$fixture) {
         $path = [Environment]::GetFolderPath($folder)
         if (!$path) { continue }
         foreach ($file in [IO.Directory]::EnumerateFiles($path)) {
-            if ([IO.Path]::GetExtension($file) -notin '.exe','.lnk','.bat','.cmd') { continue }
+            if ([IO.Path]::GetExtension($file) -notin '.exe','.lnk','.bat','.cmd','.appref-ms','.url','.website') { continue }
             if ([IO.File]::GetAttributes($file) -band ([IO.FileAttributes]::Hidden -bor [IO.FileAttributes]::System)) { continue }
             $desktop++
         }

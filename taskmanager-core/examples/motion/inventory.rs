@@ -34,8 +34,11 @@ impl taskmanager_core::PlatformServices for Packaged {
             return;
         }
         let mut report = windows_startup(concat!(
-            "Audio Console\tMorgan\tAudio.exe\tStartup\n",
-            "Calendar\tMorgan\tCalendar.exe\tStartup\n",
+            "Audio Console.lnk\tMorgan\tC:\\Users\\Morgan\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\Audio Console.lnk\tStartup\n",
+            "Calendar.url\t\tC:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\Calendar.url\tCommon Startup\n",
+            "Operations Dashboard.appref-ms\tMorgan\tC:\\Users\\Morgan\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\Operations Dashboard.appref-ms\tStartup\n",
+            "Team Portal.website\tMorgan\tC:\\Users\\Morgan\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\Team Portal.website\tStartup\n",
+            "Daily Report.cmd\t\tC:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\Daily Report.cmd\tCommon Startup\n",
             "Display Manager\tMorgan\tDisplay.exe\tHKCU\\Run\n",
             "Music\tMorgan\tMusic.exe\tHKCU\\Run\n",
             "Notes\tMorgan\tNotes.exe\tHKCU\\Run\n",

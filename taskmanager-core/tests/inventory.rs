@@ -782,3 +782,6 @@ mod policy;
 
 #[path = "inventory/batch.rs"]
 mod batch;
+
+#[path = "inventory/links.rs"]
+mod links;

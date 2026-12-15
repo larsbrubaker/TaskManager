@@ -57,21 +57,75 @@ pub(super) fn has_state(report: &Report, i: usize) -> bool {
 }
 #[derive(Clone, Copy)]
 enum Registration {
+    Web,
+    ClickOnce,
+    Shortcut,
+    Executable,
     Batch,
     Once,
     Policy,
 }
 
+// Use Windows path syntax even when replaying a report on another OS.
+// Match a single path, never a resolved target or a command's last argument.
+fn direct_path<'a>(name: &str, command: &'a str) -> Option<&'a str> {
+    let path = command.trim();
+    let path = if let Some(rest) = path.strip_prefix('"') {
+        rest.strip_suffix('"')?
+    } else {
+        // A bare program followed by a relative argument can otherwise
+        // look like a directory with a space in its name. Keep ambiguous
+        // commands under the general folder label.
+        if let Some((parent, _)) = path.rsplit_once('\\') {
+            if parent.split_inclusive(' ').any(|word| {
+                word.strip_suffix(' ')
+                    .and_then(|s| s.rsplit_once('.'))
+                    .is_some_and(|(_, ext)| {
+                        ["exe", "com", "cmd", "bat"]
+                            .iter()
+                            .any(|suffix| ext.eq_ignore_ascii_case(suffix))
+                    })
+            }) {
+                return None;
+            }
+        }
+        path
+    };
+    let tail = if let Some(unc) = path.strip_prefix(r"\\") {
+        unc
+    } else {
+        let (drive, tail) = path.split_once(r":\")?;
+        if drive.len() != 1 || !drive.as_bytes()[0].is_ascii_alphabetic() {
+            return None;
+        }
+        tail
+    };
+    if tail.contains(['"', ':']) || !tail.rsplit('\\').next()?.eq_ignore_ascii_case(name) {
+        return None;
+    }
+    Some(path)
+}
+
+fn direct_file(name: &str, command: &str) -> Option<Registration> {
+    direct_path(name, command)?;
+    let (_, ext) = name.rsplit_once('.')?;
+    [
+        ("url", Registration::Web),
+        ("website", Registration::Web),
+        ("appref-ms", Registration::ClickOnce),
+        ("lnk", Registration::Shortcut),
+        ("exe", Registration::Executable),
+        ("bat", Registration::Batch),
+        ("cmd", Registration::Batch),
+    ]
+    .into_iter()
+    .find_map(|(suffix, kind)| ext.eq_ignore_ascii_case(suffix).then_some(kind))
+}
+
 fn registration(report: &Report, i: usize) -> Option<Registration> {
     if source(report, i) == Some(StartupSource::Folder) {
-        // Only identify a direct file. A shortcut can resolve to a batch
-        // command, and an executable's final argument may be a script.
         let [name, _, command, _] = &report.rows[i];
-        let (_, extension) = name.rsplit_once('.')?;
-        let file = command.trim_matches('"').rsplit('\\').next()?;
-        return (file.eq_ignore_ascii_case(name)
-            && (extension.eq_ignore_ascii_case("cmd") || extension.eq_ignore_ascii_case("bat")))
-        .then_some(Registration::Batch);
+        return direct_file(name, command);
     }
     if source(report, i) != Some(StartupSource::Registry) {
         return None;
@@ -97,6 +151,10 @@ pub(super) fn search(report: &Report, i: usize, language: Language, query: &str)
 
 pub(super) fn status(report: &Report, i: usize) -> &'static str {
     match registration(report, i) {
+        Some(Registration::Web) => return "Web link",
+        Some(Registration::ClickOnce) => return "ClickOnce",
+        Some(Registration::Shortcut) => return "Shortcut",
+        Some(Registration::Executable) => return "Executable",
         Some(Registration::Batch) => return "Batch file",
         Some(Registration::Once) => return "Run once",
         Some(Registration::Policy) => return "Policy",
@@ -198,6 +256,18 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
                 )
             {
                 match kind {
+                    Some(Registration::Web) => {
+                        "Web link in the Startup folder. Destination not opened."
+                    }
+                    Some(Registration::ClickOnce) => {
+                        "ClickOnce shortcut in the Startup folder. Target not opened."
+                    }
+                    Some(Registration::Shortcut) => {
+                        "Shortcut in the Startup folder. Target not opened."
+                    }
+                    Some(Registration::Executable) => {
+                        "Executable in the Startup folder. Its enabled state is unknown."
+                    }
                     Some(Registration::Batch) => {
                         "Batch file in the Startup folder. Its enabled state is unknown."
                     }
@@ -283,15 +353,61 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
     for action in actions {
         bar = bar.add(action);
     }
-    body = body.add(fixed(33., Box::new(bar))).add(reveal(
-        line(
-            &format!("{}   ·   {}", r[2], location(&d.report, i, f.language)),
-            13.,
-            true,
-        )
-        .with_name("startup-detail"),
-    ));
+    let mut detail = line(
+        &format!("{}   ·   {}", r[2], location(&d.report, i, f.language)),
+        13.,
+        true,
+    )
+    .with_name("startup-detail");
+    if source(&d.report, i) == Some(StartupSource::Folder) && direct_path(&r[0], &r[2]).is_some() {
+        detail = detail.with_ellipsis_mode(agg_gui::EllipsisMode::PathMiddle);
+    }
+    body = body.add(fixed(33., Box::new(bar))).add(reveal(detail));
     card(body)
+}
+
+// Preserve the file extension in narrow columns. For long suffixes
+// such as .appref-ms the usual even split can hide part of the suffix.
+fn compact(text: &str, width: f64, measure: impl Fn(&str) -> f64) -> String {
+    use agg_gui::{elide_text, EllipsisMode::PathMiddle};
+    let shown = elide_text(text, width, PathMiddle, &measure);
+    if let Some(i) = text.rfind('.') {
+        let (stem, ext) = text.split_at(i);
+        if !shown.ends_with(ext) && !ext.contains('\\') && measure(ext) + measure("…") <= width {
+            let stem = elide_text(stem, width - measure(ext), PathMiddle, measure);
+            return format!("{stem}{ext}");
+        }
+    }
+    shown
+}
+
+pub(super) fn paint_file(
+    b: &Browser,
+    d: &Listing,
+    i: usize,
+    cell: &CellInfo<'_>,
+    ctx: &mut dyn DrawCtx,
+) -> bool {
+    if !matches!(cell.col, 1 | 3) || source(&d.report, i) != Some(StartupSource::Folder) {
+        return false;
+    }
+    let [name, _, command, _] = &d.report.rows[i];
+    let Some(path) = direct_path(name, command) else {
+        return false;
+    };
+    let text = if cell.col == 1 { name.as_str() } else { path };
+    ctx.set_font_size(13.);
+    let shown = compact(text, cell.rect.width - 18., |s| {
+        ctx.measure_text(s).map_or(0., |m| m.width)
+    });
+    draw_text(
+        ctx,
+        cell.rect,
+        &shown,
+        false,
+        b.reveal.ink(cell.row, cell.visuals.text_color),
+    );
+    true
 }
 
 pub(super) fn paint(
@@ -309,6 +425,10 @@ pub(super) fn paint(
     if !has_state(&d.report, i) {
         use crate::fonts::fa;
         let (glyph, channel) = match (registration(&d.report, i), source(&d.report, i)) {
+            (Some(Registration::Web), _) => (fa::GLOBE, Channel::Network),
+            (Some(Registration::ClickOnce), _) => (fa::CUBE, Channel::Gpu),
+            (Some(Registration::Shortcut), _) => (fa::FILES_O, Channel::Memory),
+            (Some(Registration::Executable), _) => (fa::DESKTOP, Channel::Cpu),
             (Some(Registration::Batch), _) => (fa::CODE, Channel::Energy),
             (Some(Registration::Once), _) => (fa::CLOCK_O, Channel::Cpu),
             (Some(Registration::Policy), _) => (fa::SHIELD, Channel::Gpu),
@@ -359,4 +479,44 @@ pub(super) fn options(b: &Browser) -> Vec<&'static str> {
         }
     }
     options
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn program_arguments_are_not_a_direct_startup_file() {
+        assert!(direct_path("Calendar.url", r"C:\folder.exe\Calendar.url").is_some());
+        for command in [
+            r"C:\Apps\Browser.EXE Docs\Calendar.url",
+            r"C:\Apps\Viewer.cmd ..\Calendar.url",
+            r#""C:\Apps\Viewer.exe" "C:\Shared\Calendar.url""#,
+        ] {
+            assert!(direct_path("Calendar.url", command).is_none(), "{command}");
+        }
+    }
+
+    #[test]
+    fn narrow_file_columns_keep_the_actual_suffix() {
+        for file in [
+            "Operations Dashboard.appref-ms",
+            "Archive.url.disabled",
+            "Launch team portal.website",
+            "Resumen diario.UrL",
+        ] {
+            let path = format!(r"\\Server\Shared Folder\Startup\{file}");
+            let quoted = format!("\"{path}\"");
+            assert_eq!(direct_path(file, &quoted), Some(path.as_str()));
+            let suffix = &file[file.rfind('.').unwrap()..];
+            for text in [file, path.as_str()] {
+                for width in [12, 16, 22, 31, 80] {
+                    let shown = compact(text, width as f64, |s| s.chars().count() as f64);
+                    assert!(
+                        shown.chars().count() <= width && shown.ends_with(suffix),
+                        "{shown}"
+                    );
+                }
+            }
+        }
+    }
 }

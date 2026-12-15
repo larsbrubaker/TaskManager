@@ -62,7 +62,7 @@ foreach ($scope in 'Startup','CommonStartup') {
         $location = if ($scope -eq 'Startup') { 'Startup' } else { 'Common Startup' }
         # List the file itself. Never resolve shortcuts or infer enabled state.
         Get-ChildItem -LiteralPath $path -File | ForEach-Object {
-            if ($_.Extension -in '.lnk','.exe','.bat','.cmd') {
+            if ($_.Extension -in '.lnk','.exe','.bat','.cmd','.url','.website','.appref-ms') {
                 WriteRow $_.Name $user $_.FullName $location
             }
         }

@@ -197,7 +197,7 @@ foreach ($folder in [Environment+SpecialFolder]::Startup,[Environment+SpecialFol
     $path = [Environment]::GetFolderPath($folder)
     if (!$path) { continue }
     foreach ($file in [IO.Directory]::EnumerateFiles($path)) {
-        if ([IO.Path]::GetExtension($file) -notin '.exe','.lnk','.bat','.cmd') { continue }
+        if ([IO.Path]::GetExtension($file) -notin '.exe','.lnk','.bat','.cmd','.appref-ms','.url','.website') { continue }
         if ([IO.File]::GetAttributes($file) -band ([IO.FileAttributes]::Hidden -bor [IO.FileAttributes]::System)) { continue }
         $file
     }
@@ -477,6 +477,37 @@ function Get-AppxPackage {}
     assert_eq!(batch.startup_sources.unwrap(), [StartupSource::Folder; 6]);
     assert!(batch.startup.is_empty());
     assert!(batch.incomplete_startup_sources.is_empty());
+
+    // Keep both scopes, even with identical names. Only the file metadata
+    // exists in this fixture. A reader that opens links cannot resolve them.
+    let links = scripts.replace(
+        "'Daily Report.CmD','Clean.bAt','Old.cmd.disabled','Draft.bat.txt'",
+        "'Team Portal.UrL','Reports.WeBSite','My App.AppRef-MS','Old.url.disabled','Read.website.txt','Draft.appref-ms.bak'",
+    );
+    let report = read(&links);
+    assert_eq!(report.rows.len(), 8);
+    for (scope, rows) in ["Startup", "CommonStartup"]
+        .into_iter()
+        .zip(report.rows.as_chunks::<4>().0)
+    {
+        for (row, name) in
+            rows.iter()
+                .zip(["Team Portal.UrL", "Reports.WeBSite", "My App.AppRef-MS"])
+        {
+            assert_eq!(row[0], name);
+            assert_eq!(row[2], format!(r"C:\{scope}\{name}"));
+            assert_eq!(
+                row[3],
+                if scope == "Startup" {
+                    "Startup"
+                } else {
+                    "Common Startup"
+                }
+            );
+        }
+    }
+    assert_eq!(report.startup_sources.unwrap(), [StartupSource::Folder; 8]);
+    assert!(report.startup.is_empty() && report.incomplete_startup_sources.is_empty());
 
     let partial = read(
         &mocks

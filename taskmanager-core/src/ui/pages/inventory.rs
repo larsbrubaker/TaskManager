@@ -744,6 +744,9 @@ fn table(b: Rc<Browser>, fonts: &Fonts) -> View {
                 if cell.col == 0 {
                     return startup::paint(&b, &d, i, cell, ctx, language);
                 }
+                if startup::paint_file(&b, &d, i, cell, ctx) {
+                    return;
+                }
                 cell.col - 1
             } else {
                 cell.col
