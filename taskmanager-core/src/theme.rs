@@ -75,6 +75,21 @@ pub fn visuals(dark: bool) -> Visuals {
     }
 }
 
+/// Keep the alternating rows visible under translucent usage bars. The
+/// continuation below short lists is decorative and never receives input.
+pub(crate) fn data_table() -> agg_gui::TableBuilder {
+    let v = agg_gui::current_visuals();
+    let fills = if v.is_dark() {
+        [
+            v.window_fill.lerp(v.text_color, 0.055),
+            v.window_fill.lerp(v.bg_color, 0.44),
+        ]
+    } else {
+        [Color::rgb(1., 1., 1.), v.window_fill.lerp(v.bg_color, 0.42)]
+    };
+    agg_gui::Table::builder().row_bands(fills, 8., true)
+}
+
 /// Small informational labels on app surfaces. Keep disabled controls dimmer.
 pub(crate) fn caption_color(v: &Visuals) -> Color {
     v.text_dim.lerp(v.text_color, 0.42)

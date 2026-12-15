@@ -12,8 +12,8 @@ mod usage;
 use super::*;
 use crate::{format::format_bytes, process::ProcessRow, ProcessKey, Snapshot};
 use agg_gui::{
-    Button, CellInfo, ComboBox, DrawCtx, EventResult, Rebuilder, Rect, SizedBox, Table,
-    TableColumn, TableRows,
+    Button, CellInfo, ComboBox, DrawCtx, EventResult, Rebuilder, Rect, SizedBox, TableColumn,
+    TableRows,
 };
 use order::{Entry, Query};
 use std::{
@@ -453,10 +453,9 @@ fn table(browser: &Rc<Browser>, fonts: &Fonts) -> View {
     });
     let view = browser.state.browse();
     let offset = view.process_scroll.clone();
-    let table = Table::builder()
+    let table = crate::theme::data_table()
         .scroll_offset_cell(offset.clone())
         .columns(columns.into())
-        .striped(true)
         .sense_click(true)
         .scroll_to_row_cell(browser.scroll.clone())
         .header_height(actions::HEADER)
@@ -592,7 +591,14 @@ fn paint_cell(b: &Browser, field: usize, cell: &CellInfo<'_>, ctx: &mut dyn Draw
         ctx.fill();
     };
     if let Entry::Group(name, totals) = entry {
-        fill(ctx, v.accent.with_alpha(0.12), 1.);
+        // Extend through internal cell clips so the group tint follows
+        // the row corners without rounding each column separately.
+        let left = if cell.col == 0 { 0. } else { 8. };
+        let right = if cell.col == 5 { 0. } else { 8. };
+        ctx.set_fill_color(v.accent.with_alpha(0.12));
+        ctx.begin_path();
+        ctx.rounded_rect(r.x - left, r.y, r.width + left + right, r.height, 8.);
+        ctx.fill();
         let users = b.sessions.is_some();
         if users {
             match field {

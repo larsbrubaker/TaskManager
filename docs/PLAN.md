@@ -604,9 +604,9 @@ Recording and playback freeze the inventory. Export saves every section locally 
 text or ordered JSON pairs. Reload and appearance changes preserve the category slide, detail fade and scroll offset. Use `--system --animation` to check category motion.
 
 ### 5.5 Startup apps — `app/05-startup-apps.png`
-Filter field. Table Enabled (checkbox), Name, Command; empty pill rows fill the rest;
-bottom details area ("Select a single entry for detail information." when none).
-Toggling a checkbox enables/disables the item (with confirmation for system items).
+Filter field and count cards with a separate line for status labels. Table with state switches, name, source and command. Rounded rows continue through unused space on Startup apps, Services, Users and Processes without adding click targets or scroll range.
+The bottom details area prompts for a selection when none is active.
+The switch enables or disables editable items (with confirmation for system items).
 
 ### 5.6 Users — `app/06-users.png`
 Filter field. Table User (expandable to the user's processes), Status, Processes, CPU,

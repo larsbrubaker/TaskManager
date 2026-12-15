@@ -73,9 +73,9 @@ pub(super) fn overview(b: &Rc<Browser>, f: &Fonts) -> View {
         } else {
             crate::theme::caption_color(&current_visuals())
         };
-        // In the Windows strip the caption needs the entire top
+        // In the Startup strip the caption needs the entire top
         // line. Keep the count and animated share together underneath.
-        let stacked = windows_startup;
+        let stacked = req == Startup;
         let title = |text: &str| -> View {
             Box::new(
                 label(f, text, if stacked { 12. } else { 13. })
@@ -457,6 +457,13 @@ pub(super) fn overview(b: &Rc<Browser>, f: &Fonts) -> View {
                     StartupSource::Other => 0.94,
                     StartupSource::LogonTask => 1.0,
                     StartupSource::PackagedApp => 1.,
+                }
+            } else if req == Startup {
+                // Reserve room for the longer localized state captions.
+                match name {
+                    "Disabled" => 1.08,
+                    "Unavailable" => 1.18,
+                    _ => 0.9,
                 }
             } else {
                 1.

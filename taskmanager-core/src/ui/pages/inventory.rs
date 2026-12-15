@@ -591,7 +591,12 @@ fn table(b: Rc<Browser>, fonts: &Fonts) -> View {
     let split_view = matches!(b.request.get(), Request::Drivers | Request::Connections);
     let host = b.clone();
     let drivers_page = b.request.get() == Request::Drivers;
-    let table = Table::builder()
+    let builder = if split_view {
+        Table::builder().striped(drivers_page)
+    } else {
+        crate::theme::data_table()
+    };
+    let table = builder
         .fade_color(if drivers_page {
             crate::theme::visuals(true).window_fill
         } else {
@@ -625,7 +630,6 @@ fn table(b: Rc<Browser>, fonts: &Fonts) -> View {
             ]
         })
         .scroll_offset_cell(b.jobs.offset.clone())
-        .striped(!split_view || drivers_page)
         .sense_click(true)
         .scroll_to_row_cell(b.scroll.clone())
         .header_height(35.)
