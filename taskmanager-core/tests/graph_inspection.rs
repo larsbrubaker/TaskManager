@@ -1,5 +1,7 @@
 //! Exercise graph inspection through pointer events on a live, rebuilt view.
 mod common;
+#[path = "settings/neural.rs"]
+mod neural;
 use agg_gui::{clock, ui_thread, Size};
 use common::Harness;
 use std::time::Duration;

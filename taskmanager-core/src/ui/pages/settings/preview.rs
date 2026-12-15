@@ -4,7 +4,9 @@ use super::*;
 use performance::{memory::Comparison, paging};
 mod cpu;
 mod disk;
+mod frame;
 mod gpu;
+use frame::faded;
 mod picker;
 mod sensors;
 use crate::ui::instruments::transition::Transition;
@@ -316,6 +318,7 @@ fn panel(
     // must never move the chart or the controls beneath the preview.
     let compact = preview.0.borrow().compact;
     let extended = prefs.compress || prefs.spacing.pixels().is_some();
+    let npu = device.is_some_and(|d| matches!(d.id, SeriesId::NpuActive(_)));
     let gpu = device.is_some_and(|d| matches!(d.id, SeriesId::GpuUtil(_)));
     let disk_view = disk::view(preview.0.borrow().shown_id.as_deref());
     let timing =
@@ -359,21 +362,10 @@ fn panel(
     {
         compact || extended
     } else {
-        compact && extended
+        compact && (extended || npu)
     };
     let reading_size = if separate { 13. } else { 14. };
-    let history = || {
-        let range = prefs.history_label();
-        Box::new(
-            label(f, &range, if separate { 11.5 } else { 13. })
-                .with_color(v.text_dim.lerp(v.text_color, 0.36))
-                .with_h_anchor(HAnchor::STRETCH)
-                .with_align(agg_gui::LabelAlign::Right)
-                .with_ellipsis_if_clipped(true)
-                .with_tooltip(range)
-                .with_name("settings-preview-range"),
-        ) as View
-    };
+    let history = || Box::new(frame::history(f, prefs, separate)) as View;
     if let Some(kind) = activity {
         let Some(plot) = kind.plot(data, f, prefs) else {
             return Box::new(label(f, f.tr("Waiting for data…"), 14.));
@@ -530,13 +522,19 @@ fn panel(
     }
     let events = device.and_then(|d| performance::transfer::event_rates(data, f, prefs, d, cursor));
     let mut peak = None;
+    let mut neural_power = None;
     let cpu_name;
     let (accent, graph, series) = if let Some(d) = device {
-        if matches!(d.id, SeriesId::NpuActive(_)) {
+        if npu {
+            let mut readings = vec![(d.channel, d.traces[0].2, "settings-npu", d.value.clone())];
+            if let Some(plot) = performance::neural::power_plot(data, f, prefs, cursor) {
+                readings.push((plot.channel, plot.title, "settings-npu-watts", plot.reading));
+                neural_power = Some(plot.graph.on_dark_panel());
+            }
             (
                 d.channel,
                 d.npu_graph(data, prefs, f, cursor).on_dark_panel(),
-                vec![(d.channel, d.traces[0].2, "settings-npu", d.value.clone())],
+                readings,
             )
         } else {
             let ids = if matches!(d.id, SeriesId::DiskRead(_)) {
@@ -637,6 +635,7 @@ fn panel(
     } else {
         graph
     };
+    let paired_npu = neural_power.is_some();
     let mut title = row().with_gap(7.);
     for (i, (channel, name, id, reading)) in series.into_iter().enumerate() {
         let label = format!("{}  {}", f.tr(name), f.tr(&reading));
@@ -654,6 +653,15 @@ fn panel(
         } else {
             &label
         };
+        // In monochrome the position alone must identify each trace.
+        if paired_npu && i == 1 {
+            let middle: View = if separate {
+                Box::new(SizedBox::new().with_height(0.))
+            } else {
+                Box::new(frame::history(f, prefs, false).with_align(agg_gui::LabelAlign::Center))
+            };
+            title = title.add_flex(middle, 1.);
+        }
         let size = if compact && events.is_some() {
             11.5
         } else {
@@ -662,7 +670,11 @@ fn panel(
         title = title
             .add(trace_key(
                 color(channel),
-                if prefs.dashed_overlay() { i } else { 0 },
+                if prefs.dashed_overlay() && !paired_npu {
+                    i
+                } else {
+                    0
+                },
             ))
             .add(Box::new(
                 readout(f, prefs, text, size)
@@ -671,7 +683,21 @@ fn panel(
                     .with_tooltip(tip),
             ));
     }
-    let graph: View = if let (Some(d), Some(events)) = (device, events) {
+    let graph: View = if let Some(power) = neural_power {
+        let power = if prefs.motion == Motion::Off {
+            power.still()
+        } else {
+            power
+        };
+        Box::new(
+            row()
+                .with_gap(10.)
+                .with_v_anchor(VAnchor::STRETCH)
+                .add_flex(Box::new(graph.with_name("settings-npu-active-plot")), 1.)
+                .add_flex(Box::new(power.with_name("settings-npu-power-plot")), 1.)
+                .with_name("settings-preview-graph"),
+        )
+    } else if let (Some(d), Some(events)) = (device, events) {
         let unit = if matches!(d.id, SeriesId::DiskRead(_)) {
             "IOPS"
         } else {
@@ -749,41 +775,15 @@ fn panel(
             .add_flex(graph, 1.)
             .add(footer)
     } else {
+        if !paired_npu {
+            title = title.add_flex(history(), 1.);
+        }
         column()
             .with_gap(6.)
-            .add(Box::new(title.add_flex(history(), 1.)))
+            .add(Box::new(title))
             .add_flex(graph, 1.)
     });
     faded(preview, content, color(accent), separate)
-}
-
-fn faded(preview: Preview, content: View, accent: agg_gui::Color, separate: bool) -> View {
-    // Fade the border with its graph so the accent never pops at the
-    // handoff. Keep a dark surface underneath, even in the light theme.
-    let base = Container::new()
-        .with_h_anchor(HAnchor::STRETCH)
-        .with_v_anchor(VAnchor::STRETCH)
-        .with_corner_radius(10.)
-        .with_background(crate::theme::visuals(true).window_fill);
-    let card = Box::new(
-        instrument_frame(accent, crate::theme::visuals(true).window_fill)
-            .with_inner_padding(agg_gui::Insets::symmetric(
-                12.,
-                if separate { 5. } else { 12. },
-            ))
-            .with_v_anchor(VAnchor::STRETCH)
-            .add(content),
-    );
-    let fade = agg_gui::widgets::Opacity::from_fn(move || preview.0.borrow().opacity(), card)
-        .with_h_anchor(HAnchor::STRETCH)
-        .with_v_anchor(VAnchor::STRETCH);
-    Box::new(
-        agg_gui::Stack::new()
-            .with_h_anchor(HAnchor::STRETCH)
-            .with_v_anchor(VAnchor::STRETCH)
-            .add(Box::new(base))
-            .add(Box::new(fade)),
-    )
 }
 
 #[cfg(test)]

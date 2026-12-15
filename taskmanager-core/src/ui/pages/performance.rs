@@ -10,7 +10,7 @@ pub(super) mod gpu;
 mod header;
 pub(super) mod load;
 pub(super) mod memory;
-mod neural;
+pub(super) mod neural;
 pub(super) mod paging;
 mod stats;
 mod thermals;
