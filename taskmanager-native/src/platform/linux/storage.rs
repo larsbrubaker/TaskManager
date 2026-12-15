@@ -118,6 +118,7 @@ impl Drive {
             Some(c) => c.sample(id, previous, elapsed),
             None => DiskSample {
                 id,
+                operations: Some([Reading::Unavailable; 2]),
                 iops: Some([Reading::Unavailable; 2]),
                 ..Default::default()
             },
@@ -270,12 +271,16 @@ mod tests {
         assert_eq!(second.response_ms, Reading::Value(1.4));
         assert_eq!(second.read_bps, Reading::Value(8192.));
         fs::write(&stat, "truncated").unwrap();
-        assert!(read(&mut sampler).total_read.is_unavailable());
+        let lost = read(&mut sampler);
+        assert!(lost.total_read.is_unavailable());
+        assert_eq!(lost.operations, Some([Reading::Unavailable; 2]));
         fs::write(&stat, current).unwrap();
         assert!(read(&mut sampler).read_bps.is_unavailable());
         assert_eq!(read(&mut sampler).read_bps, Reading::Value(0.));
         fs::write(drive.join("diskseq"), "8").unwrap();
-        assert!(read(&mut sampler).total_read.is_unavailable());
+        let lost = read(&mut sampler);
+        assert!(lost.total_read.is_unavailable());
+        assert_eq!(lost.operations, Some([Reading::Unavailable; 2]));
         sampler.discover_at(blocks, None, &mut disks);
         assert!(read(&mut sampler).read_bps.is_unavailable());
     }
@@ -309,7 +314,8 @@ fn linux_disk_reaches_performance() {
             .map(|l| l.split_ascii_whitespace().collect::<Vec<_>>())
             .find(|row| row.get(2) == Some(&id.as_str()))
             .expect("diskstats row");
-        [5, 9].map(|n| fields[n].parse::<u64>().unwrap() * 512)
+        let field = |n: usize| fields[n].parse::<u64>().unwrap();
+        [field(5) * 512, field(9) * 512, field(3), field(7)]
     };
     ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
     let state = AppState::new();
@@ -318,6 +324,7 @@ fn linux_disk_reaches_performance() {
     let preview = std::env::var_os("TASKMANAGER_DISK_PREVIEW");
     let mut previous = None;
     let mut last_busy = 0.;
+    let mut requests = [Reading::Unavailable; 2];
     let mut timed = 0;
     // Optional bounded test traffic for an otherwise idle disposable VM.
     // The file is unlinked on creation. Normal hardware checks are read-only.
@@ -348,8 +355,10 @@ fn linux_disk_reaches_performance() {
         snapshot.disks = sampler.sample(elapsed).unwrap();
         let after = totals();
         let sample = snapshot.disk(&id).unwrap();
+        requests = sample.operations.unwrap();
         for (i, total) in [sample.total_read, sample.total_written]
             .into_iter()
+            .chain(requests)
             .enumerate()
         {
             assert!((before[i]..=after[i]).contains(total.value().unwrap()));
@@ -382,6 +391,19 @@ fn linux_disk_reaches_performance() {
         label.text_str(),
         taskmanager_core::format::format_percent(last_busy.into())
     );
+    for (name, value) in ["stat-Read requests", "stat-Write requests"]
+        .into_iter()
+        .zip(requests)
+    {
+        let shown = find_widget_by_id(app.root(), name)
+            .and_then(|w| w.as_any())
+            .and_then(|a| a.downcast_ref::<Label>())
+            .unwrap();
+        assert_eq!(
+            shown.text_str(),
+            taskmanager_core::format::format_count(value.into_value().unwrap())
+        );
+    }
     if let Some(path) = preview {
         fs::write(
             path,

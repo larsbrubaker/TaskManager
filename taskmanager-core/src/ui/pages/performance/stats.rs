@@ -1,18 +1,27 @@
 //! Lay out device readings and keep related CPU policies together.
 use super::*;
 
-/// Keep address cards with their own width requirements separate from
-/// the paired receive/send values, even when there is no IPv6 address.
+/// Give long addresses and cumulative request counts their own rows.
+/// Chart sizing and layout must agree on the number of rows.
 pub(super) fn rows<'a>(
     stats: &'a [(&'static str, String)],
     columns: usize,
 ) -> impl Iterator<Item = &'a [(&'static str, String)]> {
-    let address = stats
+    let boundary = stats
         .iter()
-        .position(|(name, _)| *name == "Hardware address")
+        .position(|(name, _)| matches!(*name, "Hardware address" | "Read requests"))
         .unwrap_or(stats.len());
-    let (counters, addresses) = stats.split_at(address);
-    counters.chunks(columns).chain(addresses.chunks(columns))
+    let (counters, tail) = stats.split_at(boundary);
+    let requests = if matches!(tail.first(), Some(("Read requests", _))) {
+        2.min(tail.len())
+    } else {
+        0
+    };
+    let (requests, rest) = tail.split_at(requests);
+    counters
+        .chunks(columns)
+        .chain(requests.chunks(2))
+        .chain(rest.chunks(columns))
 }
 
 pub(super) fn grid(
@@ -62,6 +71,11 @@ pub(super) fn grid(
             _ => value,
         };
         let detail = match name {
+            "Read requests" | "Write requests" => Some(format!(
+                "{} · {}",
+                fonts.tr(value),
+                fonts.tr("Completed requests since the disk counters reset")
+            )),
             "Receive drops" | "Send drops" => Some(format!(
                 "{} · {}",
                 fonts.tr(value),
@@ -121,7 +135,13 @@ pub(super) fn grid(
         return Box::new(body.add(Box::new(memory)));
     }
     for (stats, has_policy) in rows(stats, columns).map(|s| (s, false)).chain(policy_row) {
-        let minimum = if split.is_some() { 104. } else { 121. };
+        let minimum = if matches!(stats.first(), Some(("Read requests", _))) {
+            220.
+        } else if split.is_some() {
+            104.
+        } else {
+            121.
+        };
         let mut group = agg_gui::widgets::WeightedWrapRow::new(minimum, 63., 7.);
         for (i, (name, value)) in stats.iter().enumerate() {
             if let Some(gpu) = split {

@@ -299,6 +299,9 @@ pub struct DiskSample {
     /// Completed operations per second [read, write] when the driver exposes counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub iops: Option<[Reading<f64>; 2]>,
+    /// Completed [read, write] requests since the device counters last reset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operations: Option<[Reading<u64>; 2]>,
     /// Cumulative driver totals [read, write]. Older recordings omit these.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub errors: Option<[Reading<u64>; 2]>,
@@ -523,9 +526,10 @@ mod tests {
     fn disk_operations_round_trip_and_old_traces_keep_missing_counters() {
         let mut disk = DiskSample::default();
         let old = serde_json::to_value(&disk).unwrap();
-        assert!(old.get("iops").is_none());
+        assert!(old.get("iops").is_none() && old.get("operations").is_none());
         assert!(old.get("errors").is_none() && old.get("retries").is_none());
         assert_eq!(serde_json::from_value::<DiskSample>(old).unwrap(), disk);
+        disk.operations = Some([Reading::Value((1 << 54) + 1), Reading::Unavailable]);
         disk.iops = Some([Reading::Value(0.), Reading::Unavailable]);
         let data = serde_json::to_value(&disk).unwrap();
         assert_eq!(serde_json::from_value::<DiskSample>(data).unwrap(), disk);

@@ -32,6 +32,8 @@ fn physical_storage_reaches_performance() {
     let preview = std::env::var_os("TASKMANAGER_DISK_PREVIEW");
     let mut measured = 0;
     let mut last = None;
+    #[cfg(target_os = "macos")]
+    let mut previous_counts = None;
     for i in 0..if preview.is_some() { 61 } else { 10 } {
         if i > 0 {
             sleep(gap);
@@ -66,7 +68,18 @@ fn physical_storage_reaches_performance() {
         let ms = disk.response_ms;
         let ops = disk.iops.expect("operation counts");
         #[cfg(target_os = "macos")]
+        {
+            let counts = disk.operations.unwrap().map(|n| n.into_value().unwrap());
+            if let Some(old) = previous_counts.replace(counts) {
+                for i in 0..2 {
+                    let rate = (counts[i] - old[i]) as f64 / snapshot.elapsed.as_secs_f64();
+                    assert_eq!(ops[i], Reading::Value(rate));
+                }
+            }
+        }
+        #[cfg(target_os = "macos")]
         let counters = [
+            (["Read requests", "Write requests"], disk.operations),
             (["Read errors", "Write errors"], disk.errors),
             (["Read retries", "Write retries"], disk.retries),
         ];
@@ -156,4 +169,35 @@ fn physical_storage_reaches_performance() {
         )
         .unwrap();
     }
+}
+
+#[cfg(windows)]
+#[test]
+fn physical_disk_raw_counts_match_windows_rate_activity() {
+    if std::env::var_os("TASKMANAGER_CHECK_PDH").is_none() {
+        return;
+    }
+    let (provider, _) = native_platform();
+    let mut producer = taskmanager_core::SampleProducer::new(Box::new(provider));
+    let first = producer.force_sample(Instant::now());
+    sleep(Duration::from_secs(1));
+    let second = producer.force_sample(Instant::now());
+    let mut checked = 0;
+    for disk in &second.disks {
+        let Some(old) = first.disk(&disk.id) else {
+            continue;
+        };
+        let Some(before) = old.operations else {
+            continue;
+        };
+        let after = disk.operations.unwrap();
+        let rates = disk.iops.unwrap();
+        for i in 0..2 {
+            let count = after[i].into_value().unwrap();
+            let previous = before[i].into_value().unwrap();
+            assert_eq!(rates[i].into_value().unwrap() > 0., count != previous);
+        }
+        checked += 1;
+    }
+    assert!(checked > 0, "no physical disk counters");
 }

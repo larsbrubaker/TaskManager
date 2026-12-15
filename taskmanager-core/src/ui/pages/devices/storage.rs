@@ -30,6 +30,7 @@ pub(super) fn operations(device: &mut Device, disk: &DiskSample) {
         );
     }
     for (pair, names) in [
+        (disk.operations, ["Read requests", "Write requests"]),
         (disk.errors, ["Read errors", "Write errors"]),
         (disk.retries, ["Read retries", "Write retries"]),
     ] {

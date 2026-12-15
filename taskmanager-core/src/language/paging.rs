@@ -1,6 +1,11 @@
 //! Spanish captions for memory activity and per-sample counters.
 pub(super) fn spanish(original: &str) -> &str {
     match original {
+        "Read requests" => "Lecturas",
+        "Write requests" => "Escrituras",
+        "Completed requests since the disk counters reset" => {
+            "Solicitudes completadas desde el reinicio de los contadores del disco"
+        }
         "Free pages" => "Páginas libres",
         "Speculative" => "Especulativa",
         "Unused RAM, excluding speculative pages" => {

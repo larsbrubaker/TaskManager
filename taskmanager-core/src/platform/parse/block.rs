@@ -59,6 +59,7 @@ impl BlockStats {
             id,
             total_read: Reading::Value(self.bytes[0]),
             total_written: Reading::Value(self.bytes[1]),
+            operations: Some(self.completed.map(Reading::Value)),
             iops: Some([Reading::Unavailable; 2]),
             ..Default::default()
         };
@@ -93,6 +94,11 @@ mod tests {
     #[test]
     fn one_interval_keeps_overlap_out_of_active_time() {
         let a = BlockStats::parse(FIRST).unwrap();
+        let first = serde_json::to_value(a.sample("sda".into(), None, None)).unwrap();
+        assert_eq!(
+            first["operations"],
+            serde_json::json!([Reading::Value(10u64), Reading::Value(5u64)])
+        );
         let b =
             BlockStats::parse("  13  0 104 622 6 0 208 210 0 215 1700 4 0 12 80 2 4\n").unwrap();
         let d = b.sample("sda".into(), Some(a), Some(Duration::from_millis(500)));
@@ -101,6 +107,7 @@ mod tests {
         assert_eq!(d.write_bps, Reading::Value(8192.));
         assert_eq!(d.active_pct, Reading::Value(25.));
         assert_eq!(d.response_ms, Reading::Value(200.));
+        assert_eq!(d.operations, Some([Reading::Value(13), Reading::Value(6)]));
         assert_eq!(d.iops, Some([Reading::Value(6.), Reading::Value(2.)]));
     }
     #[test]

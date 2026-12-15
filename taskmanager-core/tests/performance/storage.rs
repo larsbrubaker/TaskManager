@@ -33,6 +33,7 @@ fn disk_request_sizes_follow_the_selected_sample_and_leave_idle_directions_empty
             read_bps: Value(6144.),
             write_bps: Value(0.),
             iops,
+            operations: iops.map(|_| [Value(generation * 5000), Unavailable]),
             errors: iops.map(|_| [Value(generation), Unavailable]),
             retries: iops.map(|_| [Value(0), Value(12345)]),
             ..Default::default()
@@ -43,6 +44,7 @@ fn disk_request_sizes_follow_the_selected_sample_and_leave_idle_directions_empty
     sample(1, None);
     h.frame();
     assert!(!h.visible("stat-Avg read size"));
+    assert!(!h.visible("stat-Read requests"));
     assert!(!h.visible("stat-Read errors"));
     sample(2, Some([Value(1.5), Value(0.)]));
     h.frame();
@@ -50,6 +52,12 @@ fn disk_request_sizes_follow_the_selected_sample_and_leave_idle_directions_empty
     assert_eq!(h.label_text("stat-Avg write size"), "Unavailable");
     assert_eq!(h.label_text("stat-Read errors"), "2");
     assert_eq!(h.label_text("stat-Write errors"), "Unavailable");
+    assert_eq!(h.label_text("stat-Read requests"), "10 000");
+    assert_eq!(h.label_text("stat-Write requests"), "Unavailable");
+    assert!(h
+        .tooltip("stat-Read requests")
+        .unwrap()
+        .contains("counters reset"));
     assert_eq!(h.label_text("stat-Read retries"), "0");
     assert_eq!(h.label_text("stat-Write retries"), "12 345");
     h.click("status-record");
@@ -59,13 +67,68 @@ fn disk_request_sizes_follow_the_selected_sample_and_leave_idle_directions_empty
     assert_eq!(h.label_text("stat-Avg write size"), "0 B");
     h.click("status-stop");
     h.click("status-play");
+    assert_eq!(h.label_text("stat-Read requests"), "10 000");
     assert_eq!(h.label_text("stat-Read errors"), "2");
     assert_eq!(h.label_text("stat-Avg read size"), "4.0 KB");
     clock::advance(Duration::from_secs(1));
     state.tick_recorder();
     h.frame();
+    assert_eq!(h.label_text("stat-Read requests"), "15 000");
     assert_eq!(h.label_text("stat-Read errors"), "3");
     assert_eq!(h.label_text("stat-Avg read size"), "Unavailable");
+}
+
+#[test]
+fn long_disk_request_counts_have_room_at_compact_and_desktop_widths() {
+    use taskmanager_core::{
+        telemetry::{DiskInfo, DiskKind, DiskSample},
+        MachineInfo,
+        Reading::Value,
+        Snapshot,
+    };
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let state = AppState::new();
+    let mut machine = MachineInfo::default();
+    machine.disks.push(DiskInfo {
+        id: "disk0".into(),
+        name: "SSD".into(),
+        kind: DiskKind::Ssd,
+        is_system: true,
+        ..Default::default()
+    });
+    state.start_native(machine.into());
+    state.show_performance(SeriesId::DiskRead("disk0".into()));
+    let mut s = Snapshot::new(clock::now());
+    s.generation = 1;
+    s.disks.push(DiskSample {
+        id: "disk0".into(),
+        iops: Some([Value(1.); 2]),
+        operations: Some([Value(123_456_789_012_345); 2]),
+        errors: Some([Value(0); 2]),
+        retries: Some([Value(0); 2]),
+        ..Default::default()
+    });
+    state.ingest(s.into());
+    let mut h = Harness::with_state(state);
+    for width in [1100., 800., 1100.] {
+        h.size = Size::new(width, 1100.);
+        h.frame();
+        for key in ["stat-Read requests", "stat-Write requests"] {
+            assert_eq!(
+                h.property(key, "ellipsis_active"),
+                "false",
+                "{key} at {width}"
+            );
+        }
+        if width == 1100. {
+            assert_eq!(
+                h.rect("stat-Read requests").y,
+                h.rect("stat-Write requests").y
+            );
+            assert_eq!(h.rect("stat-Read errors").y, h.rect("stat-Write retries").y);
+        }
+    }
 }
 
 #[test]

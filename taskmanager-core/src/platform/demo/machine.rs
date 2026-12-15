@@ -53,6 +53,7 @@ pub struct DemoMachine {
     boot_unix_ms: u64,
     battery_start_pct: f64,
     load_average: Option<[f64; 3]>,
+    disk_operations: [f64; 2],
     disk_read_total: f64,
     disk_written_total: f64,
     /// Per interface in [`INTERFACES`] order: (received, sent) bytes.
@@ -83,6 +84,7 @@ impl DemoMachine {
             last: None,
             boot_unix_ms: DEMO_EPOCH_UNIX_MS - (boot_uptime_s * 1000.0) as u64,
             battery_start_pct: rng.range(70.0, 90.0),
+            disk_operations: [boot_uptime_s * 300., boot_uptime_s * 100.],
             disk_read_total: boot_uptime_s * 2.5e6,
             disk_written_total: boot_uptime_s * 1.2e6,
             packet_totals: net_totals
@@ -265,24 +267,23 @@ impl DemoMachine {
     fn fill_devices(&mut self, s: &mut Snapshot, load: &Load, dt: f64, rates: bool) {
         self.disk_read_total += load.disk_read_bps * dt;
         self.disk_written_total += load.disk_write_bps * dt;
+        // Model small random requests at idle and larger sequential requests
+        // during bursts. Keep fractional completions between samples.
+        let iops = [
+            load.disk_read_bps / (4096. + load.disk_read_bps.min(128e6) / 1024.),
+            load.disk_write_bps / (8192. + load.disk_write_bps.min(64e6) / 1024.),
+        ];
+        for (total, rate) in self.disk_operations.iter_mut().zip(iops) {
+            *total += rate * dt;
+        }
         s.disks.push(DiskSample {
             id: DISK_ID.to_string(),
             read_bps: reading(rates, load.disk_read_bps),
             write_bps: reading(rates, load.disk_write_bps),
             active_pct: reading(rates, load.disk_active_pct),
             response_ms: reading(rates, load.disk_response_ms),
-            // Model small random requests at idle and larger sequential
-            // requests during bursts. Native providers use completion counts.
-            iops: Some([
-                reading(
-                    rates,
-                    load.disk_read_bps / (4096. + load.disk_read_bps.min(128e6) / 1024.),
-                ),
-                reading(
-                    rates,
-                    load.disk_write_bps / (8192. + load.disk_write_bps.min(64e6) / 1024.),
-                ),
-            ]),
+            iops: Some(iops.map(|rate| reading(rates, rate))),
+            operations: Some(self.disk_operations.map(|n| Reading::Value(n as u64))),
             total_read: Reading::Value(self.disk_read_total as u64),
             total_written: Reading::Value(self.disk_written_total as u64),
             ..Default::default()
@@ -426,6 +427,29 @@ fn sensors(load: &Load, rates: bool) -> Vec<SensorSample> {
 mod tests {
     use super::*;
     use crate::platform::demo::profile::GIB;
+
+    #[test]
+    fn demo_disk_counts_keep_fractional_completions_between_updates() {
+        let mut machine = DemoMachine::seeded(8);
+        let load = Load::at(8, 0.);
+        let mut sample = |dt| {
+            let mut s = Snapshot::new(Instant::now());
+            machine.fill_devices(&mut s, &load, dt, dt > 0.);
+            s.disks.remove(0)
+        };
+        let counts = |d: DiskSample| d.operations.unwrap().map(|n| n.into_value().unwrap());
+        let initial = counts(sample(0.));
+        for _ in 0..19 {
+            sample(0.5);
+        }
+        let last = sample(0.5);
+        let rates = last.iops.unwrap();
+        let end = counts(last);
+        for i in 0..2 {
+            let completed = (end[i] - initial[i]) as f64;
+            assert!((completed - rates[i].into_value().unwrap() * 10.).abs() < 1.);
+        }
+    }
 
     #[test]
     fn read_ahead_tracks_disk_reads_and_stays_within_file_cache() {

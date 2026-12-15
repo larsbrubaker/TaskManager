@@ -23,7 +23,8 @@ pub fn has_mount(instance: &str, drive: &str) -> bool {
 
 #[derive(Default)]
 pub struct Counters {
-    pub totals: [BTreeMap<String, u64>; 2],
+    /// Raw bytes read/written followed by completed reads/writes, in PDH path order.
+    pub totals: [BTreeMap<String, u64>; 4],
     pub rates: [BTreeMap<String, f64>; 6],
 }
 
@@ -56,6 +57,7 @@ impl Counters {
             total_written: self.totals[1].get(name).copied().into(),
             read_bps: rate(0).into(),
             write_bps: rate(1).into(),
+            operations: Some([2, 3].map(|i| self.totals[i].get(name).copied().into())),
             iops: Some(ops.map(Reading::from)),
             active_pct: rate(4)
                 .filter(|v| *v <= 100.)
@@ -93,6 +95,8 @@ mod tests {
         let key = "0 C:";
         let mut data = Counters::default();
         data.totals[0].insert(key.into(), (1 << 54) + 1);
+        data.totals[2].insert("1 D:".into(), 42);
+        data.totals[3].insert(key.into(), 12345);
         for (map, v) in data.rates.iter_mut().zip([16., 512., 0., 2., 75., 0.0015]) {
             map.insert("1 D:".into(), 99.);
             map.insert(key.into(), v);
@@ -103,6 +107,10 @@ mod tests {
         assert_eq!(d.write_bps, Reading::Value(512.));
         assert_eq!(d.active_pct, Reading::Value(25.));
         assert_eq!(d.response_ms, Reading::Value(1.5));
+        assert_eq!(
+            d.operations,
+            Some([Reading::Unavailable, Reading::Value(12345)])
+        );
         assert_eq!(d.iops, Some([Reading::Value(0.), Reading::Value(2.)]));
         data.rates[3].insert(key.into(), 0.);
         data.rates[0].insert(key.into(), f64::NAN);

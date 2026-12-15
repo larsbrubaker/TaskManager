@@ -72,6 +72,12 @@ jobs:
           TASKMANAGER_CHECK_RPM: "1"
         run: cargo test --workspace
 
+      - name: Compare Performance with Linux diskstats (read only)
+        if: runner.os == 'Linux'
+        env:
+          TASKMANAGER_CHECK_DISK: "1"
+        run: cargo test -p taskmanager-native linux_disk_reaches_performance -- --nocapture
+
       - name: Compare services, startup filters and packaged apps with Windows (read only)
         if: runner.os == 'Windows'
         env:

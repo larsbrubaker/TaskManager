@@ -157,6 +157,7 @@ impl Drive {
                 .then(|| values.map(Reading::from))
         };
         DiskSample {
+            operations: Some(current.operations.map(Reading::from)),
             errors: totals(current.errors),
             retries: totals(current.retries),
             id: self.info.id.clone(),
