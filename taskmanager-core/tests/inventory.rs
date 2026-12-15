@@ -709,3 +709,70 @@ fn shared_windows_startup_accounts_are_searchable_without_translating_user_names
         }
     }
 }
+
+#[test]
+fn run_once_is_searchable_as_both_a_schedule_and_a_registry_entry() {
+    use taskmanager_core::{language::Language, platform::parse::reports::windows_startup};
+    let _time = clock::scoped_virtual(None);
+    for (lang, schedule, category, note) in [
+        (
+            Language::English,
+            "Run once",
+            "Registry",
+            "Registered to run once at sign-in.",
+        ),
+        (
+            Language::Spanish,
+            "Una vez",
+            "Registro",
+            "Configurado para ejecutarse una vez al iniciar sesión.",
+        ),
+    ] {
+        for (query, expected) in [(schedule, 1), (category, 2)] {
+            ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+            let state = AppState::new();
+            state.start_demo();
+            state.edit_settings(|s| s.language = lang);
+            let service = Arc::new(Delayed::default());
+            state.set_services(service.clone());
+            state.set_page(Page::StartupApps);
+            let mut h = Harness::with_state(state);
+            h.size = Size::new(800., 600.);
+            let report = windows_startup(concat!(
+                "Calendar\t\tCal.exe\tHKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\RUNONCE\n",
+                "Notes\tMorgan\tNotes.exe\tHKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\n",
+                "Mail\tMorgan\tMail.lnk\tStartup"
+            )).unwrap();
+            service
+                .0
+                .lock()
+                .unwrap()
+                .take()
+                .unwrap()
+                .send(Ok(report))
+                .unwrap();
+            h.frame();
+            h.click("inventory-search");
+            h.app.on_text_input(query);
+            h.frame();
+            assert!(h
+                .label_text("inventory-count")
+                .starts_with(&format!("{expected} ")));
+            service_click(&mut h, agg_gui::MouseButton::Left, 55.);
+            clock::advance(std::time::Duration::from_secs(1));
+            h.frame();
+            assert_eq!(h.label_text("inventory-note"), note);
+            assert!(h.visible("startup-read-only"));
+            assert!(!h.visible("startup-toggle"));
+            if let Some(prefix) = std::env::var_os("TASKMANAGER_ONCE_PREVIEW") {
+                let mut fb = agg_gui::Framebuffer::new(800, 600);
+                h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+                std::fs::write(
+                    format!("{}-{lang:?}.png", prefix.to_string_lossy()),
+                    agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 800, 600).unwrap(),
+                )
+                .unwrap();
+            }
+        }
+    }
+}

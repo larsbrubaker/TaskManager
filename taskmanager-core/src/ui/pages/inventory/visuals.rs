@@ -71,7 +71,7 @@ pub(super) fn overview(b: &Rc<Browser>, f: &Fonts) -> View {
         let caption_color = if driver {
             drivers::muted()
         } else {
-            current_visuals().text_dim
+            crate::theme::caption_color(&current_visuals())
         };
         // In the Windows strip the caption needs the entire top
         // line. Keep the count and animated share together underneath.

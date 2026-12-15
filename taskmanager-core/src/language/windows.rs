@@ -18,6 +18,8 @@ pub(super) fn spanish(original: &str) -> &str {
         "Partial list" => "Lista parcial",
         "Incomplete count" => "Recuento parcial",
         "Logon tasks unavailable. Some packaged startup entries could not be read." => "Tareas de inicio no disponibles. No se pudieron leer algunas entradas de inicio de paquetes.",
+        "Run once" => "Una vez",
+        "Registered to run once at sign-in." => "Configurado para ejecutarse una vez al iniciar sesión.",
         "Registry" => "Registro",
         "Startup folder" => "Carpeta Inicio",
         "Account" => "Cuenta",

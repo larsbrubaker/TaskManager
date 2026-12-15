@@ -40,7 +40,24 @@ pub(super) fn account(report: &Report, i: usize, language: Language) -> &str {
 pub(super) fn has_state(report: &Report, i: usize) -> bool {
     report.startup_sources.is_none() || source(report, i) == Some(StartupSource::LogonTask)
 }
+fn run_once(report: &Report, i: usize) -> bool {
+    source(report, i) == Some(StartupSource::Registry)
+        && report.rows[i][3]
+            .trim()
+            .rsplit('\\')
+            .next()
+            .is_some_and(|key| key.eq_ignore_ascii_case("RunOnce"))
+}
+
+pub(super) fn search(report: &Report, i: usize, language: Language, query: &str) -> bool {
+    let matches = |label| language.text(label).to_lowercase().contains(query);
+    matches(status(report, i)) || source(report, i).is_some_and(|s| matches(s.label()))
+}
+
 pub(super) fn status(report: &Report, i: usize) -> &'static str {
+    if run_once(report, i) {
+        return "Run once";
+    }
     if !has_state(report, i) {
         return source(report, i).map_or("Unavailable", StartupSource::label);
     }
@@ -106,9 +123,11 @@ pub(super) fn finish(b: &Browser, result: Result<Report, String>) {
 
 pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
     let d = b.data.borrow();
+    let v = current_visuals();
+    let caption = crate::theme::caption_color(&v);
     let line = |s: &str, size, dim| {
         label(f, s, size)
-            .with_dim(dim)
+            .with_color(if dim { caption } else { v.text_color })
             .with_h_anchor(HAnchor::STRETCH)
             .with_ellipsis_if_clipped(true)
             .with_tooltip(s)
@@ -119,11 +138,12 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
     let package = d
         .selected
         .is_some_and(|i| source(&d.report, i) == Some(StartupSource::PackagedApp));
+    let once = d.selected.is_some_and(|i| run_once(&d.report, i));
     let note = f.tr(if reviewing_task {
         "Changes future sign-in for this account. Running apps stay open."
     } else {
         host::notice(b).unwrap_or(
-            if package
+            if (package || once)
                 && !d.stale
                 && !b.state.replaying()
                 && b.pending.borrow().is_none()
@@ -133,7 +153,11 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
                         | "Manage logon tasks here and other entries in Windows Settings."
                 )
             {
-                "Startup declared by this app. Check its status in Windows Settings."
+                if once {
+                    "Registered to run once at sign-in."
+                } else {
+                    "Startup declared by this app. Check its status in Windows Settings."
+                }
             } else {
                 &d.report.note
             },
@@ -205,7 +229,7 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
     if actions.is_empty() && b.pending.borrow().is_none() {
         bar = bar.add(Box::new(
             label(f, f.tr("Read only"), 13.)
-                .with_dim(true)
+                .with_color(caption)
                 .with_name("startup-read-only"),
         ));
     }
@@ -233,6 +257,7 @@ pub(super) fn paint(
     if !has_state(&d.report, i) {
         use crate::fonts::fa;
         let (glyph, channel) = match source(&d.report, i) {
+            Some(StartupSource::Registry) if run_once(&d.report, i) => (fa::CLOCK_O, Channel::Cpu),
             Some(StartupSource::Registry) => (fa::CUBES, Channel::Cpu),
             Some(StartupSource::PackagedApp) => (fa::CUBE, Channel::Thermals),
             Some(StartupSource::Folder) => (fa::FOLDER_OPEN, Channel::Energy),

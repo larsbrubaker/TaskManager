@@ -115,10 +115,7 @@ impl Listing {
                                     || app.identifier.to_lowercase().contains(&self.query)
                             }))
                         || (request == Request::Startup
-                            && language
-                                .text(status(i))
-                                .to_lowercase()
-                                .contains(&self.query))
+                            && startup::search(&self.report, i, language, &self.query))
                         || (request == Request::Services
                             && services::description(&self.report, i, language)
                                 .to_lowercase()
@@ -162,7 +159,7 @@ impl Listing {
                 self.visible
                     .sort_by_key(|&i| self.report.apps.get(i).and_then(|a| a.size));
             } else if request == Request::Startup && col == 0 {
-                self.visible.sort_by_key(|&i| status(i));
+                self.visible.sort_by_key(|&i| language.text(status(i)));
             } else if request == Request::Startup && col == 2 {
                 self.visible.sort_by_cached_key(|&i| account(i));
             } else if request == Request::Services && col == 4 {
