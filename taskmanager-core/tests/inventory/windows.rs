@@ -554,6 +554,9 @@ fn incomplete_startup_counts_distinguish_missing_partial_and_zero() {
     h.frame();
     assert_eq!(h.label_text("inventory-caption-0"), "Partial list");
     assert_eq!(h.label_text(PackagedApp.label()), "1+");
+    assert!(h.visible("inventory-incomplete-5"));
+    assert!(h.visible("inventory-incomplete-4"));
+    assert!(!h.visible("inventory-incomplete-2"));
     assert_eq!(h.label_text(LogonTask.label()), "—");
     assert_eq!(h.label_text("Startup folder"), "1");
     for i in 0..=5 {
@@ -576,6 +579,7 @@ fn incomplete_startup_counts_distinguish_missing_partial_and_zero() {
     h.frame();
     assert_eq!(h.label_text(PackagedApp.label()), "1");
     assert!(h.visible("inventory-share-5"));
+    assert!(!h.visible("inventory-incomplete-5"));
     h.click("inventory-refresh");
     send(windows_startup("").unwrap());
     h.frame();
@@ -622,6 +626,11 @@ fn recovery_frames_fade_in_exact_shares_and_cancel_when_the_total_is_lost() {
         deliver(&mut h, true);
         clock::advance(Duration::from_secs(1));
         h.frame();
+        let count_origin = |h: &Harness| {
+            let rect = h.rect("Registry");
+            (rect.x, rect.y)
+        };
+        let origin = count_origin(&h);
         let mut preview = std::env::var_os("TASKMANAGER_RECOVERY_PREVIEW")
             .filter(|_| mode == Motion::Fps60)
             .map(|path| {
@@ -701,6 +710,7 @@ fn recovery_frames_fade_in_exact_shares_and_cancel_when_the_total_is_lost() {
             h.click("inventory-refresh");
             deliver(&mut h, partial);
             assert_eq!(h.visible("inventory-share-1"), !partial);
+            assert_eq!(origin, count_origin(&h));
             assert_eq!(panel(&h).is_some(), !partial && mode != Motion::Off);
             clock::advance(Duration::from_millis(60));
             h.frame();
@@ -741,6 +751,24 @@ fn desktop_failure_keeps_folder_results_and_verified_zeroes_in_both_languages() 
         clock::advance(std::time::Duration::from_secs(1));
         h.frame();
         assert_eq!(h.label_text("Startup folder"), "2+");
+        let middle = |id: &str| {
+            let rect = h.rect(id);
+            rect.y + rect.height / 2.
+        };
+        for slot in 1..=5 {
+            let caption = format!("inventory-caption-{slot}");
+            assert!((middle("inventory-caption-0") - middle(&caption)).abs() <= 1.);
+        }
+        assert!((middle("inventory-count") - middle("Startup folder")).abs() <= 1.);
+        let hint = h.tooltip("inventory-incomplete-2").unwrap();
+        assert_eq!(hint, h.tooltip("Startup folder").unwrap());
+        assert!(hint.contains(if lang == Language::Spanish {
+            "más"
+        } else {
+            "more"
+        }));
+        assert_ne!(hint, h.tooltip("inventory-incomplete-1").unwrap());
+        assert!(!h.visible("inventory-incomplete-4"));
         for source in [Registry, Other] {
             assert_eq!(h.label_text(source.label()), "—");
         }

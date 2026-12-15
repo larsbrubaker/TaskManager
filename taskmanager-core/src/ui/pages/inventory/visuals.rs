@@ -119,39 +119,42 @@ pub(super) fn overview(b: &Rc<Browser>, f: &Fonts) -> View {
         } else {
             text
         };
+        let detail;
+        let hint = if !missing {
+            text
+        } else if n == Some(0) {
+            f.tr("Count unknown. This source could not be read completely.")
+        } else {
+            detail = format!(
+                "{text} · {}",
+                f.tr("Only readable entries are counted. There may be more.")
+            );
+            &detail
+        };
         let number = label(f, text, size)
             .with_name(id)
             .with_color(accent)
             .with_h_anchor(HAnchor::STRETCH)
             .with_ellipsis_if_clipped(true)
-            .with_tooltip(if missing {
-                f.tr("Incomplete count")
-            } else {
-                text
-            });
-        let mut layout = column().with_gap(2.);
-        let mut body = column().with_gap(4.);
-        // The localized total needs the full width. Place its ring beside
-        // the heading, leaving the other cards' rings beside their numbers.
-        let summary = stacked && slot == 0;
-        let (first, second): (View, View) = if summary {
-            (Box::new(number), heading)
-        } else {
-            (heading, Box::new(number))
+            .with_tooltip(hint);
+        // Share two aligned rows across all Startup sources. The localized
+        // total needs the full lower row, so its ring sits by the title.
+        let full_row = |child: View| -> View {
+            Box::new(row().with_v_anchor(VAnchor::STRETCH).add_flex(child, 1.))
         };
-        let mut bottom = None;
-        if summary {
-            bottom = Some(first);
-        } else if stacked {
-            layout = layout.add(first);
+        let number: View = Box::new(number);
+        let (top, main, bottom) = if !stacked {
+            let both: View = Box::new(column().with_gap(4.).add(heading).add(number));
+            (None, both, None)
+        } else if slot == 0 {
+            (None, heading, Some(full_row(number)))
         } else {
-            body = body.add(first);
-        }
-        body = body.add(second);
+            (Some(full_row(heading)), number, None)
+        };
         let mut content = row()
             .with_gap(if stacked { 2. } else { 5. })
             .with_v_anchor(VAnchor::STRETCH)
-            .add_flex(Box::new(body), 1.);
+            .add_flex(main, 1.);
         if let Some(n) = n.filter(|&n| !partial && total > 0 && n <= total) {
             let fraction = n as f64 / total as f64;
             let position = b.shares[slot]
@@ -183,10 +186,30 @@ pub(super) fn overview(b: &Rc<Browser>, f: &Fonts) -> View {
             ));
         } else {
             b.shares[slot].borrow_mut().take();
+            if missing {
+                // Keep the count in the same column as the share ring returns.
+                let info = label(f, crate::fonts::fa::INFO_CIRCLE.to_string(), 15.)
+                    .with_name(format!("inventory-incomplete-{slot}"))
+                    .with_color(caption_color)
+                    .with_h_anchor(HAnchor::CENTER)
+                    .with_v_anchor(VAnchor::CENTER)
+                    .with_tooltip(hint);
+                content = content.add(Box::new(
+                    agg_gui::SizedBox::new()
+                        .with_width(19.)
+                        .with_height(23.)
+                        .with_v_anchor(VAnchor::CENTER)
+                        .with_child(Box::new(info)),
+                ));
+            }
         }
-        let mut body = layout.add_flex(Box::new(content), 1.);
-        if let Some(number) = bottom {
-            body = body.add(number);
+        let mut body = column().with_gap(2.);
+        for child in top
+            .into_iter()
+            .chain([Box::new(content) as View])
+            .chain(bottom)
+        {
+            body = body.add_flex(child, 1.);
         }
         if driver {
             instrument_card(body, accent)
