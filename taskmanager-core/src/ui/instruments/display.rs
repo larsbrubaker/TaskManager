@@ -94,6 +94,16 @@ impl Display {
         display.progress = Some((position, fraction.clamp(0., 1.), mode));
         display
     }
+    /// A newly known fraction fades in at the measured angle. Starting
+    /// its sweep at zero would imply a previous reading that never existed.
+    pub(in crate::ui) fn with_share_reveal(
+        mut self,
+        start: web_time::Instant,
+        mode: crate::settings::Motion,
+    ) -> Self {
+        self.motion = Some(super::transition::Transition::share_reveal(start, mode));
+        self
+    }
     pub fn title(title: &str) -> Self {
         Self::headline(title, "")
     }
@@ -249,13 +259,17 @@ impl Widget for Display {
         if self.bounds.width.min(self.bounds.height) < 5. {
             return None;
         }
-        if let Some((position, target, mode)) = &self.progress {
-            position.deadline(*target, *mode)
-        } else if let Some(motion) = &self.motion {
-            motion.deadline()
-        } else {
-            self.activity_frame
-        }
+        self.progress
+            .as_ref()
+            .and_then(|(position, target, mode)| position.deadline(*target, *mode))
+            .into_iter()
+            .chain(
+                self.motion
+                    .as_ref()
+                    .and_then(super::transition::Transition::deadline),
+            )
+            .chain(self.activity_frame)
+            .min()
     }
     fn paint(&mut self, ctx: &mut dyn DrawCtx) {
         let (w, h) = (self.bounds.width, self.bounds.height);
@@ -269,7 +283,10 @@ impl Widget for Display {
                     let color =
                         ChannelPalette::for_look(self.dark_panel || ctx.visuals().is_dark())
                             .color(*channel);
-                    share_ring(ctx, w, h, value, color);
+                    let opacity = self.motion.as_mut().map_or(1., |t| t.tick() as f32);
+                    if opacity > 0. {
+                        share_ring(ctx, w, h, value, color.with_alpha(opacity));
+                    }
                 }
             }
             Face::Activity(channel, start, mode) => {
@@ -471,7 +488,7 @@ fn share_ring(ctx: &mut dyn DrawCtx, w: f64, h: f64, value: f64, color: Color) {
         return;
     }
     ctx.set_line_width(4.);
-    ctx.set_stroke_color(color.with_alpha(0.16));
+    ctx.set_stroke_color(color.with_alpha(color.a * 0.16));
     ctx.begin_path();
     ctx.circle(x, y, r);
     ctx.stroke();

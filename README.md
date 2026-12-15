@@ -258,7 +258,8 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   current state. An unreadable manifest leaves the other sources available.
   In a **Partial list**, `1+` means at least one entry was found, `—` means
   no count was available and `0` means the source was checked and empty.
-  The share rings return once a refresh finds a complete listing.
+  Share rings disappear as soon as the total becomes uncertain. When a
+  complete listing returns, they fade in together at their measured values.
   Startup and Services filter highlights
   reverse smoothly when you change your selection mid-transition.
   Row details fade in as the highlight moves. Confirmation prompts and buttons

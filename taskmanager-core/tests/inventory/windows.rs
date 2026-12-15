@@ -582,3 +582,128 @@ fn incomplete_startup_counts_distinguish_missing_partial_and_zero() {
     assert_eq!(h.label_text(PackagedApp.label()), "0");
     assert_eq!(h.label_text(LogonTask.label()), "0");
 }
+
+#[test]
+fn recovery_frames_fade_in_exact_shares_and_cancel_when_the_total_is_lost() {
+    use agg_gui::widget::find_widget_by_id;
+    use std::time::Duration;
+    use taskmanager_core::{platform::inventory::StartupSource, settings::Motion};
+    let _time = clock::scoped_virtual(None);
+    for mode in [Motion::Fps30, Motion::Fps60, Motion::Fps120, Motion::Off] {
+        ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+        let state = AppState::new();
+        state.start_demo();
+        state.edit_settings(|s| s.motion = mode);
+        let service = Arc::new(Delayed::default());
+        state.set_services(service.clone());
+        state.set_page(Page::StartupApps);
+        let mut h = Harness::with_state(state);
+        h.size = Size::new(800., 600.);
+        let deliver = |h: &mut Harness, partial| {
+            let mut report = taskmanager_core::platform::parse::reports::windows_startup(
+                "Mail\tMorgan\tMail.exe\tStartup\nNotes\tMorgan\tNotes.exe\tHKCU\\Run",
+            )
+            .unwrap();
+            if partial {
+                report
+                    .incomplete_startup_sources
+                    .push(StartupSource::PackagedApp);
+            }
+            service
+                .0
+                .lock()
+                .unwrap()
+                .take()
+                .unwrap()
+                .send(Ok(report))
+                .unwrap();
+            h.frame();
+        };
+        deliver(&mut h, true);
+        clock::advance(Duration::from_secs(1));
+        h.frame();
+        let mut preview = std::env::var_os("TASKMANAGER_RECOVERY_PREVIEW")
+            .filter(|_| mode == Motion::Fps60)
+            .map(|path| {
+                let mut encoder = png::Encoder::new(std::fs::File::create(path).unwrap(), 800, 600);
+                encoder.set_color(png::ColorType::Rgba);
+                encoder.set_animated(15, 0).unwrap();
+                encoder.write_header().unwrap()
+            });
+        let mut capture = |h: &mut Harness, delay| {
+            let mut fb = agg_gui::Framebuffer::new(800, 600);
+            h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+            let pixels = fb.pixels_flipped();
+            if let Some(writer) = preview.as_mut().filter(|_| delay != 0) {
+                writer.set_frame_delay(delay, 60).unwrap();
+                writer.write_image_data(&pixels).unwrap();
+            }
+            pixels
+        };
+        capture(&mut h, 48);
+        let panel = |h: &Harness| {
+            find_widget_by_id(h.app.root(), "inventory-filter-1")
+                .unwrap()
+                .next_draw_deadline()
+        };
+        h.click("inventory-refresh");
+        deliver(&mut h, false);
+        let start = clock::now();
+        let mut frames = 0;
+        let ring = h.rect("inventory-share-1");
+        let region = |pixels: &[u8]| {
+            let left = ring.x as usize * 4;
+            pixels
+                .as_chunks::<3200>()
+                .0
+                .iter()
+                .skip((600. - ring.y - ring.height) as usize)
+                .take(ring.height as usize)
+                .flat_map(|row| row[left..left + ring.width as usize * 4].iter().copied())
+                .collect::<Vec<_>>()
+        };
+        let first = region(&capture(&mut h, 1));
+        let mut middle = None;
+        while let Some(next) = panel(&h) {
+            assert!(next > clock::now());
+            assert_eq!(h.label_text("Registry"), "1");
+            assert_eq!(
+                h.tooltip("inventory-share-1").as_deref(),
+                Some("1 of 2 · 50.0%")
+            );
+            clock::advance(next - clock::now());
+            h.frame();
+            frames += 1;
+            assert!(frames <= 26);
+            assert_eq!(ring, h.rect("inventory-share-1"));
+            if mode == Motion::Fps60 || frames == 2 {
+                let delay = if panel(&h).is_none() { 60 } else { 1 };
+                let pixels = capture(&mut h, delay);
+                if frames == 2 {
+                    middle = Some(region(&pixels));
+                }
+            }
+        }
+        if let Some(mid) = middle {
+            let end = region(&capture(&mut h, 0));
+            assert!(first != mid && mid != end && first != end);
+        }
+        assert_eq!(
+            frames,
+            (0.21 * f64::from(mode.fps())).ceil() as usize,
+            "{mode:?}"
+        );
+        assert_eq!(
+            clock::since(start),
+            Duration::from_millis(if mode == Motion::Off { 0 } else { 210 })
+        );
+        for partial in [true, false, true] {
+            h.click("inventory-refresh");
+            deliver(&mut h, partial);
+            assert_eq!(h.visible("inventory-share-1"), !partial);
+            assert_eq!(panel(&h).is_some(), !partial && mode != Motion::Off);
+            clock::advance(Duration::from_millis(60));
+            h.frame();
+        }
+    }
+}

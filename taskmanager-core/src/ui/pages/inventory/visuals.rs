@@ -2,6 +2,15 @@
 use super::*;
 use crate::ui::instruments::{Display, Needle};
 
+/// Rebuilds from typing or clicking a filter must not restart the reveal.
+#[derive(Clone, Copy, Default)]
+pub(super) enum Rings {
+    #[default]
+    Ready,
+    Missing,
+    Returning(web_time::Instant),
+}
+
 pub(super) fn overview(b: &Rc<Browser>, f: &Fonts) -> View {
     use Request::*;
     let d = b.data.borrow();
@@ -34,6 +43,17 @@ pub(super) fn overview(b: &Rc<Browser>, f: &Fonts) -> View {
         && StartupSource::ALL
             .into_iter()
             .any(|s| d.report.startup_incomplete(s));
+    if windows_startup {
+        if partial || total == 0 {
+            b.rings.set(Rings::Missing);
+        } else if mode == crate::settings::Motion::Off {
+            b.rings.set(Rings::Ready);
+        } else if matches!(b.rings.get(), Rings::Missing) {
+            b.rings.set(Rings::Returning(agg_gui::clock::now()));
+        }
+    } else {
+        b.rings.set(Rings::Ready);
+    }
     let metric = |slot: usize, name: &str, text: &str, id: &str, ch: Channel, n: Option<usize>| {
         let missing =
             partial && slot > 0 && d.report.startup_incomplete(StartupSource::ALL[slot - 1]);
@@ -139,7 +159,11 @@ pub(super) fn overview(b: &Rc<Browser>, f: &Fonts) -> View {
                 .get_or_insert_with(|| Needle::settled(fraction))
                 .clone();
             let ring = Display::share(ch, fraction, position, mode);
-            let ring = if driver { ring.on_dark_panel() } else { ring };
+            let ring = match b.rings.get() {
+                Rings::Returning(start) => ring.with_share_reveal(start, mode),
+                _ if driver => ring.on_dark_panel(),
+                _ => ring,
+            };
             let ring = ring
                 .with_name(format!("inventory-share-{slot}"))
                 .with_tooltip(format!(

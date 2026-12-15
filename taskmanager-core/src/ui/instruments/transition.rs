@@ -106,6 +106,12 @@ impl Transition {
         slide.duration = (slide.duration * (to - from).abs().sqrt()).max(0.1);
         slide
     }
+    pub fn share_reveal(start: Instant, mode: Motion) -> Self {
+        Self {
+            start,
+            ..Self::navigation(0., 1., mode)
+        }
+    }
     pub fn page_reveal(mode: Motion, start: Instant) -> Self {
         Self {
             start,

@@ -216,6 +216,7 @@ struct Browser {
     reveal: split::FilterReveal,
     highlights: [RefCell<Option<crate::ui::instruments::transition::Transition>>;
         StartupSource::ALL.len() + 1],
+    rings: Cell<visuals::Rings>,
     shares: [RefCell<Option<crate::ui::instruments::Needle>>; StartupSource::ALL.len() + 1],
     loading: Cell<Option<web_time::Instant>>,
     replay_sample: Cell<Option<(Request, Option<usize>)>>,
@@ -472,6 +473,7 @@ fn listing(state: &AppState, request: Request) -> Rc<Browser> {
         selection: Default::default(),
         reveal: Default::default(),
         highlights: Default::default(),
+        rings: Default::default(),
         shares: Default::default(),
         loading: Default::default(),
         replay_sample: Cell::default(),
