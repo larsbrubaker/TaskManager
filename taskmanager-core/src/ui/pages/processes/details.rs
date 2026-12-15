@@ -412,10 +412,10 @@ fn action_button(
     let enabled = action != Action::Reveal || b.reveal.borrow().is_none();
     // Destructive actions keep their labels at every window width.
     let button = match action {
-        Action::Copy if b.properties.compact.get() => {
+        Action::Copy if b.motion.properties.compact.get() => {
             icon_button(f, crate::fonts::fa::FILES_O, title)
         }
-        Action::Reveal if b.properties.compact.get() => {
+        Action::Reveal if b.motion.properties.compact.get() => {
             icon_button(f, crate::fonts::fa::FOLDER_OPEN, title)
         }
         _ => Button::new(f.tr(title), f.ui.clone()).secondary(),

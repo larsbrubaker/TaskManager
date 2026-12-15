@@ -3,7 +3,7 @@
 use super::*;
 use crate::process::ProcessRow;
 
-pub(super) struct Rankings {
+pub(crate) struct Rankings {
     wakeups: ranking::Switch,
     idle: ranking::Switch,
 }

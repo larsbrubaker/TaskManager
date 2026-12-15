@@ -13,10 +13,8 @@ pub(crate) enum DiskScope {
 pub(crate) struct Browse {
     pub search: Rc<RefCell<String>>,
     pub sort: Cell<Option<(usize, bool)>>,
-    pub fault_subset: Rc<Cell<bool>>,
-    pub show_calls: Rc<Cell<bool>>,
-    pub show_page_ins: Rc<Cell<bool>>,
-    pub show_messages: Rc<Cell<bool>>,
+    pub energy_motion: std::cell::OnceCell<Rc<crate::ui::pages::performance::EnergyRankings>>,
+    pub process_motion: std::cell::OnceCell<Rc<crate::ui::pages::processes::Presentation>>,
     pub process_mode: Cell<usize>,
     pub process_scroll: Rc<Cell<f64>>,
     // The same startup menu index can mean a status or a source.

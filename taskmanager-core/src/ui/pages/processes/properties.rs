@@ -11,20 +11,13 @@ const EXTRA: f64 = 144.;
 
 #[derive(Default)]
 pub(super) struct Panel {
-    expanded: Rc<Cell<bool>>,
+    expanded: Cell<bool>,
     pub(super) compact: Cell<bool>,
     slide: RefCell<Option<Transition>>,
     height: Cell<f64>,
 }
 
 impl Panel {
-    pub(super) fn new(expanded: Rc<Cell<bool>>) -> Self {
-        Self {
-            expanded,
-            ..Self::default()
-        }
-    }
-
     pub(super) fn target(&self, open: bool, mode: Motion) {
         self.expanded.set(open);
         self.slide.replace((mode != Motion::Off).then(|| {
@@ -57,17 +50,20 @@ struct Details {
 
 impl Details {
     fn deadline(&self) -> Option<web_time::Instant> {
-        self.browser
+        let motion = &self.browser.motion;
+        motion
             .properties
             .slide
             .borrow()
             .as_ref()
             .and_then(Transition::deadline)
             .into_iter()
-            .chain(self.browser.calls.deadline())
-            .chain(self.browser.messages.deadline())
-            .chain(self.browser.page_ins.deadline())
-            .chain(self.browser.subset.deadline())
+            .chain(motion.context.deadline())
+            .chain(motion.ranking.deadline())
+            .chain(motion.calls.deadline())
+            .chain(motion.messages.deadline())
+            .chain(motion.page_ins.deadline())
+            .chain(motion.subset.deadline())
             .min()
     }
 }
@@ -101,7 +97,7 @@ impl Widget for Details {
     fn layout(&mut self, size: Size) -> Size {
         let b = &self.browser;
         b.refresh();
-        let panel = &b.properties;
+        let panel = &b.motion.properties;
         if panel.expanded.get()
             && !b
                 .latest
@@ -138,14 +134,14 @@ pub(super) fn details(browser: &Rc<Browser>, fonts: &Fonts) -> View {
             let mode = key.state.settings().motion;
             (
                 key.version(),
-                key.context.advance(mode),
-                key.ranking.advance(mode),
-                key.subset.advance(mode),
-                key.calls.advance(mode),
-                key.messages.advance(mode),
-                key.page_ins.advance(mode),
-                key.properties.height.get() > 0.,
-                key.properties.compact.get(),
+                key.motion.context.advance(mode),
+                key.motion.ranking.advance(mode),
+                key.motion.subset.advance(mode),
+                key.motion.calls.advance(mode),
+                key.motion.messages.advance(mode),
+                key.motion.page_ins.advance(mode),
+                key.motion.properties.height.get() > 0.,
+                key.motion.properties.compact.get(),
             )
         }),
         move || details::build(&b, &f),
@@ -161,13 +157,13 @@ pub(super) fn details(browser: &Rc<Browser>, fonts: &Fonts) -> View {
 
 pub(super) fn button(browser: &Rc<Browser>, f: &Fonts) -> View {
     let b = browser.clone();
-    let label = if b.properties.expanded.get() {
+    let label = if b.motion.properties.expanded.get() {
         "Fewer details"
     } else {
         "Properties"
     };
-    let button = if b.properties.compact.get() {
-        let icon = if b.properties.expanded.get() {
+    let button = if b.motion.properties.compact.get() {
+        let icon = if b.motion.properties.expanded.get() {
             crate::fonts::fa::ARROW_DOWN
         } else {
             crate::fonts::fa::INFO_CIRCLE
@@ -177,8 +173,10 @@ pub(super) fn button(browser: &Rc<Browser>, f: &Fonts) -> View {
         Button::new(f.tr(label), f.ui.clone()).secondary()
     };
     Box::new(button.with_name("process-properties").on_click(move || {
-        b.properties
-            .target(!b.properties.expanded.get(), b.state.settings().motion);
+        b.motion.properties.target(
+            !b.motion.properties.expanded.get(),
+            b.state.settings().motion,
+        );
         b.change();
     }))
 }
@@ -214,12 +212,12 @@ pub(super) fn append(
     f: &Fonts,
     p: &ProcessRow,
 ) -> FlexColumn {
-    if b.properties.height.get() == 0. {
+    if b.motion.properties.height.get() == 0. {
         return body;
     }
-    let subset = p.fault_detail.filter(|_| b.subset.shown.get());
+    let subset = p.fault_detail.filter(|_| b.motion.subset.shown.get());
     let has_messages = p.messages_sent.is_value() || p.messages_received.is_value();
-    let messages = has_messages && b.messages.shown.get();
+    let messages = has_messages && b.motion.messages.shown.get();
     let count = |n| display(n, |v: u32| format_count(v.into()));
     let mut values = vec![
         (
@@ -300,7 +298,7 @@ pub(super) fn append(
         ),
     ];
     let can_switch = p.cpu_split.is_some() && (p.unix_calls.is_value() || p.mach_calls.is_value());
-    let columns = if can_switch && b.calls.shown.get() {
+    let columns = if can_switch && b.motion.calls.shown.get() {
         values.insert(
             4,
             (
@@ -346,7 +344,7 @@ pub(super) fn append(
     }
     let switches = p.context_switches.is_value() || p.switches_per_sec.is_value();
     let page_ins = p.page_ins.is_value() || p.page_ins_per_sec.is_value();
-    if page_ins && (!switches || b.page_ins.shown.get()) {
+    if page_ins && (!switches || b.motion.page_ins.shown.get()) {
         values.push((
             "Page ins/sec",
             "page-in-rate",
@@ -413,7 +411,7 @@ pub(super) fn append(
             };
             // Keep headings short enough for six cells in a compact panel.
             let short_start =
-                b.properties.compact.get() && *id == "start" && value.ends_with(" UTC");
+                b.motion.properties.compact.get() && *id == "start" && value.ends_with(" UTC");
             let caption = match *id {
                 "start" if short_start => "Started (UTC)",
                 "messages-sent" => "Msgs sent",
@@ -545,14 +543,14 @@ pub(super) fn append(
                 (Some(detail), "faults" | "fault-rate") => {
                     faults::cell(b, f, detail.kind, id, cell)
                 }
-                _ if events => property_toggle(b, f, id, cell, |b| &b.page_ins),
-                _ if pair => property_toggle(b, f, id, cell, |b| &b.calls),
-                _ if io_pair => property_toggle(b, f, id, cell, |b| &b.messages),
+                _ if events => property_toggle(b, f, id, cell, |b| &b.motion.page_ins),
+                _ if pair => property_toggle(b, f, id, cell, |b| &b.motion.calls),
+                _ if io_pair => property_toggle(b, f, id, cell, |b| &b.motion.messages),
                 _ => cell,
             };
             // Keep both rows aligned, including recordings without CPU splits.
             let weight = if matches!(*id, "start" | "uptime") {
-                match (columns, b.properties.compact.get()) {
+                match (columns, b.motion.properties.compact.get()) {
                     (5, true) => 1.8,
                     (5, false) => 1.55,
                     (_, true) => 1.35,
@@ -566,7 +564,8 @@ pub(super) fn append(
         let browser = b.clone();
         let fade = agg_gui::widgets::Opacity::from_fn(
             move || {
-                let progress = (browser.properties.height.get() / 48. - i as f64).clamp(0., 1.);
+                let progress =
+                    (browser.motion.properties.height.get() / 48. - i as f64).clamp(0., 1.);
                 progress * progress * (3. - 2. * progress)
             },
             Box::new(line),

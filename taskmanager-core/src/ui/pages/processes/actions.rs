@@ -73,7 +73,7 @@ impl Action {
             return;
         }
         match self {
-            Self::Properties => b.properties.target(true, b.state.settings().motion),
+            Self::Properties => b.motion.properties.target(true, b.state.settings().motion),
             Self::End | Self::Force => {
                 b.reset_actions();
                 b.confirm.set(Some((key, self == Self::Force)));

@@ -16,7 +16,7 @@ pub(super) fn build(b: &Rc<Browser>, f: &Fonts, table: &crate::ProcessTable) -> 
     let supported = table.iter().any(|p| {
         !p.is_exited() && (p.context_switches.is_value() || p.switches_per_sec.is_value())
     });
-    let switches = supported && b.context.shown.get();
+    let switches = supported && b.motion.context.shown.get();
     let (first, metric) = if switches {
         (
             leaders(live.clone(), |p| {
@@ -34,7 +34,7 @@ pub(super) fn build(b: &Rc<Browser>, f: &Fonts, table: &crate::ProcessTable) -> 
             Metric::Cpu,
         )
     };
-    let faults = b.ranking.shown.get();
+    let faults = b.motion.ranking.shown.get();
     let kind = faults
         .then(|| {
             table
@@ -44,7 +44,7 @@ pub(super) fn build(b: &Rc<Browser>, f: &Fonts, table: &crate::ProcessTable) -> 
         })
         .flatten();
     let (other, second) = if faults {
-        let metric = Metric::Faults(kind.filter(|_| b.subset.shown.get()));
+        let metric = Metric::Faults(kind.filter(|_| b.motion.subset.shown.get()));
         (leaders(live, |p| metric.score(p)), metric)
     } else {
         (leaders(live, |p| p.memory.into_value()), Metric::Memory)
@@ -56,7 +56,7 @@ pub(super) fn build(b: &Rc<Browser>, f: &Fonts, table: &crate::ProcessTable) -> 
     let left = agg_gui::widgets::Opacity::from_fn(
         move || {
             if supported {
-                owner.context.level().abs()
+                owner.motion.context.level().abs()
             } else {
                 1.
             }
@@ -68,9 +68,9 @@ pub(super) fn build(b: &Rc<Browser>, f: &Fonts, table: &crate::ProcessTable) -> 
     let owner = b.clone();
     let right = agg_gui::widgets::Opacity::from_fn(
         move || {
-            owner.ranking.level().abs()
+            owner.motion.ranking.level().abs()
                 * if kind.is_some() {
-                    owner.subset.level().abs()
+                    owner.motion.subset.level().abs()
                 } else {
                     1.
                 }
@@ -190,7 +190,7 @@ fn list(
         use crate::ui::SecondaryButton as _;
         if let Some(kind) = kind {
             let owner = b.clone();
-            let title = if b.subset.shown.get() {
+            let title = if b.motion.subset.shown.get() {
                 "All faults"
             } else {
                 faults::short_rate(kind)
@@ -201,7 +201,7 @@ fn list(
                     .with_compact()
                     .with_name("rank-subset")
                     .with_font_size(12.)
-                    .with_tooltip(f.tr(faults::toggle_hint(kind, b.subset.shown.get())))
+                    .with_tooltip(f.tr(faults::toggle_hint(kind, b.motion.subset.shown.get())))
                     .on_click(move || owner.toggle_faults()),
             ));
         }
@@ -217,7 +217,11 @@ fn list(
                 })
                 .with_font_size(12.)
                 .on_click(move || {
-                    let switch = if left { &owner.context } else { &owner.ranking };
+                    let switch = if left {
+                        &owner.motion.context
+                    } else {
+                        &owner.motion.ranking
+                    };
                     switch.toggle(owner.state.settings().motion);
                     owner.change();
                 }),

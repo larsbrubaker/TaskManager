@@ -34,15 +34,16 @@ pub(super) fn toggle_hint(kind: FaultKind, subset: bool) -> &'static str {
 
 impl Browser {
     pub(super) fn toggle_faults(&self) {
-        self.subset.toggle(self.state.settings().motion);
+        self.motion.subset.toggle(self.state.settings().motion);
         self.change();
     }
 }
 
 pub(super) fn cell(b: &Rc<Browser>, f: &Fonts, kind: FaultKind, id: &str, child: View) -> View {
     let owner = b.clone();
-    let faded = agg_gui::widgets::Opacity::from_fn(move || owner.subset.level().abs(), child)
-        .with_h_anchor(HAnchor::STRETCH);
+    let faded =
+        agg_gui::widgets::Opacity::from_fn(move || owner.motion.subset.level().abs(), child)
+            .with_h_anchor(HAnchor::STRETCH);
     let click = b.clone();
     Box::new(
         Clickable::new(Box::new(faded))
@@ -53,7 +54,7 @@ pub(super) fn cell(b: &Rc<Browser>, f: &Fonts, kind: FaultKind, id: &str, child:
             } else {
                 "property-fault-rate-toggle"
             })
-            .with_tooltip(f.tr(toggle_hint(kind, b.subset.shown.get())))
+            .with_tooltip(f.tr(toggle_hint(kind, b.motion.subset.shown.get())))
             .on_click(move || click.toggle_faults()),
     )
 }

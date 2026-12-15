@@ -5,6 +5,7 @@ mod cards;
 pub(super) mod cpu;
 pub(super) mod demand;
 mod energy;
+pub(crate) use energy::Rankings as EnergyRankings;
 pub(super) mod gpu;
 mod header;
 pub(super) mod load;
@@ -61,7 +62,11 @@ pub fn build(state: &AppState, fonts: &Fonts) -> View {
         move || {
             let views = cpu::Views::default();
             let cursor = LinkedCursor::default();
-            let ranking = energy::Rankings::new(&state);
+            let ranking = state
+                .browse()
+                .energy_motion
+                .get_or_init(|| energy::Rankings::new(&state))
+                .clone();
             // Keep the newest sample and its hover target clear of the thumb.
             let content = Box::new(
                 vertical_scroll(live(

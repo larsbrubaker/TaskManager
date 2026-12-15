@@ -65,13 +65,10 @@ impl Branch {
     }
 }
 
-struct Browser {
-    icons: icons::Shared,
-    turn: RefCell<Option<Turn>>,
-    state: AppState,
-    query: RefCell<Query>,
-    sessions: Option<Rc<inventory::Sessions>>,
-    usage: RefCell<usage::Usage>,
+/// Retain the current frame and deadlines when Settings rebuilds the page.
+/// No callbacks, sampled rows, process identities or actions live here.
+#[derive(Default)]
+pub(crate) struct Presentation {
     properties: properties::Panel,
     context: ranking::Switch,
     ranking: ranking::Switch,
@@ -79,6 +76,16 @@ struct Browser {
     calls: ranking::Switch,
     messages: ranking::Switch,
     page_ins: ranking::Switch,
+}
+
+struct Browser {
+    icons: icons::Shared,
+    turn: RefCell<Option<Turn>>,
+    state: AppState,
+    query: RefCell<Query>,
+    sessions: Option<Rc<inventory::Sessions>>,
+    usage: RefCell<usage::Usage>,
+    motion: Rc<Presentation>,
     version: Cell<u64>,
     sources: Cell<(u64, u64)>,
     latest: RefCell<Option<Arc<Snapshot>>>,
@@ -265,13 +272,16 @@ pub fn build(state: &AppState, fonts: &Fonts) -> View {
         turn: RefCell::default(),
         state: state.clone(),
         usage: RefCell::default(),
-        properties: properties::Panel::new(view.expanded.clone()),
-        context: ranking::Switch::new(state.rank_context()),
-        ranking: ranking::Switch::new(state.rank_faults()),
-        subset: ranking::Switch::new(view.fault_subset.clone()),
-        calls: ranking::Switch::new(view.show_calls.clone()),
-        page_ins: ranking::Switch::new(view.show_page_ins.clone()),
-        messages: ranking::Switch::new(view.show_messages.clone()),
+        motion: view
+            .process_motion
+            .get_or_init(|| {
+                Rc::new(Presentation {
+                    context: ranking::Switch::new(state.rank_context()),
+                    ranking: ranking::Switch::new(state.rank_faults()),
+                    ..Presentation::default()
+                })
+            })
+            .clone(),
         sessions: users.then(|| inventory::Sessions::new(state)),
         query: RefCell::new(query),
         version: Cell::new(0),
