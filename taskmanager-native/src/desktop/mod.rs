@@ -57,6 +57,19 @@ fn register() -> Result<GlobalHotKeyManager, String> {
     Ok(manager)
 }
 
+// X11 clients can remap their window. Wayland clients cannot unminimize
+// themselves. Both display variables can exist in the same session.
+#[cfg(any(target_os = "linux", test))]
+fn linux_can_hide(
+    handle: Option<agg_gui_shell::winit::raw_window_handle::RawWindowHandle>,
+) -> bool {
+    use agg_gui_shell::winit::raw_window_handle::RawWindowHandle;
+    matches!(
+        handle,
+        Some(RawWindowHandle::Xlib(_) | RawWindowHandle::Xcb(_))
+    )
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Close {
     Exit,
@@ -127,8 +140,18 @@ impl Desktop {
         self.window.focus_window();
         self.window.request_redraw();
     }
+    fn can_restore(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            use agg_gui_shell::winit::raw_window_handle::HasWindowHandle;
+            if !linux_can_hide(self.window.window_handle().ok().map(|h| h.as_raw())) {
+                return false;
+            }
+        }
+        self.tray.as_ref().is_some_and(|t| t.ready())
+    }
     pub fn close(&mut self, state: &AppState) -> bool {
-        let can_restore = self.tray.as_ref().is_some_and(|t| t.ready());
+        let can_restore = self.can_restore();
         match closing(state.settings().hide_on_close, can_restore) {
             Close::Exit => return true,
             Close::Hide => {
@@ -189,7 +212,7 @@ impl Desktop {
             changed = true;
         }
         // Never leave a window hidden after losing its only restore control.
-        if self.hidden && !self.tray.as_ref().is_some_and(|t| t.ready()) {
+        if self.hidden && !self.can_restore() {
             self.show();
         }
         if changed {
@@ -227,4 +250,22 @@ fn close_only_hides_with_a_working_return_path() {
     assert_eq!(closing(true, false), Close::Minimize);
     assert_eq!(closing(false, true), Close::Exit);
     assert_eq!(closing(false, false), Close::Exit);
+}
+
+#[cfg(test)]
+#[test]
+fn linux_hide_requires_a_restorable_window_backend() {
+    use agg_gui_shell::winit::raw_window_handle::{
+        RawWindowHandle, WaylandWindowHandle, XcbWindowHandle, XlibWindowHandle,
+    };
+    assert!(linux_can_hide(Some(RawWindowHandle::Xlib(
+        XlibWindowHandle::new(1)
+    ))));
+    assert!(linux_can_hide(Some(RawWindowHandle::Xcb(
+        XcbWindowHandle::new(1.try_into().unwrap())
+    ))));
+    // Only the backend tag is inspected. Never pass this token to Wayland.
+    let surface = WaylandWindowHandle::new(std::ptr::NonNull::dangling());
+    assert!(!linux_can_hide(Some(RawWindowHandle::Wayland(surface))));
+    assert!(!linux_can_hide(None));
 }

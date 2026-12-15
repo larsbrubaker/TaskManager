@@ -105,7 +105,7 @@ button remains available in Settings. Meter previews ease for 360 ms between rea
 icon updates, shortcut registration and window hiding/restoration. Linux
 uses StatusNotifierItem and limits the global shortcut and app icon to X11.
 An Ubuntu ARM VM verified delayed tray registration, latest readings, menu actions and watcher loss on a private D-Bus session.
-Real X11 and Wayland desktops and Windows still need on-device checks.
+On Linux the window handle determines whether a registered tray can restore the app. Run `dbus-run-session -- xvfb-run -a bash scripts/check-linux-windows.sh` to check all seven X11 icon modes, tray activation, watcher loss and Wayland minimize fallback with both display sockets available. Physical Linux and Windows desktops still need on-device checks.
 Desktop Settings checks the latest public GitHub release on demand and optionally
 at launch (off by default). The check runs on a worker and survives page changes.
 Only newer stable versions get a dismissible notice. The user opens the release

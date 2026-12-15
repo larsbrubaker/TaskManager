@@ -97,6 +97,10 @@ resvg = { version = "0.50", default-features = false }
 # Match the PackageKit worker. The default Tokio backend also changes zbus globally.
 ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# Read the actual window map state and _NET_WM_ICON on an isolated X server.
+x11rb = "0.13"
+
 [dev-dependencies]
 agg-gui-wgpu = { path = "../../agg-gui/agg-gui-wgpu", version = "0.11.0", default-features = false }
 resvg = { version = "0.50", default-features = false }

@@ -45,11 +45,7 @@ fn wait_until(reason: &str, mut condition: impl FnMut() -> bool) {
     }
 }
 
-#[test]
-fn linux_tray_registration_updates_actions_and_watcher_loss() {
-    if std::env::var_os("TASKMANAGER_CHECK_TRAY").is_none() {
-        return;
-    }
+fn watcher() -> (Connection, mpsc::Receiver<String>, mpsc::Sender<()>) {
     let (registration, registered) = mpsc::channel();
     let (resume, gate) = mpsc::channel();
     let bus = Connection::session().unwrap();
@@ -63,6 +59,18 @@ fn linux_tray_registration_updates_actions_and_watcher_loss() {
         )
         .unwrap();
     bus.request_name(WATCHER).unwrap();
+    (bus, registered, resume)
+}
+
+#[path = "linux_window.rs"]
+mod window;
+
+#[test]
+fn linux_tray_registration_updates_actions_and_watcher_loss() {
+    if std::env::var_os("TASKMANAGER_CHECK_TRAY").is_none() {
+        return;
+    }
+    let (bus, registered, resume) = watcher();
     let (tx, actions) = mpsc::channel();
     listen(Sender {
         tx,
@@ -98,7 +106,7 @@ fn linux_tray_registration_updates_actions_and_watcher_loss() {
         item.get_property::<String>("Title").unwrap()
             == "TaskManager · CPU 89% · GPU 76% · Memoria 43%"
     });
-    assert_eq!(tray.ready(), std::env::var_os("WAYLAND_DISPLAY").is_none());
+    assert!(tray.ready());
     let icons: Vec<(i32, i32, Vec<u8>)> = item.get_property("IconPixmap").unwrap();
     let mut argb = reading(89).pixels(MeterIcon::All, 32);
     for pixel in argb.as_chunks_mut::<4>().0.iter_mut() {

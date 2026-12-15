@@ -54,11 +54,11 @@ jobs:
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Install tools for isolated package tests
+      - name: Install tools for isolated package and desktop tests
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends rpm flatpak dbus-daemon
+          sudo apt-get install -y --no-install-recommends rpm flatpak dbus-daemon xvfb xauth weston libxkbcommon-x11-0
 
       - name: cargo test
         env:
@@ -117,6 +117,11 @@ jobs:
       - name: Exercise the Linux tray on a private session bus
         if: runner.os == 'Linux'
         run: dbus-run-session -- env TASKMANAGER_CHECK_TRAY=1 cargo test -p taskmanager-native linux_tray_registration_updates_actions_and_watcher_loss
+
+      - name: Check native tray restoration and window icons under X11 and Wayland
+        if: runner.os == 'Linux'
+        timeout-minutes: 3
+        run: dbus-run-session -- xvfb-run -a bash scripts/check-linux-windows.sh
 
   wasm:
     # Playwright 1.59 ships Linux browser builds for Ubuntu 24.04.

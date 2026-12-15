@@ -174,7 +174,7 @@ impl Tray {
         self.errors.try_recv().ok()
     }
     pub(super) fn ready(&self) -> bool {
-        self.ready.load(Ordering::Acquire) && std::env::var_os("WAYLAND_DISPLAY").is_none()
+        self.ready.load(Ordering::Acquire)
     }
 }
 
