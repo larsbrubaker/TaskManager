@@ -482,6 +482,7 @@ fn neural_power_requires_matching_units_and_unambiguous_ownership() {
                 .map(|i| NpuInfo {
                     id: format!("ane{i}"),
                     name: "Neural Engine".into(),
+                    cores: Default::default(),
                     blocks: Value(2),
                 })
                 .collect(),

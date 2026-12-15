@@ -1,12 +1,9 @@
 //! macOS extras for the native platform: what sysinfo does not give us (PLAN §4.3).
 //!
-//! - Process identity: the kernel's process start time (`p_start`) as microseconds, the
-//!   fine-grained per-boot stamp `ProcessKey` needs (PLAN §4.4), with the owner's uid.
-//!   `proc_pidinfo(PROC_PIDTBSDINFO)` (`pbi_start_tvsec * 1e6 + pbi_start_tvusec`) is
-//!   tried first; it is refused for other users' processes without root, so those fall
-//!   back to `sysctl(CTL_KERN, KERN_PROC, KERN_PROC_PID)`, whose `kinfo_proc` carries the
-//!   same `p_start` and is readable for every process. Either way every process gets a
-//!   real stamp (no whole-second fallback keys on macOS).
+//! - Process identity: read the owner's uid and microsecond process start time
+//!   (`p_start`) for `ProcessKey` (PLAN §4.4). If `proc_pidinfo(PROC_PIDTBSDINFO)`
+//!   denies access to another user's process, `sysctl(KERN_PROC_PID)` returns
+//!   the same timestamp via `kinfo_proc`, preserving subsecond precision.
 //! - Kernel CPU split: `host_processor_info(PROCESSOR_CPU_LOAD_INFO)` per-CPU user /
 //!   system / idle / nice ticks; the kernel share is the system-tick delta.
 //! - Memory composition: `host_statistics64(HOST_VM_INFO64)` (wired, compressed, cached =
@@ -16,8 +13,8 @@
 //!   default processor set (works without root, unlike per-task thread info).
 //! - Applications: the main executable of a top-level `.app` bundle
 //!   (`process::kind::is_macos_bundle_main_executable`).
-//! - Machine facts: core classes (`hw.perflevelN.*`), cache totals, interface names and
-//!   kinds from `networksetup -listallhardwareports` (run once per `machine_info`).
+//! - Machine facts: core classes (`hw.perflevelN.*`), cache totals, Neural Engine cores,
+//!   interface names and kinds from `networksetup -listallhardwareports` (run once per `machine_info`).
 //!
 //! Every `unsafe` block is an FFI call into libc / the Mach kernel interface and says why
 //! it is sound. Mach port rights we are handed (host port, default processor set) are
@@ -235,6 +232,7 @@ pub fn end_verified(key: ProcessKey, force: bool) -> Result<(), ActionError> {
 mod cache;
 mod cpu;
 pub(super) mod link;
+pub(super) mod neural;
 pub(super) mod registry;
 pub(super) mod residency;
 #[cfg(test)]

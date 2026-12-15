@@ -153,6 +153,9 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   with a Neural Engine power sensor, hover over either graph to compare
   activity and watts at the same instant. The hardware block count describes
   the device. It does not indicate how many blocks are currently powered.
+  On Macs that report Neural Engine cores through IOKit, Performance and
+  System Info show the physical core count. When only inventory is available,
+  the numbered cells count cores. Summary and Settings omit the activity graph.
 - **GPU** in Performance links utilization, engine and memory histories.
   Hover any chart to compare the same sample across the adapter. Drivers with
   separate accounting show dedicated and shared memory on independent byte axes.

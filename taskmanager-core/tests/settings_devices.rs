@@ -171,6 +171,7 @@ fn neural_picker_preserves_identity_and_distinguishes_missing_from_idle() {
             .map(|name| NpuInfo {
                 id: name.into(),
                 name: name.into(),
+                cores: Default::default(),
                 blocks: Reading::Unavailable,
             })
             .into(),
@@ -612,4 +613,53 @@ fn commit_preview_follows_the_selected_series_when_zswap_appears() {
         )
         .unwrap();
     }
+}
+
+#[test]
+fn neural_picker_skips_inventory_until_samples_arrive() {
+    use taskmanager_core::{
+        telemetry::{NpuInfo, NpuSample},
+        MachineInfo, Reading, Snapshot,
+    };
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_native(
+        MachineInfo {
+            npus: ["Integrated", "Discrete"]
+                .map(|name| NpuInfo {
+                    id: name.into(),
+                    name: name.into(),
+                    cores: Reading::Value(16),
+                    blocks: Reading::Unsupported,
+                })
+                .into(),
+            ..Default::default()
+        }
+        .into(),
+    );
+    state.set_page(Page::Settings);
+    state.edit_settings(|p| p.motion = Motion::Off);
+    let sample = |generation, ids: &[&str]| {
+        let mut s = Snapshot::new(clock::now());
+        s.generation = generation;
+        s.npus = ids
+            .iter()
+            .map(|id| NpuSample {
+                id: id.to_string(),
+                active_pct: Reading::Value(25.),
+            })
+            .collect();
+        state.ingest(s.into());
+    };
+    sample(1, &["Discrete"]);
+    let mut h = Harness::with_state(state.clone());
+    h.click("jump-graphs");
+    h.click("preview-npu");
+    assert!(h.label_text("settings-npu").ends_with("25.0%"));
+    assert!(!h.visible("preview-device"));
+    sample(2, &["Integrated", "Discrete"]);
+    h.frame();
+    assert!(h.visible("preview-device"));
+    assert!(h.tooltip("settings-npu").unwrap().contains("Discrete"));
 }

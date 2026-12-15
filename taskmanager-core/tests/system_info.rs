@@ -101,8 +101,20 @@ fn export_menu_saves_both_formats_with_repeated_fields_and_reports_errors() {
         assert_eq!(saved[0].0, "txt");
         assert!(saved[0].1.contains("Computer name\tdemo-macbook"));
         assert!(saved[0].1.contains("MTU\t1 500 B"));
+        assert!(saved[0].1.contains("NPU cores\t16"));
+        assert!(saved[0].1.contains("Hardware blocks\t1"));
         assert_eq!(saved[1].0, "json");
         let tabs: serde_json::Value = serde_json::from_str(&saved[1].1).unwrap();
+        let graphics = tabs
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["title"] == "Graphics & compute")
+            .unwrap();
+        assert!(graphics["items"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!(["NPU cores", "16"])));
         let network = tabs
             .as_array()
             .unwrap()
@@ -170,4 +182,56 @@ fn native_discovery_finishes_before_a_new_recording_can_start() {
     assert_eq!(h.label_text("fact-0"), "reloaded");
     h.click("status-record");
     assert!(h.visible("status-stop"));
+}
+
+#[test]
+fn neural_inventory_keeps_physical_cores_separate_from_activity_and_power_blocks() {
+    use taskmanager_core::{telemetry::NpuInfo, MachineInfo, SeriesId, Snapshot};
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let old = serde_json::json!({"id":"ane0","name":"Neural Engine","blocks":{"Value":2}});
+    let legacy: NpuInfo = serde_json::from_value(old.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&legacy).unwrap(), old);
+    let info = serde_json::json!({"id":"ane0","name":"Apple Neural Engine","blocks":"Unsupported","cores":{"Value":16}});
+    let npu: NpuInfo = serde_json::from_value(info.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&npu).unwrap(), info);
+    let state = AppState::new();
+    state.edit_settings(|p| p.motion = Motion::Off);
+    state.start_native(Arc::new(MachineInfo {
+        npus: vec![npu],
+        ..Default::default()
+    }));
+    let mut sample = Snapshot::new(clock::now());
+    sample.generation = 1;
+    state.ingest(Arc::new(sample));
+    let mut h = Harness::with_state(state.clone());
+    assert!(!h.visible("summary-npu"));
+    state.set_page(Page::Settings);
+    h.frame();
+    assert!(!h.visible("preview-npu"));
+    state.show_performance(SeriesId::NpuActive("ane0".into()));
+    h.frame();
+    assert!(!h.visible("stat-NPU cores"));
+    assert!(!h.visible("stat-Hardware blocks") && !h.visible("npu-active-plot"));
+    assert!(!h.visible("performance-meter"));
+    assert!(h.visible("npu-inventory-note"));
+    assert_eq!(h.label_text("performance-value"), "16 cores");
+    assert_eq!(h.label_text("npu-core-16"), "16");
+    assert!(!h.visible("npu-core-17"));
+    h.size = agg_gui::Size::new(800., 600.);
+    state.edit_settings(|p| p.language = taskmanager_core::language::Language::Spanish);
+    h.frame();
+    assert_eq!(h.label_text("performance-value"), "16 núcleos");
+    assert!(h.rect("npu-core-16").x + h.rect("npu-core-16").width <= h.size.width);
+    assert_eq!(
+        h.label_text("npu-inventory-note"),
+        "Actividad no disponible"
+    );
+    state.edit_settings(|p| p.language = taskmanager_core::language::Language::English);
+    state.set_page(Page::SystemInfo);
+    h.frame();
+    h.click("category-3");
+    assert_eq!(h.label_text("fact-0"), "Apple Neural Engine");
+    assert_eq!(h.label_text("fact-1"), "16");
+    assert!(!h.visible("fact-2"));
 }

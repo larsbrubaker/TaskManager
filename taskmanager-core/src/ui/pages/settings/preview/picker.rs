@@ -52,7 +52,15 @@ impl Inventory {
         let activities = paging::activities(data);
         let activity = activities.each_ref().map(|kind| kind.available(data));
         let memory_changed = self.comparisons != comparisons || self.activity != activity;
+        let neural = m
+            .npus
+            .iter()
+            .filter(|n| devices::neural::has_neural_history(data, n));
         if same
+            && neural
+                .clone()
+                .map(|n| &n.id)
+                .eq(self.npus.iter().map(|(id, _)| id))
             && total == self.has_total
             && !memory_changed
             && self.cpu.matches(data)
@@ -72,9 +80,7 @@ impl Inventory {
             .collect::<Entries>();
         let disks = disk::Sources::new(data);
         let gpus = gpu::Sources::new(data);
-        let npus = m
-            .npus
-            .iter()
+        let npus = neural
             .map(|n| (n.id.clone(), n.name.clone()))
             .collect::<Entries>();
         // New histories can appear on a later tick. Only remount the open

@@ -54,12 +54,11 @@ fn available(state: &AppState, inventory: &picker::Inventory) -> [bool; CHOICES.
             .is_some_and(|h| h.values().next().is_some());
     CHOICES.map(|(plot, ..)| match plot {
         Plot::Cpu => true,
-        Plot::Energy | Plot::Thermals => !inventory.entries(plot).is_empty(),
+        Plot::Energy | Plot::Thermals | Plot::Npu => !inventory.entries(plot).is_empty(),
         Plot::Memory => memory,
         Plot::Disk => !m.disks.is_empty(),
         Plot::Network => !m.networks.is_empty(),
         Plot::Gpu => !m.gpus.is_empty(),
-        Plot::Npu => !m.npus.is_empty(),
     })
 }
 
@@ -281,7 +280,9 @@ impl Preview {
                 });
                 let device = chosen.or(match plot {
                     Plot::Cpu | Plot::Memory | Plot::Energy | Plot::Thermals => None,
-                    Plot::Npu => all.iter().find(|d| matches!(d.id, SeriesId::NpuActive(_))),
+                    Plot::Npu => all.iter().find(|d| {
+                        matches!(d.id, SeriesId::NpuActive(_)) && d.inventory_cores.is_none()
+                    }),
                     Plot::Gpu => all.iter().find(|d| matches!(d.id, SeriesId::GpuUtil(_))),
                     Plot::Disk => disk,
                     Plot::Network => network,
@@ -526,7 +527,12 @@ fn panel(
     let cpu_name;
     let (accent, graph, series) = if let Some(d) = device {
         if npu {
-            let mut readings = vec![(d.channel, d.traces[0].2, "settings-npu", d.value.clone())];
+            let mut readings = vec![(
+                d.channel,
+                "Active residency",
+                "settings-npu",
+                d.value.clone(),
+            )];
             if let Some(plot) = performance::neural::power_plot(data, f, prefs, cursor) {
                 readings.push((plot.channel, plot.title, "settings-npu-watts", plot.reading));
                 neural_power = Some(plot.graph.on_dark_panel());

@@ -107,7 +107,9 @@ pub(super) fn build(
 ) -> View {
     let mut tiles = row().with_v_anchor(VAnchor::STRETCH);
     let (network, disk) = transfer_devices(data, all);
-    let npu = all.iter().find(|d| matches!(d.id, SeriesId::NpuActive(_)));
+    let npu = all
+        .iter()
+        .find(|d| matches!(d.id, SeriesId::NpuActive(_)) && !d.traces.is_empty());
     for (key, device) in [("network", network), ("disk", disk), ("npu", npu)] {
         let Some(d) = device else { continue };
         let (name, detail) = if key == "npu" {

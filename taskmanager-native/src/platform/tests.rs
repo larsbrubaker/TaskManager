@@ -787,3 +787,6 @@ fn process_artwork_worker_returns_visible_bundle_pixels_and_skips_plain_binaries
 
 mod network;
 mod paging;
+
+#[cfg(target_os = "macos")]
+mod neural;

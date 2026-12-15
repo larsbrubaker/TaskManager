@@ -278,6 +278,7 @@ impl TelemetryProvider for NativeProvider {
         info.gpus = self.graphics.discover();
         #[cfg(target_os = "macos")]
         {
+            info.npus = macos::neural::inventory();
             self.smc.discover(&mut info.sensors);
             self.residency.discover(&mut info);
         }

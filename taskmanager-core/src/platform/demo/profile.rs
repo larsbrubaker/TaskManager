@@ -261,6 +261,7 @@ pub fn machine_info(seed: u64) -> MachineInfo {
         npus: vec![NpuInfo {
             id: NPU_ID.to_string(),
             name: "Apple Neural Engine".to_string(),
+            cores: Reading::Value(16),
             blocks: Reading::Value(1),
         }],
         primary_ip: Reading::Value(PRIMARY_IPV4.to_string()),

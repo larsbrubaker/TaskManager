@@ -2,6 +2,7 @@
 //! unit and range, and each device references the same series on both pages.
 
 mod network;
+pub(super) mod neural;
 mod storage;
 use super::{display, percent};
 use crate::format::{format_bytes, format_rate, format_temperature, format_uptime};
@@ -47,6 +48,7 @@ pub fn link_percent(value: Reading<f32>) -> String {
 }
 
 pub struct Device {
+    pub inventory_cores: Option<u32>,
     pub link: Option<[Direction; 2]>,
     pub id: Id,
     sensor_kind: Option<SensorKind>,
@@ -67,6 +69,7 @@ pub struct Device {
 impl Device {
     fn new(id: Id, channel: Channel, name: &str, subtitle: String, level: Reading<f32>) -> Self {
         Self {
+            inventory_cores: None,
             link: None,
             id: id.clone(),
             sensor_kind: None,
@@ -442,26 +445,7 @@ pub fn devices(data: &TelemetryState, s: &Snapshot, style: Settings) -> Vec<Devi
         }
         list.push(d);
     }
-    for (i, n) in m.npus.iter().enumerate() {
-        let mut d = Device::new(
-            Id::NpuActive(n.id.clone()),
-            Channel::Npu,
-            &format!("NPU {i}"),
-            n.name.clone(),
-            s.npu(&n.id).map(|n| n.active_pct).unwrap_or_default(),
-        );
-        d.traces[0].2 = "Active residency";
-        d.stat("Hardware blocks", count(n.blocks));
-        if let Some([_, avg, peak]) = data
-            .history()
-            .get(&d.id)
-            .and_then(|h| h.window_stats(style.columns(), style.regions()))
-        {
-            d.stat("Average", format!("{avg:.1}%"));
-            d.stat("Peak", format!("{peak:.1}%"));
-        }
-        list.push(d);
-    }
+    neural::append(&mut list, data, s, style);
     for disk in &m.disks {
         let sample = s.disk(&disk.id);
         let kind = match disk.kind {

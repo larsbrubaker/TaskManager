@@ -222,6 +222,9 @@ fn device_subtitle<'a>(fonts: &Fonts, d: &'a Device) -> &'a str {
 // A peak across two directions requires both samples. When only one
 // arrives, identify it explicitly and leave the other direction empty.
 fn device_value(fonts: &Fonts, d: &Device, compact: bool) -> String {
+    if let Some(n) = d.inventory_cores {
+        return format!("{n} {}", fonts.tr(if n == 1 { "core" } else { "cores" }));
+    }
     if let Some([rx, tx]) = d.link {
         if rx.level.is_value() != tx.level.is_value() {
             let (name, rate) = &d.stats[usize::from(tx.level.is_value())];
@@ -256,7 +259,7 @@ fn detail(
     body = body.add(heading);
     // The two directional meters already show utilization. A third bar
     // would measure the same traffic against the adaptive chart scale.
-    if d.link.is_none() {
+    if d.link.is_none() && d.inventory_cores.is_none() {
         body = body.add(Box::new(
             Display::meter(d.channel, d.level, false)
                 .with_sample_transition(
@@ -340,6 +343,23 @@ fn detail(
         Box::new(subtitle)
     };
     body = body.add(subtitle);
+    if let Some(cores) = d.inventory_cores {
+        if let Some(grid) = neural::core_grid(fonts, state.settings(), cores) {
+            body = body.add(grid);
+        }
+        if let Some(power) = neural::power(data, fonts, state.settings(), cursor) {
+            body = body.add(power);
+        }
+        body = body.add(Box::new(
+            label(fonts, fonts.tr("Activity data unavailable"), 14.)
+                .with_dim(true)
+                .with_name("npu-inventory-note"),
+        ));
+        if d.stats.is_empty() {
+            return Box::new(body);
+        }
+        return stats::grid(body, state, data, fonts, d, &d.stats);
+    }
     if matches!(d.id, Id::DiskRead(_) | Id::NetRx(_)) {
         body = body.add(transfer::charts(data, fonts, state.settings(), d, cursor));
     } else if let Id::GpuUtil(id) = &d.id {

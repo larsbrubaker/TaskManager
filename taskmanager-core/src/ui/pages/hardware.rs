@@ -105,6 +105,9 @@ fn sections(m: &MachineInfo, fonts: &Fonts) -> Vec<Section> {
     }
     for n in &m.npus {
         graphics.add("Neural processor", &n.name);
+        if n.cores.is_value() {
+            graphics.read("NPU cores", &n.cores);
+        }
         graphics.read("Hardware blocks", &n.blocks);
     }
 

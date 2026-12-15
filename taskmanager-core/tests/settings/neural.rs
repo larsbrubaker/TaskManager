@@ -101,6 +101,7 @@ fn neural_preview_distinguishes_zero_gaps_and_ambiguous_power_in_replay() {
                     .map(|i| NpuInfo {
                         id: format!("ane{i}"),
                         name: "Neural Engine".into(),
+                        cores: Default::default(),
                         blocks: Value(2),
                     })
                     .collect(),

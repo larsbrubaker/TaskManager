@@ -96,3 +96,49 @@ pub(super) fn power(
         ),
     ))
 }
+
+// Numbered cells represent inventory only. Never color individual cells by
+// aggregate activity, or let an untrusted recording allocate unlimited rows.
+pub(super) fn core_grid(f: &Fonts, style: Settings, cores: u32) -> Option<View> {
+    if !(1..=64).contains(&cores) {
+        return None;
+    }
+    let v = current_visuals();
+    let color = if style.colored {
+        ink(Channel::Npu)
+    } else {
+        v.text_color
+    };
+    let mut grid = column().with_gap(6.);
+    let rows = cores.div_ceil(4);
+    for r in 0..rows {
+        let mut strip = row().with_gap(6.).with_v_anchor(VAnchor::STRETCH);
+        for i in 1..=4 {
+            let n = 4 * r + i;
+            let mut tile = Container::new()
+                .with_h_anchor(HAnchor::STRETCH)
+                .with_v_anchor(VAnchor::STRETCH);
+            if n <= cores {
+                let number = readout(f, style, format!("{n:02}"), 16.)
+                    .with_color(color)
+                    .with_align(LabelAlign::Center)
+                    .with_h_anchor(HAnchor::STRETCH)
+                    .with_v_anchor(VAnchor::CENTER)
+                    .with_name(format!("npu-core-{n}"));
+                tile = tile
+                    .with_background(v.window_fill.lerp(color, 0.065))
+                    .with_border(v.window_fill.lerp(color, 0.24), 1.)
+                    .with_corner_radius(7.)
+                    .with_padding(9.)
+                    .add(Box::new(
+                        row()
+                            .with_v_anchor(VAnchor::STRETCH)
+                            .add_flex(Box::new(number), 1.),
+                    ));
+            }
+            strip = strip.add_flex(Box::new(tile), 1.);
+        }
+        grid = grid.add_flex(Box::new(strip), 1.);
+    }
+    Some(fixed(16. + 50. * f64::from(rows), card(grid)))
+}

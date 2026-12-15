@@ -321,6 +321,9 @@ pub struct NpuInfo {
     /// Stable id; `NpuSample::id` matches.
     pub id: String,
     pub name: String,
+    /// Physical compute cores. Earlier captures describe only power blocks.
+    #[serde(default, skip_serializing_if = "Reading::is_unavailable")]
+    pub cores: Reading<u32>,
     /// Independently powered blocks.
     pub blocks: Reading<u32>,
 }
