@@ -119,23 +119,6 @@ impl Language {
             "Show this app in process lists and owner totals." => {
                 "Incluye esta aplicación en los procesos y totales por usuario."
             }
-            "Desktop" => "Escritorio",
-            "Live Dock or taskbar icon" => "Icono dinámico de la aplicación",
-            "Show current activity in the app icon where supported." => {
-                "Muestra la actividad en el Dock o en la barra de tareas."
-            }
-            "Menu bar or system tray" => "Barra de menús o bandeja",
-            "Show a live meter with a menu to reopen, configure or quit." => {
-                "Muestra un indicador con opciones para abrir, configurar o salir."
-            }
-            "Memory" => "Memoria",
-            "CPU + memory" => "CPU + memoria",
-            "GPU + memory" => "GPU + memoria",
-            "Busiest GPU" => "GPU con mayor uso",
-            "Control + Shift + Escape" => "Control + Mayús + Esc",
-            "Bring TaskManager forward from any app if the shortcut is free." => {
-                "Trae TaskManager al frente si el atajo está disponible."
-            }
             "Window" => "Ventana",
             "Open Settings in a floating window" => "Abrir Ajustes en una ventana flotante",
             "Keep your current page visible the next time you open Settings." => {
@@ -794,7 +777,7 @@ impl Language {
             "System disk" => "Disco del sistema",
             "Connection type" => "Tipo de conexión",
             "Loopback" => "Bucle local",
-            _ => windows::spanish(original),
+            _ => desktop::spanish(original),
         }
     }
 }

@@ -370,10 +370,16 @@ fn content(s: &AppState, f: &Fonts, floating: bool, navigation: Navigation) -> V
             "Desktop",
             vec![
                 meter::summary(s, f),
-                option(
+                described_option(
                     f,
                     "Live Dock or taskbar icon",
-                    "Show current activity in the app icon where supported.",
+                    Box::new(
+                        option_hint(f, "Show live activity in the app icon.")
+                            .with_tooltip(
+                                f.tr("Show current activity in the app icon where supported."),
+                            )
+                            .with_name("pref-live-icon-hint"),
+                    ),
                     controls.meter_menu(
                         f,
                         "pref-live-icon",
@@ -381,10 +387,16 @@ fn content(s: &AppState, f: &Fonts, floating: bool, navigation: Navigation) -> V
                         |p, v| p.live_icon = v,
                     ),
                 ),
-                option(
+                described_option(
                     f,
                     "Menu bar or system tray",
-                    "Show a live meter with a menu to reopen, configure or quit.",
+                    Box::new(
+                        option_hint(f, "Add a live meter with a quick access menu.")
+                            .with_tooltip(
+                                f.tr("Show a live meter with a menu to reopen, configure or quit."),
+                            )
+                            .with_name("pref-tray-hint"),
+                    ),
                     controls.meter_menu(f, "pref-tray", |p| p.tray, |p, v| p.tray = v),
                 ),
                 option(

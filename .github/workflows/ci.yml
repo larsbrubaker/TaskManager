@@ -94,6 +94,7 @@ jobs:
       - name: Check animation frame reconstruction and timing
         run: |
           cargo test -p taskmanager-core --example motion
+          cargo test -p taskmanager-native --example window_settings tiny_tracks_keep_their_distinct_channel_order
           cargo test -p taskmanager-native --example cpu_benchmark capture::
 
       - name: Check Windows tray registration and meter updates

@@ -80,9 +80,13 @@ fn check_native(_: &Window, _: &AppState) {
 }
 
 fn frame(app: &mut App) -> Framebuffer {
+    render(app, 1100, 700)
+}
+
+fn render(app: &mut App, width: u32, height: u32) -> Framebuffer {
     ui_thread::invoke_pending_actions();
-    app.layout(Size::new(1100., 700.));
-    let mut fb = Framebuffer::new(1100, 700);
+    app.layout(Size::new(width.into(), height.into()));
+    let mut fb = Framebuffer::new(width, height);
     app.paint(&mut GfxCtx::new(&mut fb));
     fb
 }
@@ -95,17 +99,74 @@ fn save(name: &str, rgba: &[u8], width: u32, height: u32) {
     }
 }
 
+// Read the column colors from the rendered icon, independently of the
+// source geometry. The dim track tint must survive downsampling even on
+// the almost idle GPU in the demo. Ignore the neutral plate and margins.
+#[cfg(any(test, windows))]
+fn check_channels(mode: taskmanager_core::settings::MeterIcon, side: usize, rgba: &[u8]) {
+    use taskmanager_core::settings::MeterIcon::*;
+    let expected = match mode {
+        Cpu => "C",
+        Gpu => "G",
+        Memory => "M",
+        Both => "CM",
+        CpuGpu => "CG",
+        GpuMemory => "GM",
+        All => "CGM",
+        Off => "",
+    };
+    let mut found = String::new();
+    for x in 0..side {
+        let channel = (0..side).find_map(|y| {
+            let i = 4 * (y * side + x);
+            let (r, g, b) = (rgba[i] as i16, rgba[i + 1] as i16, rgba[i + 2] as i16);
+            if g - r.max(b) > 16 {
+                Some('C')
+            } else if b - g > 16 && g - r > 8 {
+                Some('G')
+            } else if r.min(b) - g > 16 {
+                Some('M')
+            } else {
+                None
+            }
+        });
+        if let Some(c) = channel {
+            if !found.ends_with(c) {
+                found.push(c);
+            }
+        }
+    }
+    assert_eq!(found, expected, "{mode:?} channels at {side}px");
+}
+
+#[test]
+fn tiny_tracks_keep_their_distinct_channel_order() {
+    use taskmanager_core::{settings::MeterIcon::*, ui::instruments::indicator::Readings};
+    for load in [0, 4, 100] {
+        let demo = Readings {
+            cpu: Some(load),
+            gpu: Some(load),
+            memory: Some(load),
+        };
+        for side in [16, 20, 24, 32, 64] {
+            for mode in [Cpu, Memory, Both, Gpu, CpuGpu, GpuMemory, All] {
+                check_channels(mode, side as usize, &demo.pixels(mode, side));
+            }
+        }
+    }
+}
+
 #[cfg(windows)]
-fn verify_meter(window: &Window, state: &AppState) -> Vec<u8> {
+fn verify_meter(window: &Window, state: &AppState, side: u32) -> Vec<u8> {
     let mode = state.settings().live_icon;
-    let expected = state.desktop_readings().pixels(mode, 64);
+    let expected = state.desktop_readings().pixels(mode, side);
     let handle = icons(window).1;
     assert_ne!(handle, 0);
     let mut image = Vec::new();
     for background in [0, 255] {
         // SAFETY: WM_GETICON returned the window's current borrowed icon.
         // This thread keeps the window and icon unchanged until both draws finish.
-        let mut pixels = unsafe { raster::draw(handle as _, 64, background) }.unwrap();
+        let mut pixels = unsafe { raster::draw(handle as _, side as i32, background) }.unwrap();
         for (i, (pixel, reference)) in pixels
             .as_chunks_mut::<4>()
             .0
@@ -115,6 +176,10 @@ fn verify_meter(window: &Window, state: &AppState) -> Vec<u8> {
         {
             pixel.swap(0, 2);
             pixel[3] = 255;
+            // At smaller sizes Windows chooses the scaling filter.
+            if side != 64 {
+                continue;
+            }
             // GDI can round antialiased edges differently. Compare the exact
             // opaque meter artwork and the fully transparent surround.
             match reference[3] {
@@ -123,6 +188,7 @@ fn verify_meter(window: &Window, state: &AppState) -> Vec<u8> {
                 _ => {}
             }
         }
+        check_channels(mode, side as usize, &pixels);
         image.extend(pixels);
     }
     image
@@ -131,12 +197,13 @@ fn verify_meter(window: &Window, state: &AppState) -> Vec<u8> {
 fn click(app: &mut App, id: &str) {
     let r = find_widget_screen_rect(app.root(), id).unwrap_or_else(|| panic!("missing {id}"));
     let x = r.x + r.width / 2.;
-    let y = 700. - (r.y + r.height / 2.);
-    assert!(y > 0. && y < 700., "{id} outside viewport: {r:?}");
+    let height = app.root().bounds().height;
+    let y = height - (r.y + r.height / 2.);
+    assert!(y > 0. && y < height, "{id} outside viewport: {r:?}");
     app.on_mouse_move(x, y);
     app.on_mouse_down(x, y, MouseButton::Left, Modifiers::default());
     app.on_mouse_up(x, y, MouseButton::Left, Modifiers::default());
-    frame(app);
+    render(app, app.root().bounds().width as u32, height as u32);
 }
 
 #[cfg(windows)]
@@ -173,7 +240,7 @@ fn check_meter_and_close(app: &mut App, window: &Arc<Window>, state: &AppState) 
     clock::advance(Duration::from_millis(450));
     frame(app);
     #[cfg(windows)]
-    let mut sheet = Vec::new();
+    let mut sheets = [16, 20, 24, 32, 64].map(|side| (side, Vec::new()));
     for (key, steps, expected) in [
         (Key::ArrowDown, 1, MeterIcon::Cpu),
         (Key::ArrowDown, 1, MeterIcon::Memory),
@@ -203,7 +270,9 @@ fn check_meter_and_close(app: &mut App, window: &Arc<Window>, state: &AppState) 
             assert!(!desktop.sync(state));
             assert_eq!(icons(window), (small, big));
             if expected != MeterIcon::Off {
-                sheet.push(verify_meter(window, state));
+                for (side, sheet) in &mut sheets {
+                    sheet.push(verify_meter(window, state, *side));
+                }
             }
             eprintln!("Verified Windows taskbar icon for {expected:?}");
         }
@@ -213,15 +282,21 @@ fn check_meter_and_close(app: &mut App, window: &Arc<Window>, state: &AppState) 
         }
     }
     #[cfg(windows)]
-    {
+    for (side, sheet) in sheets {
         assert_eq!(sheet.len(), 7);
         let mut strip = Vec::new();
-        for row in 0..128 {
+        let stride = side as usize * 4;
+        for row in 0..2 * side as usize {
             for image in &sheet {
-                strip.extend_from_slice(&image[row * 256..(row + 1) * 256]);
+                strip.extend_from_slice(&image[row * stride..(row + 1) * stride]);
             }
         }
-        save("Meters", &strip, 7 * 64, 128);
+        let name = if side == 64 {
+            "Meters".to_owned()
+        } else {
+            format!("Meters-{side}")
+        };
+        save(&name, &strip, 7 * side, 2 * side);
     }
     // Scrolled-out card borders once crossed the stationary Settings title.
     // Compare the whole header on this host, including intermediate frames.
@@ -326,6 +401,34 @@ fn exercise(window: Arc<Window>) {
     frame(&mut app);
     assert_eq!(state.page(), Page::Performance);
     eprintln!("Settings shortcut and return to Performance passed");
+    // Keep the compact preview independent of the host's actual tray.
+    // Desktop::sync is never called with these simulated preferences.
+    use taskmanager_core::{language::Language, settings::MeterIcon};
+    state.edit_settings(|p| {
+        p.language = Language::Spanish;
+        p.live_icon = MeterIcon::All;
+        p.tray = MeterIcon::CpuGpu;
+    });
+    state.open_settings();
+    render(&mut app, 800, 600);
+    click(&mut app, "jump-desktop");
+    app.on_mouse_move(0., 0.);
+    clock::advance(Duration::from_millis(500));
+    let compact = render(&mut app, 800, 600);
+    for id in ["pref-live-icon", "pref-tray"] {
+        let hint = agg_gui::widget::find_widget_by_id(app.root(), &format!("{id}-hint"))
+            .unwrap()
+            .as_any()
+            .unwrap()
+            .downcast_ref::<agg_gui::Label>()
+            .unwrap();
+        assert_eq!(hint.shown_text(), hint.text_str());
+        let menu = find_widget_screen_rect(app.root(), id).unwrap();
+        let preview = find_widget_screen_rect(app.root(), &format!("{id}-preview")).unwrap();
+        assert!(preview.x + preview.width <= menu.x && menu.x + menu.width <= 800.);
+        assert!(preview.y >= 36. && preview.y + preview.height <= 546.);
+    }
+    save("Desktop-es", &compact.pixels_flipped(), 800, 600);
 }
 
 // Report a failed assertion after leaving the native event callback.

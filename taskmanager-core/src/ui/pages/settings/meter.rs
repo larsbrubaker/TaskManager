@@ -1,6 +1,7 @@
 //! Update preview pixels in place so the combo and tooltip stay mounted
 //! during interpolation. The native icon always receives the measured value.
 use super::*;
+use crate::telemetry::state::SampleTime;
 use crate::ui::instruments::{
     indicator::{layout, render, Layout, Readings},
     transition::Transition,
@@ -30,7 +31,13 @@ impl Frames {
             .min()
     }
 
-    fn advance(&mut self, next: Readings, mode: MeterIcon, motion: Motion) -> Option<Vec<u8>> {
+    fn advance(
+        &mut self,
+        next: Readings,
+        mode: MeterIcon,
+        motion: Motion,
+        sampled_at: Option<SampleTime>,
+    ) -> Option<Vec<u8>> {
         let visible = mode != MeterIcon::Off;
         let goal = f64::from(visible);
         match self.visible.replace(visible) {
@@ -45,7 +52,7 @@ impl Frames {
             _ => {}
         }
         if let Some(fade) = &mut self.fade {
-            self.opacity = fade.tick_with_motion(motion);
+            self.opacity = fade.tick_for_widget(motion);
             if !fade.is_animating() {
                 self.fade = None;
             }
@@ -74,7 +81,7 @@ impl Frames {
         }
         self.tracks = destination;
         if let Some((from, slide)) = &mut self.resize {
-            let t = slide.tick_with_motion(motion);
+            let t = slide.tick_for_widget(motion);
             if slide.is_animating() {
                 for ((x, w), &(left, width)) in self.tracks.iter_mut().zip(from.iter()) {
                     *x = left + (*x - left) * t;
@@ -95,12 +102,17 @@ impl Frames {
             if motion == Motion::Off || to.is_none() || before[i].1 == 0. {
                 self.movement[i] = None;
             } else if old[i] != to {
-                self.movement[i] = previous[i]
-                    .zip(to)
-                    .map(|(a, b)| Transition::new(a.into(), b.into(), motion));
+                // A restored track starts at the selection change. Live
+                // updates share the summary bars' clock, even on a late paint.
+                self.movement[i] = previous[i].zip(to).map(|(a, b)| {
+                    match sampled_at.filter(|_| old[i].is_some()) {
+                        Some(at) => Transition::at(a.into(), b.into(), motion, at),
+                        None => Transition::new(a.into(), b.into(), motion),
+                    }
+                });
             }
             self.shown[i] = match &mut self.movement[i] {
-                Some(t) => Some(t.tick_with_motion(motion) as f32),
+                Some(t) => Some(t.tick_for_widget(motion) as f32),
                 None => to,
             };
         }
@@ -220,8 +232,9 @@ impl Controls {
                 let prefs = key.settings();
                 let mode = get(prefs);
                 let r = key.desktop_readings().selected(mode);
+                let sampled_at = key.live_telemetry().and_then(|data| data.sampled_at);
                 let mut frames = frames.borrow_mut();
-                if let Some(pixels) = frames.advance(r, mode, prefs.motion) {
+                if let Some(pixels) = frames.advance(r, mode, prefs.motion, sampled_at) {
                     *image.borrow_mut() = Some((pixels, 56, 56));
                 }
                 opacity.set(frames.opacity);
@@ -295,7 +308,7 @@ mod tests {
         };
         for rate in [Motion::Fps30, Motion::Fps60, Motion::Fps120] {
             let mut frames = Frames::default();
-            let mut update = |n| frames.advance(reading(n), MeterIcon::Both, rate);
+            let mut update = |n| frames.advance(reading(n), MeterIcon::Both, rate, None);
             assert!(update(0).is_some());
             assert!(update(100).is_none());
             let half = Duration::from_secs_f64(0.5 / f64::from(rate.fps()));

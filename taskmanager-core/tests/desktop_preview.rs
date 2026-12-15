@@ -263,3 +263,105 @@ fn meter_visibility_reverses_from_the_painted_frame_and_obeys_motion_off() {
     h.frame();
     assert!(!h.visible("pref-tray-preview"));
 }
+
+#[test]
+fn late_paints_show_the_same_meter_frame_and_settle_on_sample_time() {
+    let _clock = clock::scoped_virtual(None);
+    for motion in [Motion::Fps30, Motion::Fps60, Motion::Fps120] {
+        ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+        let state = AppState::new();
+        state.start_native(Default::default());
+        state.enable_desktop(None);
+        state.edit_settings(|p| {
+            p.motion = motion;
+            p.tray = MeterIcon::Cpu;
+            p.live_icon = MeterIcon::Cpu;
+        });
+        state.set_page(Page::Settings);
+        let sample = |generation, cpu| {
+            let mut snapshot = Snapshot::new(clock::now());
+            snapshot.generation = generation;
+            snapshot.cpu.total_pct = Reading::Value(cpu);
+            state.ingest(snapshot.into());
+        };
+        let wait = |ms| clock::advance(Duration::from_millis(ms));
+        sample(1, 0.);
+        let mut h = Harness::with_state(state.clone());
+        h.size = Size::new(1100., 700.);
+        h.frame();
+        h.click("jump-desktop");
+        h.app.on_mouse_move(0., 0.);
+        wait(500);
+        let idle = pixels(&mut h);
+        sample(2, 100.);
+        h.frame();
+        wait(100);
+        let expected = pixels(&mut h);
+        wait(260);
+        let full = pixels(&mut h);
+        assert!(idle != expected && expected != full);
+        sample(3, 0.);
+        h.frame();
+        wait(500);
+        assert!(pixels(&mut h) == idle);
+        sample(4, 100.);
+        wait(100);
+        assert!(
+            pixels(&mut h) == expected,
+            "delayed paint restarted {motion:?}"
+        );
+        wait(260);
+        assert!(pixels(&mut h) == full);
+        assert!(h.app.next_draw_deadline().is_none());
+        sample(5, 0.);
+        wait(500);
+        assert!(pixels(&mut h) == idle, "replayed a stale sample");
+        assert!(h.app.next_draw_deadline().is_none());
+    }
+}
+
+#[test]
+fn desktop_meter_hints_fit_beside_both_icons_in_a_compact_window() {
+    use taskmanager_core::language::Language;
+    let _clock = clock::scoped_virtual(None);
+    for lang in [Language::Spanish, Language::English] {
+        ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+        let state = AppState::new();
+        state.enable_desktop(None);
+        state.start_interactive_demo();
+        state.set_page(Page::Settings);
+        state.edit_settings(|p| {
+            p.language = lang;
+            p.motion = Motion::Off;
+            p.live_icon = MeterIcon::All;
+            p.tray = MeterIcon::CpuGpu;
+        });
+        let mut h = Harness::with_state(state);
+        h.size = Size::new(800., 600.);
+        h.frame();
+        h.click("jump-desktop");
+        for (id, help) in [
+            (
+                "pref-live-icon",
+                "Show current activity in the app icon where supported.",
+            ),
+            (
+                "pref-tray",
+                "Show a live meter with a menu to reopen, configure or quit.",
+            ),
+        ] {
+            let name = format!("{id}-hint");
+            let label = agg_gui::widget::find_widget_by_id(h.app.root(), &name)
+                .unwrap()
+                .as_any()
+                .unwrap()
+                .downcast_ref::<agg_gui::Label>()
+                .unwrap();
+            assert_eq!(label.shown_text(), label.text_str(), "{id} in {lang:?}");
+            assert_eq!(h.tooltip(&name).as_deref(), Some(lang.text(help)));
+            let text = h.rect(&name);
+            let icon = h.rect(&format!("{id}-preview"));
+            assert!(text.x + text.width <= icon.x);
+        }
+    }
+}

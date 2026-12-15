@@ -1,6 +1,33 @@
-//! Translate only the application's diagnostic prefix. Native details may
-//! contain separators and words that are also translated interface labels.
+//! Desktop settings and native notices. Translate only the application
+//! prefix in diagnostics so the OS details stay intact.
 use super::Language;
+
+pub(super) fn spanish(original: &str) -> &str {
+    match original {
+        "Show live activity in the app icon." => "Muestra la actividad en el icono.",
+        "Add a live meter with a quick access menu." => {
+            "Añade un medidor con menú de acceso rápido."
+        }
+        "Desktop" => "Escritorio",
+        "Live Dock or taskbar icon" => "Icono dinámico de la aplicación",
+        "Show current activity in the app icon where supported." => {
+            "Muestra la actividad en el Dock o en la barra de tareas."
+        }
+        "Menu bar or system tray" => "Barra de menús o bandeja",
+        "Show a live meter with a menu to reopen, configure or quit." => {
+            "Muestra un indicador con opciones para abrir, configurar o salir."
+        }
+        "Memory" => "Memoria",
+        "CPU + memory" => "CPU + memoria",
+        "GPU + memory" => "GPU + memoria",
+        "Busiest GPU" => "GPU con mayor uso",
+        "Control + Shift + Escape" => "Control + Mayús + Esc",
+        "Bring TaskManager forward from any app if the shortcut is free." => {
+            "Trae TaskManager al frente si el atajo está disponible."
+        }
+        _ => super::windows::spanish(original),
+    }
+}
 
 impl Language {
     pub(crate) fn desktop_notice(self, message: &str) -> String {
