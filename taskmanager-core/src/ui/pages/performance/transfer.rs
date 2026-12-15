@@ -20,8 +20,12 @@ pub(super) fn ceiling(values: Vec<Reading<f32>>) -> f64 {
 
 // At minimum window size keep both transfer plots above the status bar.
 pub(super) fn compact() -> bool {
-    let size = agg_gui::widget::current_viewport();
-    size.width < 980. && size.height < 710.
+    narrow() && agg_gui::widget::current_viewport().height < 710.
+}
+
+// At this width the full translated packet-size tab would clip the last button.
+pub(super) fn narrow() -> bool {
+    agg_gui::widget::current_viewport().width < 980.
 }
 
 // ScrollView measures its child with unbounded height. Use the logical window
@@ -442,7 +446,30 @@ pub(in crate::ui::pages) fn event_rates(
     d: &Device,
     cursor: &LinkedCursor,
 ) -> Option<EventRates> {
+    rate_plot(data, f, style, d, cursor, Metric::Rates)
+}
+
+fn rate_plot(
+    data: &TelemetryState,
+    f: &Fonts,
+    style: Settings,
+    d: &Device,
+    cursor: &LinkedCursor,
+    metric: Metric,
+) -> Option<EventRates> {
     let (keys, labels, rates, plot_id) = match &d.id {
+        Id::NetRx(_) if metric == Metric::Errors => (
+            metric.keys(d)?,
+            ["Receive errors/s", "Send errors/s"],
+            None,
+            "network-errors-plot",
+        ),
+        Id::NetRx(_) if metric == Metric::Drops => (
+            metric.keys(d)?,
+            ["Receive drops/s", "Send drops/s"],
+            None,
+            "network-drops-plot",
+        ),
         Id::DiskRead(id) => (
             [Id::DiskReadIops(id.clone()), Id::DiskWriteIops(id.clone())],
             ["Read IOPS", "Write IOPS"],
@@ -462,23 +489,14 @@ pub(in crate::ui::pages) fn event_rates(
         ),
         _ => return None,
     };
-    let rates = rates.unwrap_or_default();
     let history = data.history();
     let pair = [history.get(&keys[0])?, history.get(&keys[1])?];
-    let limit = |prior| {
-        ceiling(
-            pair.into_iter()
-                .flat_map(|h| {
-                    if prior {
-                        h.previous_window(style.columns(), style.regions()).0
-                    } else {
-                        style.visible(h)
-                    }
-                })
-                .collect(),
-        )
+    let rates = if matches!(metric, Metric::Errors | Metric::Drops) {
+        pair.map(|h| h.latest().unwrap_or_default().map(f64::from))
+    } else {
+        rates.unwrap_or_default()
     };
-    let (old, new) = (limit(true), limit(false));
+    let (old, new) = pair_scale(pair, style, true);
     let mut graph = TraceGraph::new(d.channel)
         .styled(style)
         .sampled(data.sampled_at)
@@ -497,24 +515,50 @@ pub(in crate::ui::pages) fn event_rates(
     })
 }
 
+#[derive(Default, Clone, Copy, Hash, Eq, PartialEq)]
+pub(super) enum Metric {
+    #[default]
+    Rates,
+    Size,
+    Errors,
+    Drops,
+}
+
+impl Metric {
+    fn keys(self, d: &Device) -> Option<[Id; 2]> {
+        Some(match (self, &d.id) {
+            (Self::Size, Id::DiskRead(id)) => {
+                [Id::DiskReadSize(id.clone()), Id::DiskWriteSize(id.clone())]
+            }
+            (Self::Size, Id::NetRx(id)) => [Id::NetRxSize(id.clone()), Id::NetTxSize(id.clone())],
+            (Self::Errors, Id::NetRx(id)) => {
+                [Id::NetRxErrors(id.clone()), Id::NetTxErrors(id.clone())]
+            }
+            (Self::Drops, Id::NetRx(id)) => {
+                [Id::NetRxDrops(id.clone()), Id::NetTxDrops(id.clone())]
+            }
+            _ => return None,
+        })
+    }
+
+    fn histories<'a>(
+        self,
+        data: &'a TelemetryState,
+        d: &Device,
+    ) -> Option<[&'a crate::History; 2]> {
+        let [a, b] = self.keys(d)?.each_ref().map(|key| data.history().get(key));
+        Some([a?, b?])
+    }
+}
+
 /// Remember the metric and animation clocks across samples and appearance
 /// changes. The owning Performance pane resets both on device navigation.
 #[derive(Default)]
 pub(super) struct Views {
-    pub sizes: Rc<Cell<bool>>,
+    pub(super) metric: Rc<Cell<Metric>>,
     tabs: Rc<RefCell<navigation::TabSlide>>,
-    shown: Cell<Option<bool>>,
+    shown: Cell<Option<Metric>>,
     fade: navigation::Reveal,
-}
-
-fn size_history<'a>(data: &'a TelemetryState, d: &Device) -> Option<[&'a crate::History; 2]> {
-    let ids = match &d.id {
-        Id::DiskRead(id) => [Id::DiskReadSize(id.clone()), Id::DiskWriteSize(id.clone())],
-        Id::NetRx(id) => [Id::NetRxSize(id.clone()), Id::NetTxSize(id.clone())],
-        _ => return None,
-    };
-    let [a, b] = ids.each_ref().map(|key| data.history().get(key));
-    Some([a?, b?])
 }
 
 impl Views {
@@ -525,30 +569,43 @@ impl Views {
         style: Settings,
         d: &Device,
     ) -> Option<View> {
-        let Some(histories) = size_history(data, d) else {
-            self.sizes.set(false);
+        let (rates, size, tip) = match d.id {
+            Id::DiskRead(_) => ("IOPS", "Request size", "Average request size"),
+            Id::NetRx(_) => ("Packets/s", "Packet size", "Average packet size"),
+            _ => return None,
+        };
+        let size = if narrow() { "Size" } else { size };
+        let mut choices = vec![(Metric::Rates, rates, rates, "transfer-rates")];
+        for choice in [
+            (Metric::Size, size, tip, "transfer-sizes"),
+            (
+                Metric::Errors,
+                "Errors",
+                "Interface errors/s",
+                "transfer-errors",
+            ),
+            (Metric::Drops, "Drops", "Local drops/s", "transfer-drops"),
+        ] {
+            if choice
+                .0
+                .histories(data, d)
+                .is_some_and(|pair| pair.iter().any(|h| h.values().rev().any(f32::is_finite)))
+            {
+                choices.push(choice);
+            }
+        }
+        let active = choices
+            .iter()
+            .position(|c| c.0 == self.metric.get())
+            .unwrap_or(0);
+        self.metric.set(choices[active].0);
+        if choices.len() == 1 {
             self.shown.set(None);
             return None;
-        };
-        if !histories
-            .iter()
-            .any(|h| h.values().rev().any(f32::is_finite))
-        {
-            self.sizes.set(false);
-            return None;
         }
-        let (rates, size, tip) = if matches!(d.id, Id::DiskRead(_)) {
-            ("IOPS", "Request size", "Average request size")
-        } else {
-            ("Packets/s", "Packet size", "Average packet size")
-        };
-        let size = if compact() { "Size" } else { size };
         let mut buttons = agg_gui::FlexRow::new().with_gap(3.);
-        for (value, name, tooltip, id) in [
-            (false, rates, rates, "transfer-rates"),
-            (true, size, tip, "transfer-sizes"),
-        ] {
-            let selection = self.sizes.clone();
+        for (value, name, tooltip, id) in choices {
+            let selection = self.metric.clone();
             let tabs = self.tabs.clone();
             buttons = buttons.add(Box::new(
                 agg_gui::Button::new(f.tr(name), f.ui.clone())
@@ -567,7 +624,7 @@ impl Views {
         }
         Some(navigation::tabs(
             buttons,
-            usize::from(self.sizes.get()),
+            active,
             self.tabs.clone(),
             style.motion,
             "transfer-view-marker",
@@ -582,7 +639,7 @@ fn sizes(
     d: &Device,
     cursor: &LinkedCursor,
 ) -> Option<EventRates> {
-    let histories = size_history(data, d)?;
+    let histories = Metric::Size.histories(data, d)?;
     let disk = matches!(d.id, Id::DiskRead(_));
     let (labels, plot_id) = if disk {
         (["Avg read size", "Avg write size"], "disk-size-plot")
@@ -629,7 +686,8 @@ fn operations(
     cursor: &LinkedCursor,
     views: &Views,
 ) -> Option<(View, View)> {
-    let show_sizes = views.sizes.get();
+    let metric = views.metric.get();
+    let show_sizes = metric == Metric::Size;
     let EventRates {
         graph,
         labels,
@@ -638,7 +696,7 @@ fn operations(
     } = if show_sizes {
         sizes(data, f, style, d, cursor)?
     } else {
-        event_rates(data, f, style, d, cursor)?
+        rate_plot(data, f, style, d, cursor, metric)?
     };
     let mut legend = WeightedWrapRow::new(232., 21., 5.);
     for (i, name) in labels.iter().enumerate() {
@@ -673,8 +731,8 @@ fn operations(
     let plot = graph.with_name(plot_id);
     let changed = views
         .shown
-        .replace(Some(show_sizes))
-        .is_some_and(|old| old != show_sizes);
+        .replace(Some(metric))
+        .is_some_and(|old| old != metric);
     Some((
         Box::new(legend),
         views.fade.wrap_at(

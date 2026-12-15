@@ -5,6 +5,8 @@ pub(super) fn spanish(original: &str) -> &str {
         "Request size" => "Tamaño de E/S",
         "Interface errors/s" => "Errores de interfaz/s",
         "Local drops/s" => "Descartes locales/s",
+        "Errors" => "Errores",
+        "Drops" => "Descartes",
         "Errors/s" => "Errores/s",
         "Drops/s" => "Descartes/s",
         "Receive errors/s" => "Errores al recibir/s",

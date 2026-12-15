@@ -192,8 +192,8 @@ fn live(
                 };
                 (
                     key.device_version(),
-                    height > 0 && transfer::compact(),
-                    pane.as_ref().is_some_and(|pane| pane.transfer.sizes.get()),
+                    height > 0 && transfer::narrow(),
+                    pane.as_ref().map(|pane| pane.transfer.metric.get()),
                     key.settings_version(),
                     (detail_pane && key.device() == Id::CpuTotal).then(|| {
                         let mode = key.cpu_mode().get();
@@ -328,6 +328,8 @@ fn detail(
         // the row before they can share it.
         let minimum = if matches!(d.id, Id::GpuUtil(_)) {
             header::WINDOW_WIDTH
+        } else if matches!(d.id, Id::NetRx(_)) && transfer::narrow() {
+            140.
         } else if cpu {
             74.
         } else {
@@ -358,9 +360,6 @@ fn detail(
             state.settings().motion,
         ));
     }
-    if let Some(tabs) = pane.transfer.controls(data, fonts, state.settings(), d) {
-        subtitle.add_child(tabs);
-    }
     let destination = match &d.id {
         Id::DiskRead(_) => Some(("Disk Space", "storage-details", crate::Page::DiskSpace)),
         Id::NetRx(_) => Some((
@@ -380,6 +379,9 @@ fn detail(
                 .with_name(id)
                 .on_click(move || open.set_page(page)),
         ));
+    }
+    if let Some(tabs) = pane.transfer.controls(data, fonts, state.settings(), d) {
+        subtitle.add_child(tabs);
     }
     if matches!(d.id, Id::GpuUtil(_)) {
         subtitle.add_child(header::window(fonts, d, state.settings(), "gpu-window"));

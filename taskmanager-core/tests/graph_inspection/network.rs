@@ -79,6 +79,15 @@ fn network_diagnostics_follow_capture_time_in_replay() {
     h.frame();
     next(&mut h, 2);
     assert_eq!(h.label_text("settings-tx-drops"), "Send drops/s  12.0");
+    state.show_performance(taskmanager_core::SeriesId::NetRx(id.into()));
+    h.frame();
+    assert!(!h.visible("transfer-sizes"));
+    h.click("transfer-errors");
+    assert_eq!(h.label_text("stat-Receive errors/s"), "6.0");
+    assert_eq!(h.label_text("stat-Send errors/s"), "Unavailable");
+    h.click("transfer-drops");
+    assert_eq!(h.label_text("stat-Receive drops/s"), "0.0");
+    assert_eq!(h.label_text("stat-Send drops/s"), "12.0");
 }
 
 #[test]
@@ -132,4 +141,83 @@ fn network_diagnostics_fade_and_link_directions() {
         state.edit_settings(|s| s.language = taskmanager_core::language::Language::English);
         h.frame();
     }
+}
+
+#[test]
+fn performance_links_diagnostics_without_moving_traffic() {
+    use taskmanager_core::{language::Language, SeriesId};
+    let _time = clock::scoped_virtual(None);
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let state = AppState::new();
+    state.start_interactive_demo();
+    state.show_performance(SeriesId::NetRx("en0".into()));
+    let mut h = Harness::with_state(state.clone());
+    h.size = Size::new(1100., 700.);
+    h.frame();
+    let settle = |h: &mut Harness| {
+        clock::advance(Duration::from_millis(500));
+        h.frame();
+    };
+    settle(&mut h);
+    let top = h.rect("network-throughput-plot");
+    let second = h.rect("network-packets-plot");
+    let marker = "transfer-view-marker";
+    let start = h.rect(marker);
+    h.click("transfer-drops");
+    clock::advance(Duration::from_millis(60));
+    h.frame();
+    let mid = h.rect(marker);
+    assert!(mid.x > start.x && mid.x < h.rect("transfer-drops").x);
+    h.click("transfer-errors");
+    assert_eq!(h.rect(marker), mid);
+    settle(&mut h);
+    for (tab, plot) in [
+        ("transfer-errors", "network-errors-plot"),
+        ("transfer-drops", "network-drops-plot"),
+    ] {
+        h.click(tab);
+        settle(&mut h);
+        assert_eq!(top, h.rect("network-throughput-plot"));
+        assert_eq!(second, h.rect(plot));
+        assert!((h.rect(marker).x - h.rect(tab).x - 5.).abs() < 0.01);
+        assert_linked(&mut h, ["network-throughput-plot", plot]);
+    }
+    state.edit_settings(|s| {
+        s.language = Language::Spanish;
+        s.motion = Motion::Off;
+    });
+    h.size = Size::new(1100., 800.);
+    h.frame();
+    for height in [800., 600.] {
+        h.size = Size::new(800., height);
+        h.frame();
+        let tab = h.rect("transfer-drops");
+        assert!(tab.x + tab.width <= 790., "{tab:?}");
+        assert!(
+            tab.x + tab.width
+                <= h.rect("network-throughput-plot").x
+                    + h.rect("network-throughput-plot").width
+                    + 14.,
+            "{tab:?}"
+        );
+        let middle = |name| {
+            let r = h.rect(name);
+            r.y + r.height * 0.5
+        };
+        assert!((middle("performance-subtitle") - middle("connection-details")).abs() < 6.);
+        assert!(h.rect("network-drops-plot").y > 30.);
+        if let Some(prefix) = std::env::var_os("TASKMANAGER_NETWORK_PREVIEW") {
+            let mut fb = agg_gui::Framebuffer::new(800, height as u32);
+            h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+            std::fs::write(
+                format!("{}-perf-{height}.png", prefix.to_string_lossy()),
+                agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 800, height as u32)
+                    .unwrap(),
+            )
+            .unwrap();
+        }
+    }
+    state.show_performance(SeriesId::DiskRead("disk0".into()));
+    h.frame();
+    assert!(!h.visible("transfer-errors") && !h.visible("transfer-drops"));
 }

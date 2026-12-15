@@ -83,7 +83,8 @@ fn live_interface_mtu_and_packet_sizes_reach_performance() {
     let machine = producer.machine_info();
     state.start_native(machine.clone());
     state.edit_settings(|s| s.motion = Motion::Off);
-    state.ingest(producer.force_sample(Instant::now()));
+    let baseline = producer.force_sample(Instant::now());
+    state.ingest(baseline.clone());
     sleep(GAP);
     let sample = producer.force_sample(Instant::now());
     state.ingest(sample.clone());
@@ -92,6 +93,7 @@ fn live_interface_mtu_and_packet_sizes_reach_performance() {
     let mut fb = agg_gui::Framebuffer::new(1100, 700);
     let mut checked = 0;
     let mut active = 0;
+    let mut diagnostics = 0;
     for net in &machine.networks {
         let Some(mtu) = reference_mtu(&net.id).filter(|v| !matches!(*v, 0 | u32::MAX)) else {
             continue;
@@ -127,7 +129,42 @@ fn live_interface_mtu_and_packet_sizes_reach_performance() {
             };
             assert_eq!(ui::text(&app, label), expected);
         }
+        let Some(prior) = baseline.network(&net.id).and_then(|n| n.packets) else {
+            continue;
+        };
+        let seconds = sample
+            .taken_at
+            .duration_since(baseline.taken_at)
+            .as_secs_f64();
+        for (metric, before, after) in [
+            ("errors", prior.errors, packets.errors),
+            ("drops", prior.drops, packets.drops),
+        ] {
+            let mut selected = false;
+            for ((direction, a), b) in ["Receive", "Send"].into_iter().zip(before).zip(after) {
+                let (Reading::Value(a), Reading::Value(b)) = (a, b) else {
+                    continue;
+                };
+                let Some(delta) = b.checked_sub(a) else {
+                    continue;
+                };
+                if !selected {
+                    ui::click(&mut app, &mut fb, &format!("transfer-{metric}"));
+                    selected = true;
+                }
+                let expected = (delta as f64 / seconds) as f32;
+                assert_eq!(
+                    ui::text(&app, &format!("stat-{direction} {metric}/s")),
+                    format!("{expected:.1}"),
+                    "{} {direction} {metric}",
+                    net.id
+                );
+                diagnostics += 1;
+            }
+        }
     }
+    assert!(diagnostics > 0, "no comparable interface event counters");
+    println!("Verified {diagnostics} directional interface error and drop rates");
     assert!(checked > 0, "no interface supplied a comparable MTU");
     println!("Verified MTU for {checked} interfaces and {active} active packet directions");
 }
