@@ -527,6 +527,7 @@ impl Views {
             (true, size, tip, "transfer-sizes"),
         ] {
             let selection = self.sizes.clone();
+            let tabs = self.tabs.clone();
             buttons = buttons.add(Box::new(
                 agg_gui::Button::new(f.tr(name), f.ui.clone())
                     .with_font_size(12.)
@@ -535,7 +536,9 @@ impl Views {
                     .with_name(id)
                     .with_tooltip(f.tr(tooltip))
                     .on_click(move || {
-                        selection.set(value);
+                        if selection.replace(value) != value {
+                            tabs.borrow_mut().changed();
+                        }
                         agg_gui::animation::request_draw();
                     }),
             ));
@@ -652,6 +655,11 @@ fn operations(
         .is_some_and(|old| old != show_sizes);
     Some((
         Box::new(legend),
-        views.fade.wrap(changed, style.motion, Box::new(plot)),
+        views.fade.wrap_at(
+            changed,
+            style.motion,
+            Box::new(plot),
+            views.tabs.borrow().input,
+        ),
     ))
 }

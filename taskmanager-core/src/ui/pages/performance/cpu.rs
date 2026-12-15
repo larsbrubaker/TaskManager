@@ -62,8 +62,8 @@ pub(super) fn controls(
             continue;
         }
         let click = selection.clone();
-        let selected = selection.get() == mode;
-        if selected {
+        let slide = tabs.clone();
+        if selection.get() == mode {
             active = group.children().len();
         }
         group = group.add(Box::new(
@@ -73,7 +73,14 @@ pub(super) fn controls(
                 .with_active_fn(|| false)
                 .with_name(id)
                 .on_click(move || {
-                    click.set(if selected { Mode::Overall } else { mode });
+                    let next = if click.get() == mode {
+                        Mode::Overall
+                    } else {
+                        mode
+                    };
+                    if click.replace(next) != next {
+                        slide.borrow_mut().changed();
+                    }
                     agg_gui::animation::request_draw();
                 }),
         ));
@@ -244,7 +251,12 @@ impl Views {
             .shown
             .replace(Some(mode))
             .is_some_and(|prev| prev != mode);
-        self.fade.wrap(changed, style.motion, Box::new(body))
+        self.fade.wrap_at(
+            changed,
+            style.motion,
+            Box::new(body),
+            self.tabs.borrow().input,
+        )
     }
 }
 

@@ -122,7 +122,6 @@ pub(super) fn build(
         stops,
         content_height: top - GAP + 2. * PAD,
         navigation,
-        request: Rc::default(),
         icons: false,
         children: vec![Box::new(scroll)],
     })
@@ -168,13 +167,19 @@ struct Panel {
     stops: Vec<Stop>,
     content_height: f64,
     navigation: Navigation,
-    request: Rc<Cell<Option<usize>>>,
     icons: bool,
     children: Vec<View>,
 }
 
+struct Jump {
+    index: usize,
+    start: web_time::Instant,
+    offset: f64,
+}
+
 #[derive(Default)]
 struct Position {
+    pending: Option<Jump>,
     preview: preview::Preview,
     offset: Rc<Cell<f64>>,
     expected: f64,
@@ -190,9 +195,27 @@ struct Position {
     slide: Option<Transition>,
 }
 impl Position {
+    // The controls can be replaced by a theme or language change before
+    // layout. Keep the latest destination and its input time with the scroll.
+    fn request(&mut self, index: usize) {
+        let offset = self.offset.get();
+        if self
+            .pending
+            .as_ref()
+            .is_none_or(|jump| jump.index != index || jump.offset != offset)
+        {
+            self.pending = Some(Jump {
+                index,
+                start: agg_gui::clock::now(),
+                offset,
+            });
+        }
+        agg_gui::animation::request_draw();
+    }
+
     // One eased fraction drives the scroll, underline and every visible fade.
     // Retarget from the last painted positions, including a third jump mid-fade.
-    fn select(&mut self, index: usize, distance: f64, mode: Motion) {
+    fn select(&mut self, index: usize, distance: f64, mode: Motion, start: web_time::Instant) {
         self.active = index;
         self.scroll_start = self.offset.get();
         self.rebased_at = 0.;
@@ -206,9 +229,9 @@ impl Position {
         } else {
             1.
         };
-        self.slide = Some(Transition::section(distance, remaining, mode));
+        self.slide = Some(Transition::section(distance, remaining, mode, start));
     }
-    fn advance(&mut self, stops: &[Stop], request: Option<usize>, limit: f64, mode: Motion) {
+    fn advance(&mut self, stops: &[Stop], limit: f64, mode: Motion) {
         if self.highlights.len() != stops.len() {
             self.highlights = (0..stops.len())
                 .map(|i| Highlight {
@@ -222,15 +245,21 @@ impl Position {
         let resized = previous_limit != limit;
         self.limit = limit;
         if self.active >= stops.len() {
-            self.select(0, 0., mode);
+            self.select(0, 0., mode, agg_gui::clock::now());
             self.pinned = false;
         }
         // Repeated clicks on the pinned section keep the original deadline.
         let moved = (self.expected - current).abs() > 0.01;
-        if let Some(index) = request.filter(|&i| !self.pinned || moved || i != self.active) {
+        // An intervening wheel or thumb drag updates the shared offset
+        // immediately, even when both inputs land before the next layout.
+        if let Some(jump) = self.pending.take().filter(|jump| {
+            jump.offset == current
+                && jump.index < stops.len()
+                && (!self.pinned || moved || jump.index != self.active)
+        }) {
             self.pinned = true;
-            let target = stops[index].top.min(limit);
-            self.select(index, target - current, mode);
+            let target = stops[jump.index].top.min(limit);
+            self.select(jump.index, target - current, mode, jump.start);
         } else if moved {
             // Wheel, thumb drag or keyboard navigation wins over a section jump.
             self.pinned = false;
@@ -243,7 +272,7 @@ impl Position {
                     .unwrap_or(0)
             };
             if index != self.active {
-                self.select(index, 0., mode);
+                self.select(index, 0., mode, agg_gui::clock::now());
             }
         } else if resized && self.pinned && self.slide.is_none() {
             // A running slide already follows the new limit on each tick.
@@ -304,7 +333,7 @@ impl Panel {
         self.children.truncate(1);
         self.children
             .extend(self.stops.iter().enumerate().map(|(i, stop)| {
-                let request = self.request.clone();
+                let position = self.navigation.0.clone();
                 let title = self.fonts.tr(stop.name);
                 let text = if icons {
                     stop.icon.to_string()
@@ -321,8 +350,7 @@ impl Panel {
                         .with_name(format!("jump-{}", stop.name.to_ascii_lowercase()))
                         .with_tooltip(title)
                         .on_click(move || {
-                            request.set(Some(i));
-                            agg_gui::animation::request_draw();
+                            position.borrow_mut().request(i);
                         }),
                 ) as View
             }));
@@ -381,7 +409,6 @@ impl Widget for Panel {
             .advance(&self.controls.state, size.width, || menu_open(self));
         self.navigation.0.borrow_mut().advance(
             &self.stops,
-            self.request.take(),
             limit,
             self.controls.state.settings().motion,
         );
@@ -431,10 +458,10 @@ impl Widget for Panel {
         if self.floating != state.settings_window().get() || mods != Default::default() {
             return EventResult::Ignored;
         }
-        let active = self
-            .request
-            .get()
-            .unwrap_or_else(|| self.navigation.0.borrow().active);
+        let active = {
+            let p = self.navigation.0.borrow();
+            p.pending.as_ref().map_or(p.active, |jump| jump.index)
+        };
         let last = self.stops.len() - 1;
         let next = match key {
             Key::PageUp => active.saturating_sub(1),
@@ -450,7 +477,7 @@ impl Widget for Panel {
         // Keep an open drop-down anchored to its control until dismissed.
         if !menu_open(self) {
             agg_gui::focus::request_blur();
-            self.request.set(Some(next));
+            self.navigation.0.borrow_mut().request(next);
         }
         EventResult::Consumed
     }
@@ -473,18 +500,21 @@ mod tests {
             top: if name == "Appearance" { 0. } else { 500. },
         });
         let mut p = Position::default();
-        p.advance(&stops, Some(1), 400., Motion::Off);
+        p.request(1);
+        p.advance(&stops, 400., Motion::Off);
         assert_eq!(p.highlights[1].level, 1.);
-        p.advance(&stops, Some(2), 400., Motion::Fps60);
+        p.request(2);
+        p.advance(&stops, 400., Motion::Fps60);
         agg_gui::clock::advance(Duration::from_millis(70));
-        p.advance(&stops, None, 400., Motion::Fps60);
+        p.advance(&stops, 400., Motion::Fps60);
         let mid = p.highlights[2].level;
         assert!(mid > 0. && mid < 1.);
         assert!((p.highlights[1].level + mid - 1.).abs() < 1e-6);
-        p.advance(&stops, Some(1), 400., Motion::Fps60);
+        p.request(1);
+        p.advance(&stops, 400., Motion::Fps60);
         assert_eq!(p.highlights[2].level, mid);
         assert_eq!(p.offset.get(), 400.);
-        p.advance(&stops, None, 400., Motion::Off);
+        p.advance(&stops, 400., Motion::Off);
         assert_eq!(p.highlights[1].level, 1.);
         assert_eq!(p.highlights[2].level, 0.);
         assert_eq!(p.position, 1.);
@@ -500,9 +530,10 @@ mod tests {
         });
         let mut p = Position::default();
         for target in [1, 0] {
-            p.advance(&stops, Some(target), 1000., Motion::Fps120);
+            p.request(target);
+            p.advance(&stops, 1000., Motion::Fps120);
             agg_gui::clock::advance(Duration::from_millis(85));
-            p.advance(&stops, None, 1000., Motion::Fps120);
+            p.advance(&stops, 1000., Motion::Fps120);
             assert!(p.position > 0. && p.position < 1.);
             assert!((p.offset.get() - p.position * 930.).abs() <= 1.);
             assert!((p.highlights[1].level - p.position).abs() < 1e-6);
@@ -520,17 +551,19 @@ mod tests {
                     top: if name == "Appearance" { 0. } else { top },
                 });
                 let mut p = Position::default();
-                p.advance(&stops, Some(1), 1200., mode);
+                p.request(1);
+                p.advance(&stops, 1200., mode);
                 agg_gui::clock::advance(Duration::from_millis(34));
-                p.advance(&stops, None, 1200., mode);
+                p.advance(&stops, 1200., mode);
                 let before = (p.position, p.offset.get());
-                p.advance(&stops, Some(0), 1200., mode);
+                p.request(0);
+                p.advance(&stops, 1200., mode);
                 assert_eq!(before, (p.position, p.offset.get()));
                 agg_gui::clock::advance(Duration::from_millis(35));
-                p.advance(&stops, None, 1200., mode);
+                p.advance(&stops, 1200., mode);
                 assert!(p.position > 0. && p.position < before.0);
                 agg_gui::clock::advance(Duration::from_millis(115));
-                p.advance(&stops, None, 1200., mode);
+                p.advance(&stops, 1200., mode);
                 assert!(
                     p.slide.is_none(),
                     "still moving at {mode:?}, distance {top}"
@@ -553,18 +586,20 @@ mod tests {
         });
         for mode in [Motion::Fps30, Motion::Fps60, Motion::Fps120] {
             let mut p = Position::default();
-            p.advance(&stops, Some(1), 1200., Motion::Off);
-            p.advance(&stops, Some(0), 1200., mode);
+            p.request(1);
+            p.advance(&stops, 1200., Motion::Off);
+            p.request(0);
+            p.advance(&stops, 1200., mode);
             agg_gui::clock::advance(Duration::from_millis(68));
-            p.advance(&stops, None, 680., mode);
+            p.advance(&stops, 680., mode);
             assert_eq!(p.offset.get(), 680.);
-            p.advance(&stops, None, 1200., mode);
+            p.advance(&stops, 1200., mode);
             assert_eq!(p.offset.get(), 680., "rebounded at {mode:?}");
             agg_gui::clock::advance(Duration::from_millis(34));
-            p.advance(&stops, None, 1200., mode);
+            p.advance(&stops, 1200., mode);
             assert!(p.offset.get() < 680. && p.offset.get() > 0.);
             agg_gui::clock::advance(Duration::from_millis(245));
-            p.advance(&stops, None, 1200., mode);
+            p.advance(&stops, 1200., mode);
             assert_eq!((p.offset.get(), p.position), (0., 0.));
             assert!(p.slide.is_none());
         }
@@ -580,11 +615,15 @@ mod tests {
         });
         for repeat in [false, true] {
             let mut p = Position::default();
-            p.advance(&stops, Some(1), 700., Motion::Fps60);
+            p.request(1);
+            p.advance(&stops, 700., Motion::Fps60);
             for frame in 1..=20 {
                 agg_gui::clock::advance(Duration::from_millis(17));
                 let limit = if repeat { 700. } else { 700. + frame as f64 };
-                p.advance(&stops, repeat.then_some(1), limit, Motion::Fps60);
+                if repeat {
+                    p.request(1);
+                }
+                p.advance(&stops, limit, Motion::Fps60);
                 assert!((p.offset.get() - limit * p.position).abs() <= 0.5);
             }
             assert_eq!(p.position, 1.);

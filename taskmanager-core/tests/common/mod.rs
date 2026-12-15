@@ -107,6 +107,12 @@ impl Harness {
 
     /// Click the centre of widget `id` (Y-down screen coordinates, as a shell sends).
     pub fn click(&mut self, id: &str) {
+        self.click_before_frame(id);
+        self.frame();
+    }
+
+    /// Dispatch both input events without forcing a synchronous redraw.
+    pub fn click_before_frame(&mut self, id: &str) {
         let r = self.rect(id);
         let x = r.x + r.width / 2.0;
         let y = self.size.height - (r.y + r.height / 2.0);
@@ -115,7 +121,6 @@ impl Harness {
             .on_mouse_down(x, y, MouseButton::Left, Modifiers::default());
         self.app
             .on_mouse_up(x, y, MouseButton::Left, Modifiers::default());
-        self.frame();
     }
 }
 

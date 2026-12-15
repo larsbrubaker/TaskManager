@@ -24,16 +24,21 @@ pub(super) struct Reveal(Rc<RefCell<Option<Transition>>>);
 
 impl Reveal {
     pub(super) fn wrap(&self, changed: bool, mode: Motion, content: View) -> View {
+        self.wrap_at(changed, mode, content, None)
+    }
+    pub(super) fn wrap_at(
+        &self,
+        changed: bool,
+        mode: Motion,
+        content: View,
+        input: Option<web_time::Instant>,
+    ) -> View {
+        let start = input.unwrap_or_else(agg_gui::clock::now);
         if mode == Motion::Off {
             self.0.take();
-        } else if changed
-            && self
-                .0
-                .borrow()
-                .as_ref()
-                .is_none_or(|t| t.ended_by(agg_gui::clock::now()))
-        {
-            self.0.replace(Some(Transition::navigation(0.56, 1., mode)));
+        } else if changed && self.0.borrow().as_ref().is_none_or(|t| t.ended_by(start)) {
+            self.0
+                .replace(Some(Transition::navigation_at(0.56, 1., mode, start)));
         }
         if self.0.borrow().is_none() {
             return content;
@@ -394,6 +399,9 @@ impl Widget for Viewport {
 // resize during a jump cannot send the selection outside the tab strip.
 #[derive(Default)]
 pub(super) struct TabSlide {
+    // The plot is built before the row measures its buttons. Both use
+    // the same input time, even if the first layout misses several frames.
+    pub(super) input: Option<web_time::Instant>,
     goal: Option<usize>,
     origin: [f64; 2],
     current: [f64; 2],
@@ -401,15 +409,22 @@ pub(super) struct TabSlide {
 }
 
 impl TabSlide {
+    pub(super) fn changed(&mut self) {
+        self.input = Some(agg_gui::clock::now());
+    }
     fn track(&mut self, goal: usize, mode: Motion, row_width: f64, tab: Rect) -> [f64; 2] {
         if row_width <= 0. {
             return [0.; 2];
         }
+        let input = self.input.take();
         if mode == Motion::Off || self.goal.is_none() {
             self.animation = None;
         } else if self.goal != Some(goal) {
             self.origin = self.current;
-            self.animation = Some(Transition::navigation(0., 1., mode));
+            self.animation = Some(Transition::share_reveal(
+                input.unwrap_or_else(agg_gui::clock::now),
+                mode,
+            ));
         }
         self.goal = Some(goal);
         let progress = self

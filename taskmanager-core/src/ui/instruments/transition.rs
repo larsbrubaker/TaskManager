@@ -71,7 +71,7 @@ impl Transition {
     }
     /// The destination card's missing highlight measures how much of the
     /// jump remains, even when two sections share the same scroll limit.
-    pub fn section(distance: f64, remaining: f64, mode: Motion) -> Self {
+    pub fn section(distance: f64, remaining: f64, mode: Motion, start: Instant) -> Self {
         let mut slide = if distance.abs() > 0.5 {
             Self::scroll_progress(distance, mode)
         } else {
@@ -80,6 +80,7 @@ impl Transition {
         // Keep at least three frames at 30 Hz and allow for a long scroll
         // when the user has dragged the viewport away from the highlight.
         let minimum = 0.1 + (distance.abs() * 0.00011).min(0.17);
+        slide.start = start;
         slide.duration = (slide.duration * remaining.clamp(0., 1.).sqrt()).max(minimum);
         slide
     }
@@ -116,21 +117,18 @@ impl Transition {
         }
     }
     pub fn share_reveal(start: Instant, mode: Motion) -> Self {
-        Self {
-            start,
-            ..Self::navigation(0., 1., mode)
-        }
+        Self::navigation_at(0., 1., mode, start)
     }
     pub fn page_reveal(mode: Motion, start: Instant) -> Self {
-        Self {
-            start,
-            ..Self::navigation(0.36, 0., mode)
-        }
+        Self::navigation_at(0.36, 0., mode, start)
     }
     pub fn navigation(from: f64, to: f64, mode: Motion) -> Self {
+        Self::navigation_at(from, to, mode, clock::now())
+    }
+    pub fn navigation_at(from: f64, to: f64, mode: Motion, start: Instant) -> Self {
         Self {
             duration: 0.21,
-            ..Self::new(from, to, mode)
+            ..Self::at(from, to, mode, start.into())
         }
     }
     /// Travel through zero at constant speed. Each side can ease its own

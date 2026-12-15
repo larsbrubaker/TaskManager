@@ -82,6 +82,7 @@ impl Mix {
         if self.selected == plot {
             return;
         }
+        self.tabs.borrow_mut().changed();
         self.selected = plot;
         self.pin_device();
         self.transition(mode);

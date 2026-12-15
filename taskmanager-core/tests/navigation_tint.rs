@@ -488,3 +488,77 @@ fn benchmark_dials_reveal_without_dimming_controls_or_restarting_on_rapid_clicks
     h.frame();
     assert!(end == pixels(&mut h, "bench-dials"));
 }
+
+#[test]
+fn delayed_tab_layout_finishes_the_marker_and_plot_on_the_input_clock() {
+    use taskmanager_core::SeriesId;
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    for (device, button, marker, plot) in [
+        (
+            None,
+            "preview-network",
+            "preview-marker",
+            "settings-receive",
+        ),
+        (
+            Some(SeriesId::CpuTotal),
+            "cpu-mode",
+            "cpu-view-marker",
+            "cpu-probe-age",
+        ),
+        (
+            Some(SeriesId::DiskRead("disk0".into())),
+            "transfer-sizes",
+            "transfer-view-marker",
+            "disk-size-plot",
+        ),
+        (
+            Some(SeriesId::NetRx("en0".into())),
+            "transfer-sizes",
+            "transfer-view-marker",
+            "packet-size-plot",
+        ),
+    ] {
+        let mut h = switching();
+        if let Some(device) = device {
+            h.state.show_performance(device);
+            h.frame();
+        } else {
+            h.state.set_page(Page::Settings);
+            h.frame();
+            h.click("jump-graphs");
+        }
+        clock::advance(Duration::from_secs(1));
+        h.frame();
+        h.click_before_frame(button);
+        clock::advance(Duration::from_millis(230));
+        h.frame();
+        let center = |id| {
+            let r = h.rect(id);
+            r.x + r.width / 2.
+        };
+        assert!(
+            (center(marker) - center(button)).abs() < 1.,
+            "{marker} still moving"
+        );
+        let settled = pixels(&mut h, plot);
+        clock::advance(Duration::from_millis(250));
+        h.frame();
+        assert!(settled == pixels(&mut h, plot), "{plot} still fading");
+    }
+}
+
+#[test]
+fn two_cpu_tab_clicks_before_redraw_toggle_back_to_overall() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let mut h = switching();
+    let initial = h.rect("cpu-view-marker");
+    h.click_before_frame("cpu-mode");
+    h.click_before_frame("cpu-mode");
+    h.frame();
+    clock::advance(Duration::from_millis(250));
+    h.frame();
+    assert_eq!(h.rect("cpu-view-marker"), initial);
+}
