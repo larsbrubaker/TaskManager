@@ -103,7 +103,7 @@ impl TelemetryState {
             machine,
             timeline,
             sampled_at: None,
-            history: HistoryStore::window(columns, end, capacity),
+            history: HistoryStore::window(columns, end, capacity, sample),
             health: sample.health.clone(),
             previous: None,
             latest: Some(sample.clone()),

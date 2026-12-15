@@ -16,16 +16,26 @@ pub(super) struct Inventory {
     gpus: gpu::Sources,
     disks: disk::Sources,
     networks: Entries,
-    packet_sizes: Vec<SeriesId>,
+    network_metrics: Vec<SeriesId>,
     power: Entries,
     thermal: Entries,
     has_total: bool,
     generation: Option<u64>,
     versions: [u64; CHOICES.len()],
 }
-fn packet_sizes(data: &TelemetryState) -> impl Iterator<Item = &SeriesId> {
+fn network_metric(key: &SeriesId) -> Option<(&'static str, &str)> {
+    use SeriesId::*;
+    match key {
+        NetRxSize(id) | NetTxSize(id) => Some(("size", id)),
+        NetRxErrors(id) | NetTxErrors(id) => Some(("errors", id)),
+        NetRxDrops(id) | NetTxDrops(id) => Some(("drops", id)),
+        _ => None,
+    }
+}
+
+fn network_metrics(data: &TelemetryState) -> impl Iterator<Item = &SeriesId> {
     data.history().ids().filter(|id| {
-        matches!(id, SeriesId::NetRxSize(_) | SeriesId::NetTxSize(_))
+        network_metric(id).is_some()
             && data
                 .history()
                 .get(id)
@@ -82,7 +92,7 @@ impl Inventory {
             && self.cpu.matches(data)
             && self.gpus.matches(data)
             && self.disks.matches(data)
-            && self.packet_sizes.iter().eq(packet_sizes(data))
+            && self.network_metrics.iter().eq(network_metrics(data))
         {
             return false;
         }
@@ -90,18 +100,22 @@ impl Inventory {
         self.machine = Arc::downgrade(m);
         let cpu = cpu::Sources::new(data);
         let (power, thermal) = sensors::entries(m, total);
-        self.packet_sizes = packet_sizes(data).cloned().collect();
+        self.network_metrics = network_metrics(data).cloned().collect();
         // Keep the adapter order stable when the first packets arrive.
         let adapters = m.ordered_networks();
         let mut networks = adapters
             .iter()
             .map(|n| (format!("overview:{}", n.id), n.name.clone()))
             .collect::<Entries>();
-        for n in adapters {
-            if self.packet_sizes.iter().any(
-                |key| matches!(key, SeriesId::NetRxSize(id)|SeriesId::NetTxSize(id) if id == &n.id),
-            ) {
-                networks.push((format!("size:{}", n.id), n.name.clone()));
+        for metric in ["size", "errors", "drops"] {
+            for n in &adapters {
+                if self
+                    .network_metrics
+                    .iter()
+                    .any(|key| network_metric(key) == Some((metric, n.id.as_str())))
+                {
+                    networks.push((format!("{metric}:{}", n.id), n.name.clone()));
+                }
             }
         }
         let disks = disk::Sources::new(data);
@@ -293,11 +307,13 @@ pub(super) fn build(s: &AppState, f: &Fonts, preview: &Preview) -> Option<View> 
             } else {
                 format!("{name} · {id}")
             };
-            if metric == "size" {
-                format!("{} · {adapter}", f.tr("Average packet size"))
-            } else {
-                adapter
-            }
+            let title = match metric {
+                "size" => "Average packet size",
+                "errors" => "Interface errors/s",
+                "drops" => "Local drops/s",
+                _ => return adapter,
+            };
+            format!("{} · {adapter}", f.tr(title))
         })
         .collect::<Vec<_>>();
     // Put the adapter in the compact caption too. Full identifiers stay
@@ -305,11 +321,19 @@ pub(super) fn build(s: &AppState, f: &Fonts, preview: &Preview) -> Option<View> 
     let mut captions = labels.clone();
     if plot == Plot::Network && mix.compact {
         for ((key, name), caption) in entries.iter().zip(&mut captions) {
-            if let Some(id) = key.strip_prefix("size:") {
+            if let Some((metric, id)) = key.split_once(':') {
+                let title = match metric {
+                    "size" => "Packets",
+                    "errors" => "Errors/s",
+                    "drops" => "Drops/s",
+                    _ => continue,
+                };
                 let adapter = if name.is_empty()
                     || entries
                         .iter()
-                        .filter(|(k, n)| k.starts_with("size:") && n == name)
+                        .filter(|(k, n)| {
+                            k.split_once(':').is_some_and(|(kind, _)| kind == metric) && n == name
+                        })
                         .count()
                         > 1
                 {
@@ -317,7 +341,7 @@ pub(super) fn build(s: &AppState, f: &Fonts, preview: &Preview) -> Option<View> 
                 } else {
                     name
                 };
-                *caption = format!("{} · {adapter}", f.tr("Packets"));
+                *caption = format!("{} · {adapter}", f.tr(title));
             }
         }
     }

@@ -291,6 +291,8 @@ pub(in crate::ui::pages) enum Pair<'a> {
     Latency(&'a str),
     Requests(&'a str),
     Packets(&'a str),
+    Errors(&'a str),
+    Drops(&'a str),
 }
 
 pub(in crate::ui::pages) fn paired(
@@ -304,6 +306,7 @@ pub(in crate::ui::pages) fn paired(
         Pair::Latency(_) => latency,
         Pair::Requests(_) => request_size,
         Pair::Packets(_) => packet_size,
+        Pair::Errors(_) | Pair::Drops(_) => |v| display(v, |n| format!("{n:.1}")),
     };
     let (ids, channel, captions) = match pair {
         Pair::Latency(id) => (
@@ -325,6 +328,22 @@ pub(in crate::ui::pages) fn paired(
                 ("Avg write size", "disk-write-size-plot"),
             ],
         ),
+        Pair::Errors(id) => (
+            [Id::NetRxErrors(id.into()), Id::NetTxErrors(id.into())],
+            Channel::Network,
+            [
+                ("Receive errors/s", "rx-errors-plot"),
+                ("Send errors/s", "tx-errors-plot"),
+            ],
+        ),
+        Pair::Drops(id) => (
+            [Id::NetRxDrops(id.into()), Id::NetTxDrops(id.into())],
+            Channel::Network,
+            [
+                ("Receive drops/s", "rx-drops-plot"),
+                ("Send drops/s", "tx-drops-plot"),
+            ],
+        ),
         Pair::Packets(id) => (
             [Id::NetRxSize(id.into()), Id::NetTxSize(id.into())],
             Channel::Network,
@@ -344,7 +363,8 @@ pub(in crate::ui::pages) fn paired(
         return Vec::new();
     }
     let latency = matches!(pair, Pair::Latency(_));
-    let (old, new) = pair_scale([read, write], style, latency);
+    let rates = matches!(pair, Pair::Errors(_) | Pair::Drops(_));
+    let (old, new) = pair_scale([read, write], style, latency || rates);
     [read, write]
         .into_iter()
         .zip([channel, Channel::Thermals])
@@ -356,6 +376,8 @@ pub(in crate::ui::pages) fn paired(
                 .sampled(data.sampled_at);
             let graph = if latency {
                 graph.response_axes(f, old, new)
+            } else if rates {
+                graph.event_rate_axes(f, old, new)
             } else {
                 graph.byte_axes(f, old, new)
             };
@@ -373,7 +395,7 @@ pub(in crate::ui::pages) fn paired(
         .collect()
 }
 
-fn pair_scale([read, write]: [&crate::History; 2], style: Settings, latency: bool) -> (f64, f64) {
+fn pair_scale([read, write]: [&crate::History; 2], style: Settings, decimal: bool) -> (f64, f64) {
     let limit = |prior| {
         let values = [read, write].into_iter().flat_map(|h| {
             if prior {
@@ -382,7 +404,7 @@ fn pair_scale([read, write]: [&crate::History; 2], style: Settings, latency: boo
                 style.visible(h)
             }
         });
-        if latency {
+        if decimal {
             ceiling(values.collect())
         } else {
             // Round byte axes to powers of two so 4 KB requests sit

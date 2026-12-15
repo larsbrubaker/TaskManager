@@ -17,10 +17,12 @@ pub(super) struct Index {
     ranges: Vec<BTreeMap<String, Sensor>>,
     charts: Diagnostics,
     count: usize,
+    network: crate::telemetry::network_rates::NetworkRates,
 }
 impl Index {
     pub fn append(&mut self, s: &Snapshot) -> Result<Frame, String> {
-        let points = snapshot_series(s);
+        let mut points = snapshot_series(s);
+        self.network.append(s, &mut points);
         if points.len() > MAX_COLUMNS
             || (self.columns.len() + points.len() > MAX_COLUMNS
                 && self.columns.len()

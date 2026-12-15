@@ -10,6 +10,8 @@ pub(super) struct Sources {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum ViewKind {
+    Errors,
+    Drops,
     Timing,
     Latency,
     Size,
@@ -17,6 +19,8 @@ pub(super) enum ViewKind {
 
 pub(super) fn view(key: Option<&str>) -> Option<ViewKind> {
     match key?.split_once(':')?.0 {
+        "errors" => Some(ViewKind::Errors),
+        "drops" => Some(ViewKind::Drops),
         "timing" => Some(ViewKind::Timing),
         "size" => Some(ViewKind::Size),
         "latency" => Some(ViewKind::Latency),

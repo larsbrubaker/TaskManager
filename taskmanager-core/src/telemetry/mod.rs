@@ -15,6 +15,7 @@
 
 pub mod history;
 pub mod machine;
+pub(crate) mod network_rates;
 pub mod producer;
 pub mod sampler;
 pub mod series;

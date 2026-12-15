@@ -425,7 +425,14 @@ fn panel(
                 SeriesId::DiskRead(id) if transfer_view == Some(disk::ViewKind::Size) => {
                     paired(data, f, prefs, Pair::Requests(id), cursor)
                 }
-                SeriesId::NetRx(id) => paired(data, f, prefs, Pair::Packets(id), cursor),
+                SeriesId::NetRx(id) => {
+                    let pair = match transfer_view {
+                        Some(disk::ViewKind::Errors) => Pair::Errors(id),
+                        Some(disk::ViewKind::Drops) => Pair::Drops(id),
+                        _ => Pair::Packets(id),
+                    };
+                    paired(data, f, prefs, pair, cursor)
+                }
                 SeriesId::DiskRead(id) => {
                     performance::transfer::disk_timing(data, f, prefs, id, cursor)
                 }

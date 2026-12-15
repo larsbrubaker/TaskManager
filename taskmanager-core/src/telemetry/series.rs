@@ -86,6 +86,11 @@ pub enum SeriesId {
     /// Average bytes per packet in this sample.
     NetRxSize(String),
     NetTxSize(String),
+    /// Local interface errors and discards per second, by direction.
+    NetRxErrors(String),
+    NetTxErrors(String),
+    NetRxDrops(String),
+    NetTxDrops(String),
     /// Percent.
     GpuUtil(String),
     /// Bytes in use. Separate dedicated and unified accounting across provider changes.
@@ -340,6 +345,7 @@ pub struct HistoryStore {
     capacity: usize,
     series: BTreeMap<SeriesId, History>,
     samples_recorded: u64,
+    network: super::network_rates::NetworkRates,
 }
 
 impl Default for HistoryStore {
@@ -350,9 +356,17 @@ impl Default for HistoryStore {
 
 pub(crate) type Columns = BTreeMap<SeriesId, (usize, Vec<Reading<f32>>)>;
 impl HistoryStore {
-    pub(super) fn window(columns: &Columns, end: usize, capacity: usize) -> Self {
+    pub(super) fn window(
+        columns: &Columns,
+        end: usize,
+        capacity: usize,
+        latest: &Snapshot,
+    ) -> Self {
         let mut result = Self::new(capacity);
         result.samples_recorded = end as u64;
+        // A sequential replay step after a seek ingests the next frame live.
+        // Seed its baseline from the raw counters at the selected frame.
+        result.network.append(latest, &mut Vec::new());
         let start = end.saturating_sub(capacity);
         for (id, (first, values)) in columns {
             if *first >= end || first + values.len() <= start {
@@ -379,6 +393,7 @@ impl HistoryStore {
             capacity: capacity.max(1),
             series: BTreeMap::new(),
             samples_recorded: 0,
+            network: Default::default(),
         }
     }
 
@@ -388,7 +403,9 @@ impl HistoryStore {
         let capacity = self.capacity;
         let earlier = self.samples_recorded;
         let mut seen = HashSet::new();
-        for (id, reading) in snapshot_series(snapshot) {
+        let mut points = snapshot_series(snapshot);
+        self.network.append(snapshot, &mut points);
+        for (id, reading) in points {
             if seen.contains(&id) {
                 continue;
             }
