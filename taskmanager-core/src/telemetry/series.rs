@@ -62,6 +62,8 @@ pub enum SeriesId {
     DiskActive(String),
     /// Mean request duration in milliseconds.
     DiskResponse(String),
+    DiskReadLatency(String),
+    DiskWriteLatency(String),
     /// Requests outstanding at the sampling instant.
     DiskInFlight(String),
     /// Bytes per second.
@@ -232,6 +234,10 @@ pub fn snapshot_series(s: &Snapshot) -> Vec<(SeriesId, Reading<f32>)> {
         out.push((SeriesId::CpuCoreKernel(i), core.kernel_pct));
     }
     for d in &s.disks {
+        if let Some([read, write]) = d.latency_ms {
+            out.push((SeriesId::DiskReadLatency(d.id.clone()), read));
+            out.push((SeriesId::DiskWriteLatency(d.id.clone()), write));
+        }
         if let Some(n) = d.in_flight {
             out.push((
                 SeriesId::DiskInFlight(d.id.clone()),

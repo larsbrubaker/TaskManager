@@ -67,15 +67,22 @@ impl Counters {
         }
     }
 
+    fn interval(self, previous: Self, i: usize) -> Option<(u64, u64)> {
+        let count = self.operations[i]?.checked_sub(previous.operations[i]?)?;
+        let ns = self.nanos[i]?.checked_sub(previous.nanos[i]?)?;
+        ((count == 0) == (ns == 0)).then_some((count, ns))
+    }
+
+    fn latency(self, previous: Self, i: usize) -> Option<f32> {
+        let (count, ns) = self.interval(previous, i)?;
+        (count > 0).then(|| (ns as f64 / count as f64 / 1_000_000.) as f32)
+    }
+
     fn response(self, previous: Self) -> Option<f32> {
         let mut count = 0u64;
         let mut ns = 0u64;
         for i in 0..2 {
-            let completed = self.operations[i]?.checked_sub(previous.operations[i]?)?;
-            let duration = self.nanos[i]?.checked_sub(previous.nanos[i]?)?;
-            if (completed == 0) != (duration == 0) {
-                return None;
-            }
+            let (completed, duration) = self.interval(previous, i)?;
             count = count.checked_add(completed)?;
             ns = ns.checked_add(duration)?;
         }
@@ -165,6 +172,9 @@ impl Drive {
             total_written: current.written.into(),
             read_bps: rate(old.read, current.read),
             write_bps: rate(old.written, current.written),
+            latency_ms: elapsed
+                .filter(|dt| !dt.is_zero())
+                .map(|_| [0, 1].map(|i| current.latency(old, i).into())),
             response_ms: elapsed
                 .filter(|dt| !dt.is_zero())
                 .and_then(|_| current.response(old))
@@ -220,6 +230,12 @@ mod tests {
         let old = sample((30, 1_000_000), (10, 500_000));
         let now = sample((33, 4_000_000), (11, 3_500_000));
         assert_eq!(now.response(old), Some(1.5));
+        assert_eq!(now.latency(old, 0), Some(1.));
+        assert_eq!(now.latency(old, 1), Some(3.));
+        assert_eq!(now.latency(now, 1), None);
+        let reset = sample((29, 100), (11, 3_500_000));
+        assert_eq!(reset.latency(old, 0), None);
+        assert_eq!(reset.latency(old, 1), Some(3.));
         assert_eq!(now.response(now), None);
         assert_eq!(now.response(Counters::default()), None);
         assert_eq!(sample((29, 1_500_000), (20, 5_000_000)).response(old), None);

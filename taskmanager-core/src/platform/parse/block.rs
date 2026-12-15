@@ -39,6 +39,12 @@ impl BlockStats {
         })
     }
 
+    fn latency(self, old: Self, i: usize) -> Option<f32> {
+        let count = self.completed[i].checked_sub(old.completed[i])?;
+        let wait = self.wait_ms[i].checked_sub(old.wait_ms[i])?;
+        (count > 0).then(|| (wait as f64 / count as f64) as f32)
+    }
+
     fn response(self, old: Self) -> Option<f32> {
         let mut count = 0u64;
         let mut wait = 0u64;
@@ -78,6 +84,7 @@ impl BlockStats {
         disk.iops = Some(std::array::from_fn(|i| {
             rate(self.completed[i], old.completed[i])
         }));
+        disk.latency_ms = Some([0, 1].map(|i| self.latency(old, i).into()));
         disk.response_ms = self.response(old).into();
         // Use time with outstanding I/O, never summed request time. Kernel
         // accounting and sampler timestamps can straddle a clock tick.
@@ -94,6 +101,35 @@ impl BlockStats {
 mod tests {
     use super::*;
     const FIRST: &str = "10 0 100 22 5 0 200 10 7 90 350";
+    #[test]
+    fn directional_latency_preserves_zero_and_skips_idle_or_reset_directions() {
+        let old = BlockStats::parse(FIRST).unwrap();
+        for (line, expected) in [
+            (
+                "12 0 100 25 6 0 200 13 0 90 350",
+                [Reading::Value(1.5f32), Reading::Value(3.)],
+            ),
+            (
+                "10 0 100 22 6 0 200 10 0 90 350",
+                [Reading::Unavailable, Reading::Value(0.)],
+            ),
+            (
+                "11 0 100 24 4 0 200 1 0 90 350",
+                [Reading::Value(2.), Reading::Unavailable],
+            ),
+        ] {
+            let disk = BlockStats::parse(line).unwrap().sample(
+                "sda".into(),
+                Some(old),
+                Some(Duration::from_secs(1)),
+            );
+            assert_eq!(
+                serde_json::to_value(disk).unwrap()["latency_ms"],
+                serde_json::json!(expected)
+            );
+        }
+    }
+
     #[test]
     fn one_interval_keeps_overlap_out_of_active_time() {
         let a = BlockStats::parse(FIRST).unwrap();

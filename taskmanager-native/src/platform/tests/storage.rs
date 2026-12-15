@@ -66,6 +66,8 @@ fn physical_storage_reaches_performance() {
         #[cfg(windows)]
         let activity = disk.active_pct;
         let ms = disk.response_ms;
+        #[cfg(target_os = "macos")]
+        let latency = disk.latency_ms.unwrap_or_default();
         let ops = disk.iops.expect("operation counts");
         #[cfg(target_os = "macos")]
         {
@@ -131,6 +133,19 @@ fn physical_storage_reaches_performance() {
         }
         if let Reading::Value(value) = ms {
             assert!(value.is_finite() && value >= 0.);
+            #[cfg(target_os = "macos")]
+            {
+                let mut weighted = 0.;
+                let mut rate = 0.;
+                for (ops, ms) in ops.into_iter().zip(latency) {
+                    let n = ops.into_value().unwrap();
+                    assert_eq!(ms.is_value(), n > 0.);
+                    weighted += n * f64::from(ms.into_value().unwrap_or(0.));
+                    rate += n;
+                }
+                let mean = weighted / rate;
+                assert!((mean - f64::from(value)).abs() <= mean * 1e-6);
+            }
             let label = find_widget_by_id(app.root(), "disk-response")
                 .and_then(|w| w.as_any())
                 .and_then(|a| a.downcast_ref::<Label>())
@@ -193,10 +208,12 @@ fn physical_disk_raw_counts_match_windows_rate_activity() {
         let before = old.operations.expect("initial physical request counts");
         let after = disk.operations.expect("second physical request counts");
         let rates = disk.iops.expect("physical disk rates");
+        let latency = disk.latency_ms.expect("physical disk latency");
         for i in 0..2 {
             let count = after[i].into_value().unwrap();
             let previous = before[i].into_value().unwrap();
             assert_eq!(rates[i].into_value().unwrap() > 0., count != previous);
+            assert_eq!(latency[i].is_value(), count != previous);
         }
         checked += 1;
     }

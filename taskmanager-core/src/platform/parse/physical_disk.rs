@@ -26,7 +26,7 @@ pub struct Counters {
     /// Raw bytes read/written followed by completed reads/writes, in PDH path order.
     pub totals: [BTreeMap<String, u64>; 4],
     pub in_flight: BTreeMap<String, u64>,
-    pub rates: [BTreeMap<String, f64>; 6],
+    pub rates: [BTreeMap<String, f64>; 8],
 }
 
 impl Counters {
@@ -48,10 +48,13 @@ impl Counters {
                 .filter(|v| v.is_finite() && *v >= 0.)
         };
         let ops = [rate(2), rate(3)];
-        let response = rate(5)
-            .filter(|_| ops.iter().flatten().any(|v| *v > 0.))
-            .map(|seconds| (seconds * 1000.) as f32)
-            .filter(|v| v.is_finite());
+        let latency = |index, active| {
+            rate(index)
+                .filter(|_| active)
+                .map(|seconds| (seconds * 1000.) as f32)
+                .filter(|v| v.is_finite())
+                .into()
+        };
         DiskSample {
             id,
             total_read: self.totals[0].get(name).copied().into(),
@@ -65,7 +68,8 @@ impl Counters {
                 .filter(|v| *v <= 100.)
                 .map(|v| (100. - v) as f32)
                 .into(),
-            response_ms: response.into(),
+            response_ms: latency(5, ops.iter().flatten().any(|v| *v > 0.)),
+            latency_ms: Some([0, 1].map(|i| latency(6 + i, ops[i].is_some_and(|v| v > 0.)))),
             ..Default::default()
         }
     }
@@ -104,7 +108,11 @@ mod tests {
         data.totals[0].insert(key.into(), (1 << 54) + 1);
         data.totals[2].insert("1 D:".into(), 42);
         data.totals[3].insert(key.into(), 12345);
-        for (map, v) in data.rates.iter_mut().zip([16., 512., 0., 2., 75., 0.0015]) {
+        for (map, v) in data
+            .rates
+            .iter_mut()
+            .zip([16., 512., 0., 2., 75., 0.0015, 0.005, 0.0015])
+        {
             map.insert("1 D:".into(), 99.);
             map.insert(key.into(), v);
         }
@@ -115,6 +123,10 @@ mod tests {
         assert_eq!(d.write_bps, Reading::Value(512.));
         assert_eq!(d.active_pct, Reading::Value(25.));
         assert_eq!(d.response_ms, Reading::Value(1.5));
+        assert_eq!(
+            d.latency_ms,
+            Some([Reading::Unavailable, Reading::Value(1.5)])
+        );
         assert_eq!(
             d.operations,
             Some([Reading::Unavailable, Reading::Value(12345)])
