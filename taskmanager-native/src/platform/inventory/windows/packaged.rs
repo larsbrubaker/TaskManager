@@ -7,14 +7,22 @@ pub(super) const PARTIAL: &str = "Some packaged startup entries could not be rea
 
 pub(super) const DESKTOP_PARTIAL: &str = "Desktop startup list incomplete. Refresh to retry.";
 
+pub(super) fn desktop_incomplete(report: &Report) -> bool {
+    report.startup_incomplete(StartupSource::Registry)
+        || report.startup_incomplete(StartupSource::Folder)
+        || report.startup_incomplete(StartupSource::Other)
+}
+
 pub(super) fn parse(text: &str) -> Result<Report, String> {
     let mut lines = text.trim_start_matches('\u{feff}').lines();
     let mut desktop = String::new();
     let mut desktop_partial = false;
     let mut registry_partial = false;
+    let mut folder_partial = false;
     loop {
         match lines.next() {
             Some("TM-PACKAGES") => break,
+            Some("TM-FOLDER-PARTIAL") => folder_partial = true,
             Some("TM-REGISTRY-PARTIAL") => registry_partial = true,
             Some("TM-DESKTOP-PARTIAL") => desktop_partial = true,
             Some(line) => {
@@ -25,17 +33,16 @@ pub(super) fn parse(text: &str) -> Result<Report, String> {
         }
     }
     let mut report = windows_startup(&desktop)?;
-    if desktop_partial {
-        report.incomplete_startup_sources.extend([
-            StartupSource::Registry,
-            StartupSource::Folder,
-            StartupSource::Other,
-        ]);
-        report.note = DESKTOP_PARTIAL.into();
-    } else if registry_partial {
-        report
-            .incomplete_startup_sources
-            .push(StartupSource::Registry);
+    for (source, incomplete) in [
+        (StartupSource::Registry, desktop_partial || registry_partial),
+        (StartupSource::Folder, desktop_partial || folder_partial),
+        (StartupSource::Other, desktop_partial),
+    ] {
+        if incomplete {
+            report.incomplete_startup_sources.push(source);
+        }
+    }
+    if desktop_incomplete(&report) {
         report.note = DESKTOP_PARTIAL.into();
     }
     let mut partial = match lines.next_back() {
@@ -45,7 +52,7 @@ pub(super) fn parse(text: &str) -> Result<Report, String> {
             report
                 .incomplete_startup_sources
                 .push(StartupSource::PackagedApp);
-            if !desktop_partial && !registry_partial {
+            if !desktop_incomplete(&report) {
                 report.note = PARTIAL.into();
             }
             return Ok(report);
@@ -89,7 +96,7 @@ pub(super) fn parse(text: &str) -> Result<Report, String> {
         report
             .incomplete_startup_sources
             .push(StartupSource::PackagedApp);
-        if !desktop_partial && !registry_partial {
+        if !desktop_incomplete(&report) {
             report.note = PARTIAL.into();
         }
     }

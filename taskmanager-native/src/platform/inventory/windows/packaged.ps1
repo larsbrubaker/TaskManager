@@ -10,8 +10,8 @@ try {
             $location = $_.Location -replace '^HKEY_CURRENT_USER\\','HKCU\' -replace '^HKEY_LOCAL_MACHINE\\','HKLM\' -replace '^HKEY_USERS\\','HKU\'
             $seenValues[$location + [char]0 + $_.Name] = $true
         }
-        if ($_.Location -in 'Startup','User Startup') { $seenFolders['Startup'] = $true }
-        if ($_.Location -eq 'Common Startup') { $seenFolders['CommonStartup'] = $true }
+        if (([string]$_.Location).Trim() -in 'Startup','User Startup') { $seenFolders['Startup'] = $true }
+        if (([string]$_.Location).Trim() -eq 'Common Startup') { $seenFolders['CommonStartup'] = $true }
     }
 } catch {
     'TM-DESKTOP-PARTIAL'
@@ -49,23 +49,25 @@ foreach ($kind in 'Run','RunOnce') {
     }
 }
 if ($registryPartial -and !$desktopPartial) { 'TM-REGISTRY-PARTIAL' }
-if ($desktopPartial) {
-    foreach ($scope in 'Startup','CommonStartup') {
-        if ($seenFolders[$scope]) { continue }
-        try {
-            $path = [Environment]::GetFolderPath($scope)
-            if (!$path) { continue }
-            $user = if ($scope -eq 'Startup') { [Environment]::UserName } else { '' }
-            $location = if ($scope -eq 'Startup') { 'Startup' } else { 'Common Startup' }
-            # List the file itself. Never resolve shortcuts or infer enabled state.
-            Get-ChildItem -LiteralPath $path -File | ForEach-Object {
-                if ($_.Extension -in '.lnk','.exe') {
-                    WriteRow $_.Name $user $_.FullName $location
-                }
+# A successful provider may skip a whole folder. Its shortcut names and
+# resolved commands cannot reliably be matched to individual files.
+$folderPartial = $false
+foreach ($scope in 'Startup','CommonStartup') {
+    if ($seenFolders[$scope]) { continue }
+    try {
+        $path = [Environment]::GetFolderPath($scope)
+        if (!$path) { continue }
+        $user = if ($scope -eq 'Startup') { [Environment]::UserName } else { '' }
+        $location = if ($scope -eq 'Startup') { 'Startup' } else { 'Common Startup' }
+        # List the file itself. Never resolve shortcuts or infer enabled state.
+        Get-ChildItem -LiteralPath $path -File | ForEach-Object {
+            if ($_.Extension -in '.lnk','.exe') {
+                WriteRow $_.Name $user $_.FullName $location
             }
-        } catch { continue }
-    }
+        }
+    } catch { $folderPartial = $true }
 }
+if ($folderPartial -and !$desktopPartial) { 'TM-FOLDER-PARTIAL' }
 'TM-PACKAGES'
 $partial = $false
 try {

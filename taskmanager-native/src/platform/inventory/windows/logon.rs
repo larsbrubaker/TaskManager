@@ -62,7 +62,7 @@ fn merge(mut report: Report, text: &str) -> Result<Report, String> {
         report
             .incomplete_startup_sources
             .push(StartupSource::LogonTask);
-        report.note = if report.startup_incomplete(StartupSource::Registry) {
+        report.note = if super::packaged::desktop_incomplete(&report) {
             super::packaged::DESKTOP_PARTIAL
         } else if report.startup_incomplete(StartupSource::PackagedApp) {
             "Some logon tasks and packaged startup entries could not be read."
@@ -166,7 +166,7 @@ fn combine(mut desktop: Report, tasks: Result<String, String>) -> Report {
             desktop
                 .incomplete_startup_sources
                 .push(StartupSource::LogonTask);
-            desktop.note = if desktop.startup_incomplete(StartupSource::Registry) {
+            desktop.note = if super::packaged::desktop_incomplete(&desktop) {
                 super::packaged::DESKTOP_PARTIAL
             } else if desktop.startup_incomplete(StartupSource::PackagedApp) {
                 "Logon tasks unavailable. Some packaged startup entries could not be read."

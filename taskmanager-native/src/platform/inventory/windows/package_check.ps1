@@ -28,6 +28,17 @@ $commands = @(Get-CimInstance -ClassName Win32_StartupCommand)
 $desktop = $commands.Count
 # Independently count registrations absent from CIM using read-only .NET handles.
 if (!$fixture) {
+    foreach ($folder in [Environment+SpecialFolder]::Startup,[Environment+SpecialFolder]::CommonStartup) {
+        $labels = if ($folder -eq [Environment+SpecialFolder]::Startup) { 'Startup','User Startup' } else { 'Common Startup' }
+        if ($commands | Where-Object { ([string]$_.Location).Trim() -in $labels }) { continue }
+        $path = [Environment]::GetFolderPath($folder)
+        if (!$path) { continue }
+        foreach ($file in [IO.Directory]::EnumerateFiles($path)) {
+            if ([IO.Path]::GetExtension($file) -notin '.exe','.lnk') { continue }
+            if ([IO.File]::GetAttributes($file) -band ([IO.FileAttributes]::Hidden -bor [IO.FileAttributes]::System)) { continue }
+            $desktop++
+        }
+    }
     $current = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $provided = @{}
     foreach ($command in $commands) {

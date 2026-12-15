@@ -159,3 +159,21 @@ fn desktop_failure_survives_successful_and_incomplete_task_reads() {
         assert_eq!(report.startup_incomplete(LogonTask), end == "TM-PARTIAL");
     }
 }
+
+#[test]
+fn folder_access_failure_stays_visible_when_other_sources_are_partial() {
+    use StartupSource::*;
+    for end in ["TM-PARTIAL", ""] {
+        let desktop =
+            super::super::packaged::parse(&format!("TM-FOLDER-PARTIAL\nTM-PACKAGES\n{end}"))
+                .unwrap();
+        for tasks in [Ok("TM-PARTIAL".to_string()), Err("denied".into())] {
+            let report = combine(desktop.clone(), tasks);
+            assert_eq!(
+                report.incomplete_startup_sources,
+                [Folder, PackagedApp, LogonTask]
+            );
+            assert_eq!(report.note, super::super::packaged::DESKTOP_PARTIAL);
+        }
+    }
+}

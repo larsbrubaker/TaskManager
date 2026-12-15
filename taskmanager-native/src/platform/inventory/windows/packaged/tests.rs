@@ -26,6 +26,7 @@ fn powershell_reads_packaged_startup_tasks_with_distinct_ids_and_partial_access(
     };
     let mocks = r#"
 function Get-Item {}
+function Get-ChildItem {}
 function Get-CimInstance { [pscustomobject]@{Name='Desktop';User='Morgan';Command='Desk.exe';Location='Startup'} }
 function Get-StartApps { [pscustomobject]@{AppID='Mail_xyz!Main'; Name='Mail & Calendar'} }
 function Get-AppxPackage {
@@ -178,6 +179,13 @@ fn live_desktop_failure_matches_readable_windows_startup_files() {
     if std::env::var_os("TASKMANAGER_CHECK_STARTUP").is_none() {
         return;
     }
+    for failed in [true, false] {
+        check_startup_files(failed);
+    }
+}
+
+#[cfg(windows)]
+fn check_startup_files(failed: bool) {
     let script = format!(
         "{}\n{}\n{}",
         super::super::PRELUDE,
@@ -218,6 +226,11 @@ foreach ($path in 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run',
 "#,
         include_str!("../packaged.ps1")
     );
+    let script = if failed {
+        script
+    } else {
+        script.replace("throw 'Simulated provider failure'", "")
+    };
     let out = std::process::Command::new(super::super::test_shell().unwrap())
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .output()
@@ -247,12 +260,12 @@ foreach ($path in 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run',
     actual.sort_unstable();
     values.sort_unstable();
     assert!(actual == values, "Run and RunOnce entries differ");
-    assert!(report.startup_incomplete(StartupSource::Registry));
+    assert_eq!(report.startup_incomplete(StartupSource::Registry), failed);
     eprintln!(
         "Windows Registry fallback matched {} Run and RunOnce entries",
         actual.len()
     );
-    assert!(report.startup_incomplete(StartupSource::Folder));
+    assert_eq!(report.startup_incomplete(StartupSource::Folder), failed);
     assert!(report.startup.is_empty());
     let mut paths = report
         .rows
@@ -266,7 +279,7 @@ foreach ($path in 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run',
     reference.sort_unstable();
     assert!(paths == reference, "Startup folder contents differ");
     eprintln!(
-        "Windows Startup folder fallback matched {} files",
+        "Windows Startup folder fallback matched {} files (provider failed = {failed})",
         paths.len()
     );
 }
@@ -342,6 +355,7 @@ fn successful_desktop_query_still_recovers_run_and_run_once_by_scope() {
         return;
     };
     let mocks = r#"
+function Get-ChildItem {}
 function Get-CimInstance {
     [pscustomobject]@{Name='SYNC';User='Morgan';Command='From provider';Location='HKEY_USERS\S-1-5-21-123\Software\Microsoft\Windows\CurrentVersion\RunOnce'}
 }
@@ -393,4 +407,61 @@ function Get-AppxPackage {}
         report.startup_sources.unwrap(),
         [StartupSource::Registry; 5]
     );
+}
+
+#[test]
+fn successful_query_checks_unrepresented_startup_folders_independently() {
+    let Some(exe) = super::super::test_shell() else {
+        return;
+    };
+    let mocks = r#"
+function Get-CimInstance {
+    [pscustomobject]@{Name='Desk';User='Morgan';Command='Desk.exe';Location='User Startup'}
+}
+function Get-Item {}
+function Get-ChildItem {
+    param($LiteralPath, [switch]$File)
+    if (!$File) { throw 'Files only' }
+    if ($LiteralPath -eq 'Startup') {
+        [pscustomobject]@{Name='Desk.lnk';FullName='C:\Personal\Desk.lnk';Extension='.lnk'}
+    } else {
+        [pscustomobject]@{Name='Reader.LNK';FullName='C:\Shared\Reader.LNK';Extension='.LNK'}
+    }
+}
+function Get-StartApps {}
+function Get-AppxPackage {}
+"#;
+    let read = |functions: &str| {
+        let query = include_str!("../packaged.ps1")
+            .replace("[Environment]::GetFolderPath($scope)", "$scope");
+        let script = format!("{}\n{functions}\n{query}", super::super::PRELUDE);
+        let out = std::process::Command::new(&exe)
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        parse(&String::from_utf8(out.stdout).unwrap()).unwrap()
+    };
+    let report = read(mocks);
+    assert_eq!(report.rows.len(), 2);
+    assert_eq!(report.rows[0][2], "Desk.exe");
+    assert_eq!(report.rows[1][2], r"C:\Shared\Reader.LNK");
+    assert_eq!(report.rows[1][3], "Common Startup");
+    assert!(report.incomplete_startup_sources.is_empty());
+    assert!(report.startup.is_empty());
+
+    let partial = read(
+        &mocks
+            .replace("User Startup", "Common Startup")
+            .replace("Extension='.lnk'}", "Extension='.lnk'}; throw 'Denied'"),
+    );
+    assert_eq!(partial.rows.len(), 2);
+    assert_eq!(partial.rows[1][2], r"C:\Personal\Desk.lnk");
+    assert_eq!(partial.rows[1][3], "Startup");
+    assert_eq!(partial.incomplete_startup_sources, [StartupSource::Folder]);
+    assert_eq!(partial.note, DESKTOP_PARTIAL);
 }
