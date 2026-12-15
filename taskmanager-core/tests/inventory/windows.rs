@@ -762,6 +762,9 @@ fn desktop_failure_keeps_folder_results_and_verified_zeroes_in_both_languages() 
         assert!((middle("inventory-count") - middle("Startup folder")).abs() <= 1.);
         let hint = h.tooltip("inventory-incomplete-2").unwrap();
         assert_eq!(hint, h.tooltip("Startup folder").unwrap());
+        assert!(
+            hint.contains(lang.text("There may be more files. Only distinct entries are counted."))
+        );
         assert!(hint.contains(if lang == Language::Spanish {
             "más"
         } else {

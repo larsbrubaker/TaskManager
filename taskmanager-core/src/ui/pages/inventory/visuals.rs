@@ -125,10 +125,12 @@ pub(super) fn overview(b: &Rc<Browser>, f: &Fonts) -> View {
         } else if n == Some(0) {
             f.tr("Count unknown. This source could not be read completely.")
         } else {
-            detail = format!(
-                "{text} · {}",
-                f.tr("Only readable entries are counted. There may be more.")
-            );
+            let reason = if name == StartupSource::Folder.label() {
+                "There may be more files. Only distinct entries are counted."
+            } else {
+                "Only readable entries are counted. There may be more."
+            };
+            detail = format!("{text} · {}", f.tr(reason));
             &detail
         };
         let number = label(f, text, size)

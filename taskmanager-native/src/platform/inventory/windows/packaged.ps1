@@ -1,6 +1,4 @@
 # A failed CIM enumeration can still have streamed valid registrations.
-# Don't mix raw files with CIM entries from the same Startup folder.
-$seenFolders = @{}
 $seenValues = @{}
 $desktopPartial = $false
 try {
@@ -10,8 +8,6 @@ try {
             $location = $_.Location -replace '^HKEY_CURRENT_USER\\','HKCU\' -replace '^HKEY_LOCAL_MACHINE\\','HKLM\' -replace '^HKEY_USERS\\','HKU\'
             $seenValues[$location + [char]0 + $_.Name] = $true
         }
-        if (([string]$_.Location).Trim() -in 'Startup','User Startup') { $seenFolders['Startup'] = $true }
-        if (([string]$_.Location).Trim() -eq 'Common Startup') { $seenFolders['CommonStartup'] = $true }
     }
 } catch {
     'TM-DESKTOP-PARTIAL'
@@ -50,11 +46,11 @@ foreach ($kind in 'Run','RunOnce','Policies\Explorer\Run') {
     }
 }
 if ($registryPartial -and !$desktopPartial) { 'TM-REGISTRY-PARTIAL' }
-# A successful provider may skip a whole folder. Its shortcut names and
-# resolved commands cannot reliably be matched to individual files.
+# Keep directory metadata separate from resolved commands. The reader
+# matches entries within each scope, even if the query stopped mid-folder.
+'TM-FILES'
 $folderPartial = $false
 foreach ($scope in 'Startup','CommonStartup') {
-    if ($seenFolders[$scope]) { continue }
     try {
         $path = [Environment]::GetFolderPath($scope)
         if (!$path) { continue }

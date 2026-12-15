@@ -30,14 +30,18 @@ $desktop = $commands.Count
 if (!$fixture) {
     foreach ($folder in [Environment+SpecialFolder]::Startup,[Environment+SpecialFolder]::CommonStartup) {
         $labels = if ($folder -eq [Environment+SpecialFolder]::Startup) { 'Startup','User Startup' } else { 'Common Startup' }
-        if ($commands | Where-Object { ([string]$_.Location).Trim() -in $labels }) { continue }
+        $reported = @($commands | Where-Object { ([string]$_.Location).Trim() -in $labels }).Count
+        $listed = 0
         $path = [Environment]::GetFolderPath($folder)
         if (!$path) { continue }
         foreach ($file in [IO.Directory]::EnumerateFiles($path)) {
             if ([IO.Path]::GetExtension($file) -notin '.exe','.lnk','.bat','.cmd','.appref-ms','.url','.website','.js','.wsf','.vbs') { continue }
             if ([IO.File]::GetAttributes($file) -band ([IO.FileAttributes]::Hidden -bor [IO.FileAttributes]::System)) { continue }
-            $desktop++
+            $listed++
         }
+        # On a complete inventory the desktop rows cover at least the
+        # visible files, with each resolved shortcut counted only once.
+        $desktop += [Math]::Max(0, $listed - $reported)
     }
     $current = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $provided = @{}

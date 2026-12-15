@@ -1,6 +1,7 @@
 //! Current-user manifest declarations supplement the desktop listing. They
 //! have no switch state or revision and can never be sent to Task Scheduler.
 use super::{windows_row, Report};
+mod folders;
 use taskmanager_core::platform::{inventory::StartupSource, parse::reports::windows_startup};
 
 pub(super) const PARTIAL: &str = "Some packaged startup entries could not be read.";
@@ -16,6 +17,8 @@ pub(super) fn desktop_incomplete(report: &Report) -> bool {
 pub(super) fn parse(text: &str) -> Result<Report, String> {
     let mut lines = text.trim_start_matches('\u{feff}').lines();
     let mut desktop = String::new();
+    let mut files = Vec::new();
+    let mut listing_files = false;
     let mut desktop_partial = false;
     let mut registry_partial = false;
     let mut folder_partial = false;
@@ -25,6 +28,14 @@ pub(super) fn parse(text: &str) -> Result<Report, String> {
             Some("TM-FOLDER-PARTIAL") => folder_partial = true,
             Some("TM-REGISTRY-PARTIAL") => registry_partial = true,
             Some("TM-DESKTOP-PARTIAL") => desktop_partial = true,
+            Some("TM-FILES") => listing_files = true,
+            Some(line) if listing_files => {
+                if let Some(file) = windows_row(line) {
+                    files.push(file);
+                } else {
+                    folder_partial = true;
+                }
+            }
             Some(line) => {
                 desktop.push_str(line);
                 desktop.push('\n');
@@ -33,6 +44,7 @@ pub(super) fn parse(text: &str) -> Result<Report, String> {
         }
     }
     let mut report = windows_startup(&desktop)?;
+    folder_partial |= !folders::merge(&mut report, files);
     for (source, incomplete) in [
         (StartupSource::Registry, desktop_partial || registry_partial),
         (StartupSource::Folder, desktop_partial || folder_partial),

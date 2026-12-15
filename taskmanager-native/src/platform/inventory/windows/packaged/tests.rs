@@ -164,9 +164,12 @@ function Get-AppxPackageManifest {
     ));
     assert_eq!(
         streamed.startup_sources.unwrap(),
-        [Registry, Folder, PackagedApp]
+        [Registry, Folder, Folder, PackagedApp]
     );
     assert_eq!(streamed.rows[1][0], "Notes");
+    assert_eq!(streamed.rows[1][2], "Notes.exe");
+    assert_eq!(streamed.rows[2][2], r"C:\Shared\Reader.exe");
+    assert_eq!(streamed.rows[3][3], "Mail_xyz!App · Sync");
     assert!(streamed.incomplete_startup_sources.contains(&Folder));
 }
 
@@ -458,6 +461,43 @@ function Get-AppxPackage {}
     assert!(report.incomplete_startup_sources.is_empty());
     assert!(report.startup.is_empty());
 
+    // One resolved shortcut must not hide unrelated files in its folder.
+    // Match names case-insensitively, including extensions, and keep the
+    // same name in the other scope. No real files or link targets exist.
+    let mixed = mocks
+        .replace("Name='Desk';", "Name='dESK';")
+        .replace("function Get-CimInstance {",r#"function Get-CimInstance {
+    [pscustomobject]@{Name='Weekly.cmd';User='Morgan';Command='Resolved batch';Location='Startup'}
+    [pscustomobject]@{Name='Display title';User='Morgan';Command='"C:\Personal\Team Chat.exe"';Location='Startup'}
+"#)
+        .replace("if ($LiteralPath -eq 'Startup') {",r#"
+    if ($LiteralPath -eq 'Startup') {
+        foreach ($name in 'Weekly.CMD','Team Chat.exe','Reader.lnk','Daily check.vbs') {
+            [pscustomobject]@{Name=$name;FullName="C:\Personal\$name";Extension=[IO.Path]::GetExtension($name)}
+        }
+"#);
+    let recovered = read(&mixed);
+    assert_eq!(
+        recovered
+            .rows
+            .iter()
+            .map(|row| row[2].as_str())
+            .collect::<Vec<_>>(),
+        [
+            "Resolved batch",
+            r#""C:\Personal\Team Chat.exe""#,
+            "Desk.exe",
+            r"C:\Personal\Reader.lnk",
+            r"C:\Personal\Daily check.vbs",
+            r"C:\Shared\Reader.LNK"
+        ]
+    );
+    assert_eq!(
+        recovered.startup_sources.unwrap(),
+        [StartupSource::Folder; 6]
+    );
+    assert!(recovered.incomplete_startup_sources.is_empty() && recovered.startup.is_empty());
+
     // A folder can contain direct batch files alongside shortcuts. The
     // same file name in a different scope is a separate registration.
     let scripts = mocks
@@ -514,7 +554,13 @@ function Get-AppxPackage {}
     let hosts = mocks.replace(
         "if (!$File) { throw 'Files only' }",
         r#"
-    if ($LiteralPath -ne 'CommonStartup') { throw 'Duplicate enumeration' }
+    if ($LiteralPath -eq 'Startup') {
+        if ($script:listedPersonal) { throw 'Duplicate enumeration' }
+        $script:listedPersonal = $true
+        [pscustomobject]@{Name='Desk.lnk';FullName='C:\Personal\Desk.lnk';Extension='.lnk'}
+        return
+    }
+    if ($LiteralPath -ne 'CommonStartup') { throw 'Unexpected directory' }
     foreach ($name in 'Daily check.VbS','Launch.Js','Update.WsF','Old.vbs.bak','helper.js.txt','old.wsf.disabled','readme.txt') {
         [pscustomobject]@{Name=$name;FullName="C:\Shared\$name";Extension=[IO.Path]::GetExtension($name)}
     }
@@ -615,4 +661,41 @@ function Get-AppxPackage {}
             vec![StartupSource::Registry; r.rows.len()]
         );
     }
+}
+
+#[test]
+fn ambiguous_folder_names_only_hide_the_conflicting_candidates() {
+    let listing = concat!(
+        "Résumé\tMorgan\tResolved program\tUser Startup\n",
+        "TM-FILES\n",
+        "RÉSUMÉ.lnk\tMorgan\tC:\\Personal\\RÉSUMÉ.lnk\tStartup\n",
+        "Résumé.cmd\tMorgan\tC:\\Personal\\Résumé.cmd\tStartup\n",
+        "Calendar.exe\tMorgan\tC:\\Personal\\Calendar.exe\tStartup\n",
+        "Résumé.cmd\t\tC:\\Shared\\Résumé.cmd\tCommon Startup\n",
+        "TM-PACKAGES\nTM-END"
+    );
+    let report = parse(listing).unwrap();
+    assert_eq!(report.incomplete_startup_sources, [StartupSource::Folder]);
+    assert_eq!(report.note, DESKTOP_PARTIAL);
+    assert_eq!(
+        report
+            .rows
+            .iter()
+            .map(|r| r[2].as_str())
+            .collect::<Vec<_>>(),
+        [
+            "Resolved program",
+            r"C:\Personal\Calendar.exe",
+            r"C:\Shared\Résumé.cmd"
+        ]
+    );
+    assert_eq!(report.startup_sources.unwrap(), [StartupSource::Folder; 3]);
+    let exact = parse(&listing.replacen("Résumé\t", "Résumé.CMD\t", 1)).unwrap();
+    assert!(exact.incomplete_startup_sources.is_empty());
+    assert_eq!(exact.rows.len(), 4);
+    assert_eq!(exact.rows[1][0], "RÉSUMÉ.lnk");
+    let unknown = parse(&listing.replacen("Résumé\t", "Unrelated title\t", 1)).unwrap();
+    assert_eq!(unknown.incomplete_startup_sources, [StartupSource::Folder]);
+    assert_eq!(unknown.rows.len(), 2);
+    assert_eq!(unknown.rows[1][3], "Common Startup");
 }

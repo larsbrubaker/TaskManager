@@ -15,6 +15,7 @@ pub(super) fn spanish(original: &str) -> &str {
         "Some logon tasks and packaged startup entries could not be read." => "No se pudieron leer algunas tareas y entradas de inicio de paquetes.",
         "Some logon tasks could not be read." => "No se pudieron leer algunas tareas de inicio.",
         "Desktop startup list incomplete. Refresh to retry." => "Lista de inicio incompleta. Pulsa Actualizar para reintentar.",
+        "There may be more files. Only distinct entries are counted." => "Puede haber más archivos. Solo se cuentan las entradas distintas.",
         "Partial list" => "Lista parcial",
         "Count unknown. This source could not be read completely." => "Cantidad desconocida. No se pudo leer todo el origen.",
         "Only readable entries are counted. There may be more." => "Solo se cuentan las entradas que se pudieron leer. Puede haber más.",
