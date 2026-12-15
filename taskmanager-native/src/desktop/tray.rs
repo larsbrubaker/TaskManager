@@ -22,6 +22,8 @@ fn image(mode: MeterIcon, r: Readings) -> Result<Icon, String> {
 }
 pub(super) struct Tray {
     icon: TrayIcon,
+    #[cfg(all(test, windows))]
+    menu_handle: isize,
     reading: MenuItem,
     actions: [MenuItem; 4],
     language: Language,
@@ -46,6 +48,8 @@ impl Tray {
             quit,
         ])
         .map_err(|e| format!("Tray menu unavailable · {e}"))?;
+        #[cfg(all(test, windows))]
+        let menu_handle = tray_icon::menu::ContextMenu::hpopupmenu(&menu);
         let icon = TrayIconBuilder::new()
             .with_icon(image(mode, r)?)
             .with_tooltip(r.tooltip(mode, language))
@@ -55,6 +59,8 @@ impl Tray {
             .map_err(|e| format!("Tray unavailable · {e}"))?;
         Ok(Self {
             icon,
+            #[cfg(all(test, windows))]
+            menu_handle,
             reading,
             actions,
             language,
@@ -171,3 +177,7 @@ fn windows_tray_live_meter() {
         assert_eq!(closing(true, ready), Close::Minimize);
     }
 }
+
+#[cfg(all(test, windows))]
+#[path = "windows_window.rs"]
+mod windows_window;

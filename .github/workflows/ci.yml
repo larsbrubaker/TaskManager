@@ -97,6 +97,12 @@ jobs:
           TASKMANAGER_CHECK_WINDOWS_TRAY: "1"
         run: cargo test -p taskmanager-native --bin taskmanager windows_tray -- --nocapture --test-threads=1
 
+      - name: Exercise Windows hide, restore and Quit through the native tray menu
+        if: runner.os == 'Windows'
+        env:
+          TASKMANAGER_CHECK_WINDOW: windows
+        run: cargo test -p taskmanager-native --bin taskmanager windows_notification_area_restores_window -- --nocapture --test-threads=1
+
       - name: Exercise Settings and taskbar artwork on a hidden Windows window
         if: runner.os == 'Windows'
         env:
