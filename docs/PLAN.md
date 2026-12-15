@@ -261,7 +261,7 @@ passed locally. It restores a disposable bundle and preferences file via
 Foundation's returned URLs and verifies the unchecked cache stayed put.
 Recordings omit icon pixels and removal authority. A new snapshot clears marks, including those set during refresh.
 Summary and process rankings share the table’s animated icon renderer. Late replies blend from the badge over 210 ms while respecting row opacity and reduced motion. Set `TASKMANAGER_CHECK_ARTWORK=1` to verify Finder on macOS. Live icons come from NSWorkspace on macOS, local registered DisplayIcon
-resources on Windows and PNG, SVG or XPM launcher icons on Linux. Windows tests cover indexed ICO colors and alpha plus shell32 artwork through Summary. These checks have only been cross-compiled here. Linux checks
+resources on Windows and PNG, SVG or XPM launcher icons on Linux. Windows tests cover indexed ICO colors and alpha plus shell32 artwork through Summary. The Windows CI suite runs both checks. Linux checks
 absolute paths, hicolor folders and pixmaps under XDG data roots. Unsupported
 icons fall back to a badge. Recording drops icon buffers and live identity
 tokens at capture time so repeated refreshes release their artwork. List
@@ -319,7 +319,7 @@ score suite locally and animate switches between completed measurements. Dial ha
 Run `cargo run -p taskmanager-core --example desktop_settings` to render the
 Desktop and Updates sections without invoking OS integrations or GitHub. The opt-in
 `cargo run -p taskmanager-native --example desktop_smoke` opens a temporary
-window and briefly requests the global shortcut without saving preferences. The separate `window_settings` example checks rapid theme changes and Always on Top in a hidden window. On macOS it verifies the AppKit appearance and level after each change, including a return to the same pinned theme before the next idle pass. Windows CI checks the native topmost style and reads back both icon handles as the live meter changes and returns to Off.
+window and briefly requests the global shortcut without saving preferences. The separate `window_settings` example checks rapid theme changes and Always on Top in a hidden window. On macOS it verifies the AppKit appearance and level after each change, including a return to the same pinned theme before the next idle pass. Windows CI checks the native topmost style, the fixed title icon and the restored taskbar icon after switching Off. It draws all seven taskbar meters over black and white through GDI and compares the opaque and transparent pixels with the demo readings. Empty segments retain a dim channel tint at zero load. Set TASKMANAGER_SETTINGS_PREVIEW to a directory for the light, dark and desktop demo renders and the Windows meter strip. CI keeps the settings-windows artifact for seven days.
 
 License MIT. Repo github.com/larsbrubaker/TaskManager (rust-apps submodule).
 

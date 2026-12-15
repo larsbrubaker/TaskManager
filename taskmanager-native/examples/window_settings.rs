@@ -3,6 +3,9 @@
 #[cfg(windows)]
 #[path = "../src/desktop/mod.rs"]
 mod desktop;
+#[cfg(windows)]
+#[path = "../src/platform/inventory/windows/icons/raster.rs"]
+mod raster;
 #[path = "../src/theme.rs"]
 mod theme;
 use agg_gui::{
@@ -76,11 +79,53 @@ fn check_native(_: &Window, _: &AppState) {
     // The compositor may ignore level requests. Verify the UI state below.
 }
 
-fn frame(app: &mut App) {
+fn frame(app: &mut App) -> Framebuffer {
     ui_thread::invoke_pending_actions();
     app.layout(Size::new(1100., 700.));
     let mut fb = Framebuffer::new(1100, 700);
     app.paint(&mut GfxCtx::new(&mut fb));
+    fb
+}
+
+fn save(name: &str, rgba: &[u8], width: u32, height: u32) {
+    if let Some(dir) = std::env::var_os("TASKMANAGER_SETTINGS_PREVIEW") {
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = agg_gui::screenshot::encode_png_rgba(rgba, width, height).unwrap();
+        std::fs::write(std::path::Path::new(&dir).join(format!("{name}.png")), png).unwrap();
+    }
+}
+
+#[cfg(windows)]
+fn verify_meter(window: &Window, state: &AppState) -> Vec<u8> {
+    let mode = state.settings().live_icon;
+    let expected = state.desktop_readings().pixels(mode, 64);
+    let handle = icons(window).1;
+    assert_ne!(handle, 0);
+    let mut image = Vec::new();
+    for background in [0, 255] {
+        // SAFETY: WM_GETICON returned the window's current borrowed icon.
+        // This thread keeps the window and icon unchanged until both draws finish.
+        let mut pixels = unsafe { raster::draw(handle as _, 64, background) }.unwrap();
+        for (i, (pixel, reference)) in pixels
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(expected.as_chunks::<4>().0.iter())
+            .enumerate()
+        {
+            pixel.swap(0, 2);
+            pixel[3] = 255;
+            // GDI can round antialiased edges differently. Compare the exact
+            // opaque meter artwork and the fully transparent surround.
+            match reference[3] {
+                255 => assert_eq!(pixel, reference, "{mode:?} meter pixel {i}"),
+                0 => assert_eq!(pixel[..3], [background; 3], "{mode:?} margin {i}"),
+                _ => {}
+            }
+        }
+        image.extend(pixels);
+    }
+    image
 }
 
 fn click(app: &mut App, id: &str) {
@@ -127,9 +172,16 @@ fn check_meter(app: &mut App, window: &Arc<Window>, state: &AppState) {
     click(app, "jump-desktop");
     clock::advance(Duration::from_millis(450));
     frame(app);
+    #[cfg(windows)]
+    let mut sheet = Vec::new();
     for (key, steps, expected) in [
         (Key::ArrowDown, 1, MeterIcon::Cpu),
-        (Key::ArrowDown, 6, MeterIcon::All),
+        (Key::ArrowDown, 1, MeterIcon::Memory),
+        (Key::ArrowDown, 1, MeterIcon::Both),
+        (Key::ArrowDown, 1, MeterIcon::Gpu),
+        (Key::ArrowDown, 1, MeterIcon::CpuGpu),
+        (Key::ArrowDown, 1, MeterIcon::GpuMemory),
+        (Key::ArrowDown, 1, MeterIcon::All),
         (Key::ArrowUp, 7, MeterIcon::Off),
     ] {
         click(app, "pref-live-icon");
@@ -150,11 +202,28 @@ fn check_meter(app: &mut App, window: &Arc<Window>, state: &AppState) {
             assert_eq!(big == original, expected == MeterIcon::Off);
             assert!(!desktop.sync(state));
             assert_eq!(icons(window), (small, big));
+            if expected != MeterIcon::Off {
+                sheet.push(verify_meter(window, state));
+            }
             eprintln!("Verified Windows taskbar icon for {expected:?}");
+        }
+        if expected == MeterIcon::All {
+            clock::advance(Duration::from_millis(400));
+            save("Desktop", &frame(app).pixels_flipped(), 1100, 700);
         }
     }
     #[cfg(windows)]
-    assert!(desktop.close(state));
+    {
+        assert_eq!(sheet.len(), 7);
+        let mut strip = Vec::new();
+        for row in 0..128 {
+            for image in &sheet {
+                strip.extend_from_slice(&image[row * 256..(row + 1) * 256]);
+            }
+        }
+        save("Meters", &strip, 7 * 64, 128);
+        assert!(desktop.close(state));
+    }
 }
 
 fn exercise(window: Arc<Window>) {
@@ -200,6 +269,14 @@ fn exercise(window: Arc<Window>) {
         frame(&mut app);
         assert_eq!(state.theme(), expected);
         check();
+        if expected != ThemeChoice::System {
+            save(
+                &format!("{expected:?}"),
+                &frame(&mut app).pixels_flipped(),
+                1100,
+                700,
+            );
+        }
     }
     check_meter(&mut app, &window, &state);
     click(&mut app, "jump-window");

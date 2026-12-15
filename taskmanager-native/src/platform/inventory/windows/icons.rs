@@ -69,16 +69,18 @@ fn compose(mut black: Vec<u8>, white: &[u8]) -> Option<AppIcon> {
 }
 
 #[cfg(windows)]
+#[path = "icons/raster.rs"]
+mod raster;
+
+#[cfg(windows)]
 mod native {
+    use super::raster::draw;
     use super::*;
-    use std::ptr::{null_mut, write_bytes};
+    use std::ptr::null_mut;
     use windows_sys::Win32::{
-        Graphics::Gdi::*,
         Storage::FileSystem::GetDriveTypeW,
         System::WindowsProgramming::DRIVE_FIXED,
-        UI::WindowsAndMessaging::{
-            DestroyIcon, DrawIconEx, PrivateExtractIconsW, DI_NORMAL, HICON,
-        },
+        UI::WindowsAndMessaging::{DestroyIcon, PrivateExtractIconsW},
     };
     const SIDE: i32 = AppIcon::SIDE as i32;
     pub(super) fn extract(path: &str, index: i32) -> Option<AppIcon> {
@@ -104,54 +106,10 @@ mod native {
             if count != 1 || handle.is_null() {
                 return None;
             }
-            let pixels = draw(handle, 0).zip(draw(handle, 255));
+            let pixels = draw(handle, SIDE, 0).zip(draw(handle, SIDE, 255));
             DestroyIcon(handle);
             let (black, white) = pixels?;
             compose(black, &white)
-        }
-    }
-
-    fn draw(icon: HICON, background: u8) -> Option<Vec<u8>> {
-        let info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: SIDE,
-                biHeight: -SIDE,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mut bits = null_mut();
-        // SAFETY: The private DC selects only our top-down DIB. At 32 bpp
-        // each row occupies exactly SIDE*4 bytes. GDI is flushed before CPU
-        // reads and the previous object restored before deleting the bitmap.
-        unsafe {
-            let dc = CreateCompatibleDC(null_mut());
-            if dc.is_null() {
-                return None;
-            }
-            let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-            let mut result = None;
-            if !bitmap.is_null() {
-                let old = SelectObject(dc, bitmap);
-                if !old.is_null() {
-                    if !bits.is_null() {
-                        let bytes = bits.cast::<u8>();
-                        write_bytes(bytes, background, AppIcon::LEN);
-                        let ok = DrawIconEx(dc, 0, 0, icon, SIDE, SIDE, 0, null_mut(), DI_NORMAL);
-                        if GdiFlush() != 0 && ok != 0 {
-                            result = Some(std::slice::from_raw_parts(bytes, AppIcon::LEN).to_vec());
-                        }
-                    }
-                    SelectObject(dc, old);
-                }
-                DeleteObject(bitmap);
-            }
-            DeleteDC(dc);
-            result
         }
     }
 }

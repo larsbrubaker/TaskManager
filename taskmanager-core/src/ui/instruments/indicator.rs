@@ -146,17 +146,13 @@ pub(in crate::ui) fn render(tracks: Layout, size: u32, levels: [Option<f32>; 3])
             let radius = (w * 0.5).min(1.);
             let color = palette.color(channel);
             if let Some(v) = v {
+                // Keep the channel identifiable at idle. Every empty track
+                // stays dim, including when three tracks share a 16 px icon.
+                let idle = Color::rgb(0.14, 0.15, 0.19).lerp(color, 0.26);
                 for i in 0..7 {
                     // Fade the boundary cell in proportion to its coverage.
                     let fill = (v * 0.07 - i as f32).clamp(0., 1.);
-                    cell(
-                        x,
-                        5. + 5. * i as f64,
-                        w,
-                        4.,
-                        radius,
-                        Color::rgb(0.25, 0.26, 0.30).lerp(color, fill),
-                    );
+                    cell(x, 5. + 5. * i as f64, w, 4., radius, idle.lerp(color, fill));
                 }
             } else {
                 cell(x, 20., w, 4., radius, Color::rgb(0.8, 0.8, 0.82));
@@ -170,6 +166,39 @@ pub(in crate::ui) fn render(tracks: Layout, size: u32, levels: [Option<f32>; 3])
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn idle_meters_keep_channel_identity_without_lighting_any_segment() {
+        let idle = Readings {
+            cpu: Some(0),
+            gpu: Some(0),
+            memory: Some(0),
+        };
+        for size in [16, 24, 32, 56, 64, 128] {
+            let mut icons = std::collections::HashSet::new();
+            for mode in [
+                MeterIcon::Cpu,
+                MeterIcon::Gpu,
+                MeterIcon::Memory,
+                MeterIcon::Both,
+                MeterIcon::CpuGpu,
+                MeterIcon::GpuMemory,
+                MeterIcon::All,
+            ] {
+                let pixels = idle.pixels(mode, size);
+                assert!(pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .filter(|p| p[3] == 255)
+                    .all(|p| p[..3].iter().all(|&c| c < 110)));
+                assert!(
+                    icons.insert(pixels),
+                    "{mode:?} indistinguishable at {size}px"
+                );
+            }
+        }
+    }
+
     #[test]
     fn only_visible_channels_change_the_pixels_and_native_cache_key() {
         let first = Readings {

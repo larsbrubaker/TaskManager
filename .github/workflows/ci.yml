@@ -86,7 +86,18 @@ jobs:
 
       - name: Exercise Settings and taskbar artwork on a hidden Windows window
         if: runner.os == 'Windows'
+        env:
+          TASKMANAGER_SETTINGS_PREVIEW: target/settings-windows
         run: cargo run -p taskmanager-native --example window_settings
+
+      - name: Keep demo Settings and taskbar renders for visual review
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: settings-windows
+          path: target/settings-windows/*.png
+          retention-days: 7
+          if-no-files-found: error
 
       - name: Check the PackageKit client against a private D-Bus service
         if: runner.os == 'Linux'
