@@ -27,16 +27,19 @@ try {
     viewport: { width: 1242, height: 791 },
   });
   const errors = [];
-  page.on("pageerror", error => {
-    console.error(error);
-    errors.push(error.message);
-  });
-  page.on("console", msg => {
-    if (msg.type() === "error") {
-      console.error(msg.text());
-      errors.push(msg.text());
-    }
-  });
+  function watchErrors(tab) {
+    tab.on("pageerror", error => {
+      console.error(error);
+      errors.push(error.message);
+    });
+    tab.on("console", msg => {
+      if (msg.type() === "error") {
+        console.error(msg.text());
+        errors.push(msg.text());
+      }
+    });
+  }
+  watchErrors(page);
   const ready = () => page.waitForSelector("canvas[data-ready=true]");
   await page.goto(server.resolvedUrls.local[0]);
   await ready();
@@ -123,7 +126,12 @@ try {
       // Probe a complete sample inside the plot, away from the moving right edge.
       await page.mouse.move(1198, 450);
       const deadline = Date.now() + 2000;
-      while (plain.equals(await readout()) && Date.now() < deadline) {
+      // Both linked readouts must appear. An animated graph alone can
+      // change the first crop before Firefox presents the cursor frame.
+      for (;;) {
+        const [compressor, counts] = await Promise.all([readout(), faultReadout()]);
+        if (!plain.equals(compressor) && !faults.equals(counts)) break;
+        assert(Date.now() < deadline, "Compressor and fault counts did not follow the same cursor");
         await page.waitForTimeout(50);
       }
       await page.screenshot({path: `${output}/web-paging.png`});
@@ -586,6 +594,30 @@ try {
   await page.waitForFunction(key => JSON.parse(localStorage.getItem(key))?.theme === "dark", saved);
   assert.deepEqual(errors, []);
 
+  // Firefox may drain microtasks inside a WebGL call on reload. Keep
+  // listening across documents so a fresh canvas cannot hide a failed
+  // frame in the departing one. Leave Settings at different points in
+  // its scroll animation and verify the saved preferences each time.
+  if (engine === "firefox") {
+    const preferences = await page.evaluate(key => localStorage.getItem(key), saved);
+    for (const frames of [0, 1, 3, 5]) {
+      await page.reload();
+      await ready();
+      assert.equal(await page.evaluate(key => localStorage.getItem(key), saved), preferences);
+      assert.deepEqual(errors, []);
+      await page.mouse.click(65, 773);
+      await page.waitForTimeout(300);
+      await page.mouse.click(590, 74);
+      await page.evaluate(async count => {
+        for (let i = 0; i < count; i++) await new Promise(requestAnimationFrame);
+      }, frames);
+    }
+    await page.reload();
+    await ready();
+    assert.equal(await page.evaluate(key => localStorage.getItem(key), saved), preferences);
+    assert.deepEqual(errors, []);
+  }
+
   // Open the floating panel over Summary on a fresh launch. Its retained
   // layer must refresh the preview on new samples even with motion off.
   await page.evaluate(key => {
@@ -654,7 +686,7 @@ try {
     viewport: { width: 1242, height: 791 },
     reducedMotion: "reduce",
   });
-  reduced.on("pageerror", error => errors.push(error.message));
+  watchErrors(reduced);
   await reduced.goto(server.resolvedUrls.local[0]);
   const openAppearance = async () => {
     await reduced.waitForSelector("canvas[data-ready=true]");
@@ -719,7 +751,7 @@ try {
     reducedMotion: "reduce",
     deviceScaleFactor: 2,
   });
-  fallback.on("pageerror", error => errors.push(error.message));
+  watchErrors(fallback);
   await fallback.addInitScript(() => {
     Object.defineProperty(navigator, "gpu", { value: undefined });
     Object.defineProperty(window, "localStorage", {
