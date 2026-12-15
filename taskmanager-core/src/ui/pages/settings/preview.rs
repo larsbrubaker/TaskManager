@@ -355,10 +355,9 @@ fn panel(
             })
             .flatten()
     };
-    let separate = if comparison == Some(Comparison::Commit) {
+    let separate = if timing || comparison == Some(Comparison::Commit) {
         true
-    } else if timing
-        || gpu
+    } else if gpu
         || demand.is_some()
         || load.is_some()
         || comparison.is_some()

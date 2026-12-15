@@ -502,14 +502,15 @@ try {
   }
   await page.mouse.click(903, 263); // Disk
   await waitForKey("disk", [60, 207, 174]);
-  // Both disk views start with a green key. Only the timing view puts
-  // a blue response-time key above the right-hand plot.
+  // The timing view splits the preview into three equal plots. Check
+  // all three keys so a missing counter cannot pass as a layout change.
   await page.mouse.click(620, 263);
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await page.mouse.move(920, 180);
-  await waitForKey("disk-response", [76, 188, 240], {x: 746, y: 125, width: 13, height: 10});
-  await waitForKey("disk-activity", [60, 207, 174]);
+  await waitForKey("disk-response", [76, 188, 240], {x: 623, y: 118, width: 13, height: 10});
+  await waitForKey("disk-in-flight", [224, 106, 242], {x: 869, y: 118, width: 13, height: 10});
+  await waitForKey("disk-activity", [60, 207, 174], {x: 378, y: 118, width: 13, height: 10});
   await page.screenshot({ path: `${output}/web-settings-disk.png` });
   await page.mouse.click(1021, 263); // Energy
   await waitForKey("energy", [255, 208, 60]);

@@ -620,6 +620,13 @@ fn disk_preview(language: taskmanager_core::language::Language, preview: &str) {
     step(&mut h, 110);
     assert_eq!(position, h.rect("pref-span"));
     assert!(h.label_text("settings-disk-activity").ends_with('%'));
+    let activity = agg_gui::widget::find_widget_by_id(h.app.root(), "settings-disk-activity")
+        .unwrap()
+        .as_any()
+        .unwrap()
+        .downcast_ref::<agg_gui::Label>()
+        .unwrap();
+    assert_eq!(activity.shown_text(), activity.text_str());
     assert!(h.label_text("settings-disk-response").ends_with(" ms"));
     state.edit_settings(|p| p.motion = Motion::Off);
     h.frame();
