@@ -179,19 +179,19 @@ fn physical_disk_raw_counts_match_windows_rate_activity() {
     }
     let (provider, _) = native_platform();
     let mut producer = taskmanager_core::SampleProducer::new(Box::new(provider));
+    // The worker discovers physical devices before the first tick. Without
+    // this step the provider can only return its mounted-volume fallback.
+    let machine = producer.machine_info();
     let first = producer.force_sample(Instant::now());
     sleep(Duration::from_secs(1));
     let second = producer.force_sample(Instant::now());
     let mut checked = 0;
-    for disk in &second.disks {
-        let Some(old) = first.disk(&disk.id) else {
-            continue;
-        };
-        let Some(before) = old.operations else {
-            continue;
-        };
-        let after = disk.operations.unwrap();
-        let rates = disk.iops.unwrap();
+    for drive in &machine.disks {
+        let old = first.disk(&drive.id).expect("initial disk sample");
+        let disk = second.disk(&drive.id).expect("second disk sample");
+        let before = old.operations.expect("initial physical request counts");
+        let after = disk.operations.expect("second physical request counts");
+        let rates = disk.iops.expect("physical disk rates");
         for i in 0..2 {
             let count = after[i].into_value().unwrap();
             let previous = before[i].into_value().unwrap();
