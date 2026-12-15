@@ -9,6 +9,7 @@ pub struct BlockStats {
     bytes: [u64; 2],
     completed: [u64; 2],
     wait_ms: [u64; 2],
+    in_flight: u64,
     busy_ms: u64,
 }
 
@@ -33,6 +34,7 @@ impl BlockStats {
             bytes: [values[2].checked_mul(512)?, values[6].checked_mul(512)?],
             completed: [values[0], values[4]],
             wait_ms: [values[3], values[7]],
+            in_flight: values[8],
             busy_ms: values[9],
         })
     }
@@ -59,6 +61,7 @@ impl BlockStats {
             id,
             total_read: Reading::Value(self.bytes[0]),
             total_written: Reading::Value(self.bytes[1]),
+            in_flight: Some(self.in_flight),
             operations: Some(self.completed.map(Reading::Value)),
             iops: Some([Reading::Unavailable; 2]),
             ..Default::default()
@@ -95,6 +98,7 @@ mod tests {
     fn one_interval_keeps_overlap_out_of_active_time() {
         let a = BlockStats::parse(FIRST).unwrap();
         let first = serde_json::to_value(a.sample("sda".into(), None, None)).unwrap();
+        assert_eq!(first["in_flight"], 7);
         assert_eq!(
             first["operations"],
             serde_json::json!([Reading::Value(10u64), Reading::Value(5u64)])
@@ -102,6 +106,7 @@ mod tests {
         let b =
             BlockStats::parse("  13  0 104 622 6 0 208 210 0 215 1700 4 0 12 80 2 4\n").unwrap();
         let d = b.sample("sda".into(), Some(a), Some(Duration::from_millis(500)));
+        assert_eq!(serde_json::to_value(&d).unwrap()["in_flight"], 0);
         assert_eq!(d.total_read, Reading::Value(104 * 512));
         assert_eq!(d.read_bps, Reading::Value(4096.));
         assert_eq!(d.write_bps, Reading::Value(8192.));

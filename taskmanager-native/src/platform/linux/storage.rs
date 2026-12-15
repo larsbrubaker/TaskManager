@@ -355,6 +355,7 @@ fn linux_disk_reaches_performance() {
         snapshot.disks = sampler.sample(elapsed).unwrap();
         let after = totals();
         let sample = snapshot.disk(&id).unwrap();
+        assert!(sample.in_flight.is_some());
         requests = sample.operations.unwrap();
         for (i, total) in [sample.total_read, sample.total_written]
             .into_iter()

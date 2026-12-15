@@ -25,6 +25,7 @@ pub fn has_mount(instance: &str, drive: &str) -> bool {
 pub struct Counters {
     /// Raw bytes read/written followed by completed reads/writes, in PDH path order.
     pub totals: [BTreeMap<String, u64>; 4],
+    pub in_flight: BTreeMap<String, u64>,
     pub rates: [BTreeMap<String, f64>; 6],
 }
 
@@ -57,6 +58,7 @@ impl Counters {
             total_written: self.totals[1].get(name).copied().into(),
             read_bps: rate(0).into(),
             write_bps: rate(1).into(),
+            in_flight: self.in_flight.get(name).copied(),
             operations: Some([2, 3].map(|i| self.totals[i].get(name).copied().into())),
             iops: Some(ops.map(Reading::from)),
             active_pct: rate(4)
@@ -94,6 +96,11 @@ mod tests {
     fn physical_counters_join_by_name_keep_precision_and_skip_idle_latency() {
         let key = "0 C:";
         let mut data = Counters::default();
+        data.in_flight.insert("1 D:".into(), 12);
+        assert_eq!(data.sample("id".into(), key).in_flight, None);
+        data.in_flight.insert(key.into(), 7);
+        assert_eq!(data.sample("id".into(), key).in_flight, Some(7));
+        data.in_flight.insert(key.into(), 0);
         data.totals[0].insert(key.into(), (1 << 54) + 1);
         data.totals[2].insert("1 D:".into(), 42);
         data.totals[3].insert(key.into(), 12345);
@@ -102,6 +109,7 @@ mod tests {
             map.insert(key.into(), v);
         }
         let d = data.sample("id".into(), key);
+        assert_eq!(d.in_flight, Some(0));
         assert_eq!(d.total_read, Reading::Value((1 << 54) + 1));
         assert!(d.total_written.is_unavailable());
         assert_eq!(d.write_bps, Reading::Value(512.));

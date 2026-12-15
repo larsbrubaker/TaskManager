@@ -21,23 +21,26 @@ use windows_sys::Win32::{
     System::{Ioctl::*, IO::DeviceIoControl},
 };
 
-const PATHS: [&str; 6] = [
+const PATHS: [&str; 7] = [
     r"\PhysicalDisk(*)\Disk Read Bytes/sec",
     r"\PhysicalDisk(*)\Disk Write Bytes/sec",
     r"\PhysicalDisk(*)\Disk Reads/sec",
     r"\PhysicalDisk(*)\Disk Writes/sec",
     r"\PhysicalDisk(*)\% Idle Time",
     r"\PhysicalDisk(*)\Avg. Disk sec/Transfer",
+    r"\PhysicalDisk(*)\Current Disk Queue Length",
 ];
 
 #[derive(Default)]
 pub(crate) struct Sampler {
-    query: Option<Query<6>>,
+    query: Option<Query<7>>,
     instances: Vec<(String, String)>,
 }
 
-fn totals(q: &Query<6>) -> Counters {
+fn totals(q: &Query<7>) -> Counters {
     Counters {
+        // The raw queue length is instantaneous, even on the first collection.
+        in_flight: q.totals(6).into_iter().collect(),
         totals: std::array::from_fn(|i| q.totals(i).into_iter().collect()),
         ..Default::default()
     }

@@ -296,6 +296,9 @@ pub struct DiskSample {
     pub active_pct: Reading<f32>,
     /// Average response time in milliseconds.
     pub response_ms: Reading<f32>,
+    /// Outstanding requests at sample time. A gauge, available before any rate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_flight: Option<u64>,
     /// Completed operations per second [read, write] when the driver exposes counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub iops: Option<[Reading<f64>; 2]>,
@@ -529,6 +532,8 @@ mod tests {
         assert!(old.get("iops").is_none() && old.get("operations").is_none());
         assert!(old.get("errors").is_none() && old.get("retries").is_none());
         assert_eq!(serde_json::from_value::<DiskSample>(old).unwrap(), disk);
+        assert_eq!(disk.in_flight, None);
+        disk.in_flight = Some(0);
         disk.operations = Some([Reading::Value((1 << 54) + 1), Reading::Unavailable]);
         disk.iops = Some([Reading::Value(0.), Reading::Unavailable]);
         let data = serde_json::to_value(&disk).unwrap();

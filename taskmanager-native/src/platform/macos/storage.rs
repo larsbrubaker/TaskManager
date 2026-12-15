@@ -173,6 +173,7 @@ impl Drive {
                 rate(old.operations[i], current.operations[i])
             })),
             active_pct: Reading::Unsupported,
+            in_flight: None,
         }
     }
 }

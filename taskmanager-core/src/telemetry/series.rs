@@ -62,6 +62,8 @@ pub enum SeriesId {
     DiskActive(String),
     /// Mean request duration in milliseconds.
     DiskResponse(String),
+    /// Requests outstanding at the sampling instant.
+    DiskInFlight(String),
     /// Bytes per second.
     DiskRead(String),
     /// Bytes per second.
@@ -230,6 +232,12 @@ pub fn snapshot_series(s: &Snapshot) -> Vec<(SeriesId, Reading<f32>)> {
         out.push((SeriesId::CpuCoreKernel(i), core.kernel_pct));
     }
     for d in &s.disks {
+        if let Some(n) = d.in_flight {
+            out.push((
+                SeriesId::DiskInFlight(d.id.clone()),
+                Reading::Value(n as f32),
+            ));
+        }
         out.push((SeriesId::DiskActive(d.id.clone()), d.active_pct));
         out.push((SeriesId::DiskResponse(d.id.clone()), d.response_ms));
         out.push((SeriesId::DiskRead(d.id.clone()), f64_to_f32(d.read_bps)));
@@ -418,6 +426,28 @@ mod tests {
             .get(id)
             .map(|h| h.iter().collect())
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn outstanding_requests_preserve_gaps_before_and_after_idle() {
+        let mut s = snap(0., &[("disk", 0.)]);
+        let mut history = HistoryStore::new(10);
+        let id = SeriesId::DiskInFlight("disk".into());
+        history.record(&s);
+        assert!(history.get(&id).is_none());
+        for n in [Some(7), Some(0), None] {
+            s.disks[0].in_flight = n;
+            history.record(&s);
+        }
+        assert_eq!(
+            all(&history, &id),
+            [
+                Reading::Unavailable,
+                Reading::Value(7.),
+                Reading::Value(0.),
+                Reading::Unavailable
+            ]
+        );
     }
 
     #[test]
