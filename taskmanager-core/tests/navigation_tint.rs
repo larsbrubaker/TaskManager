@@ -388,3 +388,103 @@ fn both_scroll_positions_survive_settings_only_for_this_performance_visit() {
     h.frame();
     assert_eq!(positions(&h), top);
 }
+
+#[test]
+fn category_fade_and_marker_keep_their_frame_through_reload_and_theme() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let mut h = switching();
+    h.state.set_page(Page::SystemInfo);
+    h.frame();
+    clock::advance(Duration::from_secs(1));
+    h.frame();
+    h.click("category-5");
+    clock::advance(Duration::from_millis(100));
+    h.frame();
+    let before = h.rect("category-marker");
+    let title = pixels(&mut h, "category-title");
+    h.state.set_theme(ThemeChoice::Dark);
+    h.frame();
+    assert_eq!(h.rect("category-marker"), before);
+    h.state.edit_settings(|s| {
+        s.theme = ThemeChoice::Light;
+        s.motion = Motion::Fps120;
+    });
+    h.frame();
+    h.click("machine-reload");
+    assert!(
+        pixels(&mut h, "category-title") == title,
+        "category fade skipped ahead"
+    );
+    clock::advance(Duration::from_millis(9));
+    h.frame();
+    assert!(h.rect("category-marker").y < before.y);
+    assert!(
+        pixels(&mut h, "category-title") != title,
+        "category fade stuck at 30 fps"
+    );
+    h.state.edit_settings(|s| s.motion = Motion::Off);
+    h.frame();
+    let end = pixels(&mut h, "category-title");
+    h.state.edit_settings(|s| s.motion = Motion::Fps60);
+    h.frame();
+    assert!(pixels(&mut h, "category-title") == end);
+}
+
+#[test]
+fn benchmark_slide_survives_theme_and_language_switches() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let mut h = switching();
+    h.state.set_page(Page::Benchmarks);
+    h.frame();
+    h.click("bench-mode-2");
+    clock::advance(Duration::from_millis(100));
+    h.frame();
+    let mid = h.rect("bench-marker");
+    h.state.edit_settings(|s| {
+        s.theme = ThemeChoice::Dark;
+        s.language = taskmanager_core::language::Language::Spanish;
+    });
+    h.frame();
+    assert_eq!(h.rect("bench-marker"), mid);
+    clock::advance(Duration::from_millis(110));
+    h.frame();
+    let center = |id: &str| {
+        let r = h.rect(id);
+        r.y + r.height / 2.
+    };
+    assert!((center("bench-marker") - center("bench-mode-2")).abs() < 1.);
+}
+
+#[test]
+fn benchmark_dials_reveal_without_dimming_controls_or_restarting_on_rapid_clicks() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let mut h = switching();
+    h.state.set_page(Page::Benchmarks);
+    h.frame();
+    clock::advance(Duration::from_secs(1));
+    h.frame();
+    h.click("bench-mode-1");
+    let start = pixels(&mut h, "bench-dials");
+    let status = pixels(&mut h, "bench-status");
+    clock::advance(Duration::from_millis(100));
+    h.frame();
+    let mid = pixels(&mut h, "bench-dials");
+    assert!(mid != start, "gauges switched instantly");
+    assert!(status == pixels(&mut h, "bench-status"));
+    h.click("bench-mode-0");
+    h.click("bench-mode-1");
+    assert!(
+        mid == pixels(&mut h, "bench-dials"),
+        "quick switch restarted reveal"
+    );
+    h.state.edit_settings(|p| p.motion = Motion::Off);
+    h.frame();
+    let end = pixels(&mut h, "bench-dials");
+    assert!(mid != end && status == pixels(&mut h, "bench-status"));
+    h.state.edit_settings(|p| p.motion = Motion::Fps120);
+    h.frame();
+    assert!(end == pixels(&mut h, "bench-dials"));
+}

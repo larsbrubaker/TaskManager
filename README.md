@@ -434,6 +434,8 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   Divide each CPU rate by 100 million iterations/s and copy speed by 10 GB/s.
   The score is 1,000 times the geometric mean of those ratios. These reference
   rates set the scale. Compare runs in the same build and environment.
+  Theme and language changes keep the current test running. Switching tests
+  fades in the dials while the controls and exact readings stay visible.
   Leaving the page cancels the current test. A partial suite preserves the previous
   score. Session history holds the last 20 completed tests. Select a result to
   review both gauges. Back restores the previous view. The percentage compares

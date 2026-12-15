@@ -13,6 +13,7 @@ pub(crate) enum DiskScope {
 pub(crate) struct Browse {
     pub search: Rc<RefCell<String>>,
     pub sort: Cell<Option<(usize, bool)>>,
+    pub hardware: Rc<crate::ui::pages::hardware::Presentation>,
     pub performance: crate::ui::pages::performance::Presentation,
     pub energy_motion: std::cell::OnceCell<Rc<crate::ui::pages::performance::EnergyRankings>>,
     pub process_motion: std::cell::OnceCell<Rc<crate::ui::pages::processes::Presentation>>,

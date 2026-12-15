@@ -7,6 +7,47 @@ use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
+pub(super) fn reveal(fade: &RefCell<Option<Transition>>, mode: Motion) -> f64 {
+    let mut slot = fade.borrow_mut();
+    let Some(t) = slot.as_mut() else { return 1. };
+    let alpha = t.tick_with_motion(mode);
+    if !t.is_animating() {
+        *slot = None;
+    }
+    alpha
+}
+
+/// New content shares a running reveal. Rapid clicks can change the
+/// contents immediately without flashing the panel back to half opacity.
+#[derive(Default)]
+pub(super) struct Reveal(Rc<RefCell<Option<Transition>>>);
+
+impl Reveal {
+    pub(super) fn wrap(&self, changed: bool, mode: Motion, content: View) -> View {
+        if mode == Motion::Off {
+            self.0.take();
+        } else if changed
+            && self
+                .0
+                .borrow()
+                .as_ref()
+                .is_none_or(|t| t.ended_by(agg_gui::clock::now()))
+        {
+            self.0.replace(Some(Transition::navigation(0.56, 1., mode)));
+        }
+        if self.0.borrow().is_none() {
+            return content;
+        }
+        let fade = self.0.clone();
+        let vertical = content.v_anchor();
+        Box::new(
+            agg_gui::widgets::Opacity::from_fn(move || reveal(&fade, mode), content)
+                .with_h_anchor(HAnchor::STRETCH)
+                .with_v_anchor(vertical),
+        )
+    }
+}
+
 pub(super) enum RowStyle {
     Category(f64),
     Device(f64),

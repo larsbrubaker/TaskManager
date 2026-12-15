@@ -113,7 +113,7 @@ in their browser. The opt-in `cargo run -p taskmanager-native --example check_re
 checks the live feed without opening a browser or writing preferences.
 Benchmarks runs integer and floating-point CPU workloads and a 1 MiB copy.
 Run score combines the three sustained single-thread rates as documented in the README.
-Progress spans all three tests. A cancelled run leaves the last complete score intact.
+Progress spans all three tests. A cancelled run leaves the last complete score intact. Switching tests reveals just the dials over 210 ms. Changing theme or language keeps the same worker, measurements and history view. Leaving the page or closing the window cancels the worker and discards the address.
 The test list shows the latest primary reading for each workload. Select a history
 row to review its readings without starting a job. Back restores the original view. Desktop also measures
 sequential and randomized buffered disk I/O on demand, with distinct write and
@@ -601,7 +601,7 @@ Cards, Thunderbolt/USB4, USB, Power — per-OS set). Right: icon + category titl
 **Export…** menu (text, JSON), and a two-column key/value table with row separators.
 **Reload** runs on the sampling worker and preserves the selected category and history.
 Recording and playback freeze the inventory. Export saves every section locally as
-text or ordered JSON pairs. Use `--system --animation` to check category motion.
+text or ordered JSON pairs. Reload and appearance changes preserve the category slide, detail fade and scroll offset. Use `--system --animation` to check category motion.
 
 ### 5.5 Startup apps — `app/05-startup-apps.png`
 Filter field. Table Enabled (checkbox), Name, Command; empty pill rows fill the rest;

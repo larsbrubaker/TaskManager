@@ -1,10 +1,6 @@
 //! CPU view selection and topology plots shared with Processor.
 use super::*;
-use crate::{
-    settings::{Motion, Settings},
-    ui::instruments::transition::Transition,
-    History,
-};
+use crate::{settings::Settings, History};
 
 pub(in crate::ui::pages) fn cache_detail(
     cpu: &CpuInfo,
@@ -142,7 +138,7 @@ const PLOT_GAP: f64 = 10.;
 pub(super) struct Views {
     pub tabs: Rc<std::cell::RefCell<navigation::TabSlide>>,
     shown: Cell<Option<Mode>>,
-    fade: Rc<std::cell::RefCell<Option<Transition>>>,
+    fade: navigation::Reveal,
 }
 
 impl Views {
@@ -248,22 +244,7 @@ impl Views {
             .shown
             .replace(Some(mode))
             .is_some_and(|prev| prev != mode);
-        // A second click retargets the underline immediately. Finish the
-        // current reveal without dimming the newly selected chart again.
-        if style.motion == Motion::Off {
-            self.fade.take();
-        } else if changed && self.fade.borrow().is_none() {
-            self.fade
-                .replace(Some(Transition::navigation(0.56, 1., style.motion)));
-        }
-        if self.fade.borrow().is_none() {
-            return Box::new(body);
-        }
-        let fade = self.fade.clone();
-        Box::new(
-            agg_gui::widgets::Opacity::from_fn(move || reveal(&fade, style.motion), Box::new(body))
-                .with_h_anchor(HAnchor::STRETCH),
-        )
+        self.fade.wrap(changed, style.motion, Box::new(body))
     }
 }
 

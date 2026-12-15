@@ -5,7 +5,7 @@ use super::{
     performance::{fixed, scroll},
     *,
 };
-use crate::{fonts::fa, ui::instruments::transition::Transition};
+use crate::fonts::fa;
 use crate::{format::format_bytes, MachineInfo};
 use agg_gui::{Rebuilder, SizedBox};
 use std::{
@@ -19,6 +19,8 @@ struct Section {
     icon: char,
     title: &'static str,
     items: Vec<(String, String)>,
+    #[serde(skip)]
+    groups: Vec<usize>,
 }
 impl Section {
     fn new(title: &'static str, icon: char) -> Self {
@@ -26,7 +28,12 @@ impl Section {
             title,
             icon,
             items: vec![],
+            groups: vec![],
         }
+    }
+    fn group(&mut self, name: &str, value: impl Into<String>) {
+        self.groups.push(self.items.len());
+        self.add(name, value);
     }
     fn add(&mut self, name: impl Into<String>, value: impl Into<String>) {
         self.items.push((name.into(), value.into()));
@@ -100,11 +107,11 @@ fn sections(m: &MachineInfo, fonts: &Fonts) -> Vec<Section> {
 
     let mut graphics = Section::new("Graphics & compute", fa::TELEVISION);
     for g in &m.gpus {
-        graphics.add("Graphics processor", &g.name);
+        graphics.group("Graphics processor", &g.name);
         graphics.read("GPU cores", &g.cores);
     }
     for n in &m.npus {
-        graphics.add("Neural processor", &n.name);
+        graphics.group("Neural processor", &n.name);
         if n.cores.is_value() {
             graphics.read("NPU cores", &n.cores);
         }
@@ -113,7 +120,7 @@ fn sections(m: &MachineInfo, fonts: &Fonts) -> Vec<Section> {
 
     let mut disks = Section::new("Storage", fa::HDD_O);
     for d in &m.disks {
-        disks.add(if d.is_system { "System disk" } else { "Disk" }, &d.name);
+        disks.group(if d.is_system { "System disk" } else { "Disk" }, &d.name);
         disks.add("Identifier", &d.id);
         if d.model.value().is_some_and(|m| m != &d.name) {
             disks.read("Model", &d.model);
@@ -122,7 +129,7 @@ fn sections(m: &MachineInfo, fonts: &Fonts) -> Vec<Section> {
     }
     let mut networks = Section::new("Network", fa::GLOBE);
     for n in &m.networks {
-        networks.add("Interface", format!("{}  ({})", n.name, n.id));
+        networks.group("Interface", format!("{}  ({})", n.name, n.id));
         networks.read("Hardware address", &n.mac);
         if let Some(mtu) = n.mtu() {
             networks.add("MTU", crate::format::packet_bytes(mtu.into()));
@@ -220,7 +227,7 @@ fn export(s: &AppState, f: &Fonts) -> View {
                                         report.push_str(&format!(
                                             "{}\t{}\n",
                                             tab.field(&fonts, name),
-                                            value
+                                            tab.display_value(&fonts, name, value)
                                         ));
                                     }
                                     report.push('\n');
@@ -260,22 +267,32 @@ impl Section {
             f.tr(name)
         }
     }
-    fn details(&self, s: &AppState, f: &Fonts) -> View {
+    fn display_value<'a>(&self, f: &Fonts, name: &str, value: &'a str) -> &'a str {
+        if self.title == "Sensors" || name == "Virtualization" {
+            f.tr(value)
+        } else {
+            value
+        }
+    }
+    fn details(&self, s: &AppState, f: &Fonts, offset: Rc<Cell<f64>>) -> View {
         let v = current_visuals();
         let mut rows = FlexColumn::new()
             .with_h_anchor(HAnchor::STRETCH)
             .with_gap(1.);
         for (i, (name, value)) in self.items.iter().enumerate() {
-            let value = if name == "Virtualization" {
-                f.tr(value)
-            } else {
-                value.as_str()
-            };
+            let value = self.display_value(f, name, value);
+            let group = self.groups.binary_search(&i).is_ok();
+            let mut line = row();
+            if group {
+                line = line.with_name(format!("fact-group-{i}"));
+            }
             let name = self.field(f, name);
-            let item = row()
+            let item = line
                 .with_padding(9.)
                 .with_v_anchor(VAnchor::STRETCH)
-                .with_background(if i % 2 == 0 {
+                .with_background(if group {
+                    v.window_fill.lerp(v.accent, 0.14)
+                } else if i % 2 == 0 {
                     v.panel_fill
                 } else {
                     v.window_fill
@@ -292,6 +309,7 @@ impl Section {
                 .add_flex(
                     Box::new(
                         label(f, value, 14.)
+                            .with_strong(group)
                             .with_h_anchor(HAnchor::STRETCH)
                             .with_ellipsis_if_clipped(true)
                             .with_tooltip(value)
@@ -319,11 +337,10 @@ impl Section {
         if s.system_info().export.get().is_some() {
             heading = heading.add(export(s, f));
         }
-        card(
-            column()
-                .add(fixed(36., Box::new(heading)))
-                .add_flex(scroll(Box::new(rows)), 1.),
-        )
+        card(column().add(fixed(36., Box::new(heading))).add_flex(
+            Box::new(performance::vertical_scroll(Box::new(rows)).with_offset_cell(offset)),
+            1.,
+        ))
     }
 
     fn button(&self, s: &AppState, f: &Fonts, i: usize, active: bool) -> View {
@@ -368,10 +385,17 @@ impl Section {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct Presentation {
+    slide: Rc<RefCell<navigation::Slide>>,
+    shown: Cell<Option<&'static str>>,
+    offset: Rc<Cell<f64>>,
+    fade: navigation::Reveal,
+}
+
 pub fn system(state: &AppState, fonts: &Fonts) -> View {
     let (key, state, f) = (state.clone(), state.clone(), fonts.clone());
-    let slide = Rc::new(RefCell::new(navigation::Slide::default()));
-    let last = Cell::new(None);
+    let presentation = state.browse().hardware.clone();
     // Retain the previous Arc until the next rebuild so its identity cannot be reused.
     let machine: RefCell<Option<std::sync::Arc<MachineInfo>>> = RefCell::new(None);
     let version = Cell::new(0u64);
@@ -412,23 +436,19 @@ pub fn system(state: &AppState, fonts: &Fonts) -> View {
                     buttons,
                     active,
                     navigation::RowStyle::Category(44.),
-                    slide.clone(),
+                    presentation.slide.clone(),
                     mode,
                     "category-marker",
                 );
-                let mut pane = tab.details(&state, &f);
-                if last
+                let changed = presentation
+                    .shown
                     .replace(Some(tab.title))
-                    .is_some_and(|old| old != tab.title)
-                    && mode != crate::settings::Motion::Off
-                {
-                    let fade = RefCell::new(Transition::navigation(0.55, 1., mode));
-                    pane = Box::new(
-                        agg_gui::widgets::Opacity::from_fn(move || fade.borrow_mut().tick(), pane)
-                            .with_h_anchor(HAnchor::STRETCH)
-                            .with_v_anchor(VAnchor::STRETCH),
-                    );
+                    .is_some_and(|old| old != tab.title);
+                if changed {
+                    presentation.offset.set(0.);
                 }
+                let details = tab.details(&state, &f, presentation.offset.clone());
+                let pane = presentation.fade.wrap(changed, mode, details);
                 Box::new(
                     row()
                         .with_padding(14.)

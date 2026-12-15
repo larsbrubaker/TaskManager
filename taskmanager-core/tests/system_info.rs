@@ -235,3 +235,68 @@ fn neural_inventory_keeps_physical_cores_separate_from_activity_and_power_blocks
     assert_eq!(h.label_text("fact-1"), "16");
     assert!(!h.visible("fact-2"));
 }
+
+#[test]
+fn long_facts_keep_scroll_through_appearance_changes_and_reset_on_category_switch() {
+    use taskmanager_core::{
+        telemetry::{SensorInfo, SensorKind},
+        MachineInfo,
+    };
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.edit_settings(|s| s.motion = Motion::Off);
+    state.start_native(Arc::new(MachineInfo {
+        sensors: (0..32)
+            .map(|i| SensorInfo {
+                id: format!("s{i}"),
+                name: format!("Sensor {i}"),
+                kind: SensorKind::Temperature,
+            })
+            .collect(),
+        ..Default::default()
+    }));
+    state.set_page(Page::SystemInfo);
+    let mut h = Harness::with_state(state);
+    h.size = Size::new(800., 600.);
+    h.frame();
+    h.click("category-3");
+    assert_eq!(h.label_text("category-title"), "Sensors");
+    let top = h.rect("fact-0").y;
+    h.app.on_mouse_wheel(650., 380., -2400.);
+    clock::advance(Duration::from_millis(500));
+    h.frame();
+    let moved = h.rect("fact-0").y;
+    assert!(moved > top);
+    h.state.set_theme(ThemeChoice::Dark);
+    h.frame();
+    assert_eq!(h.rect("fact-0").y, moved);
+    h.click("category-0");
+    h.click("category-3");
+    assert_eq!(h.rect("fact-0").y, top);
+}
+
+#[test]
+fn device_headings_distinguish_records_and_sensor_types_follow_language() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let mut h = system();
+    h.size = Size::new(800., 600.);
+    h.state.edit_settings(|p| {
+        p.motion = Motion::Off;
+        p.language = taskmanager_core::language::Language::Spanish;
+    });
+    h.frame();
+    h.click("category-6");
+    assert_eq!(h.label_text("fact-0"), "Temperatura");
+    assert_eq!(h.label_text("fact-7"), "Ventilador");
+    assert_eq!(h.label_text("fact-12"), "Frecuencia");
+    assert!(!h.visible("fact-group-0"));
+    for i in [3, 4, 5] {
+        h.click(&format!("category-{i}"));
+        assert!(h.visible("fact-group-0"));
+        assert!(!h.visible("fact-group-1"));
+        assert_eq!(h.rect("fact-0").x, h.rect("fact-1").x);
+        assert!(h.rect("fact-group-0").x + h.rect("fact-group-0").width <= h.size.width);
+    }
+}

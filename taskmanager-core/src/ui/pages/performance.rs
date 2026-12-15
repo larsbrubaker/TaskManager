@@ -46,16 +46,6 @@ pub(crate) struct Presentation {
     detail: RefCell<Option<Rc<Pane>>>,
 }
 
-fn reveal(fade: &RefCell<Option<Transition>>, mode: crate::settings::Motion) -> f64 {
-    let mut slot = fade.borrow_mut();
-    let Some(t) = slot.as_mut() else { return 1. };
-    let alpha = t.tick_with_motion(mode);
-    if !t.is_animating() {
-        *slot = None;
-    }
-    alpha
-}
-
 struct Pane {
     version: u64,
     views: cpu::Views,
@@ -136,7 +126,7 @@ pub fn build(state: &AppState, fonts: &Fonts) -> View {
             let prefs = state.clone();
             Box::new(
                 agg_gui::widgets::Opacity::from_fn(
-                    move || reveal(&pane.fade, prefs.settings().motion),
+                    move || navigation::reveal(&pane.fade, prefs.settings().motion),
                     content,
                 )
                 .with_h_anchor(HAnchor::STRETCH)
@@ -170,7 +160,7 @@ pub(super) fn scroll(child: View) -> View {
     Box::new(vertical_scroll(child))
 }
 
-fn vertical_scroll(child: View) -> ScrollView {
+pub(super) fn vertical_scroll(child: View) -> ScrollView {
     ScrollView::new(child)
         .horizontal(false)
         .vertical(true)

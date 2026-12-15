@@ -211,6 +211,9 @@ impl Run {
 }
 #[derive(Default)]
 struct Session {
+    page: u64,
+    shown: Cell<Option<usize>>,
+    fade: navigation::Reveal,
     reset: Cell<u64>,
     slide: Rc<RefCell<super::navigation::Slide>>,
     offset: Rc<Cell<f64>>,
@@ -290,11 +293,44 @@ impl Session {
         self.version.get()
     }
 }
+// Keep the worker and dial positions above the appearance rebuilder.
+// A page change (including a round trip between frames) ends the visit.
+// The window owns this slot so closing it drops the worker too.
+#[derive(Default, Clone)]
+pub(in crate::ui) struct Visit(Rc<RefCell<Option<Rc<Session>>>>);
+
+impl Visit {
+    pub(in crate::ui) fn sync(&self, state: &AppState) {
+        let mut slot = self.0.borrow_mut();
+        if slot
+            .as_ref()
+            .is_some_and(|session| session.page != state.page_version())
+        {
+            *slot = None;
+        }
+    }
+
+    pub(in crate::ui) fn build(&self, state: &AppState, fonts: &Fonts) -> View {
+        let session = self
+            .0
+            .borrow_mut()
+            .get_or_insert_with(|| {
+                Rc::new(Session {
+                    page: state.page_version(),
+                    reset: Cell::new(state.benchmark_reset_version()),
+                    ..Default::default()
+                })
+            })
+            .clone();
+        view(state, fonts, session)
+    }
+}
+
 pub fn build(state: &AppState, fonts: &Fonts) -> View {
-    let session = Rc::new(Session {
-        reset: Cell::new(state.benchmark_reset_version()),
-        ..Default::default()
-    });
+    Visit::default().build(state, fonts)
+}
+
+fn view(state: &AppState, fonts: &Fonts, session: Rc<Session>) -> View {
     let (key, s, view, f) = (session.clone(), state.clone(), state.clone(), fonts.clone());
     Box::new(
         Rebuilder::new(
@@ -508,7 +544,9 @@ fn chart(state: &AppState, f: &Fonts, session: &Rc<Session>) -> View {
     } else {
         ["AVERAGE", "PEAK BATCH"]
     };
-    let mut dials = row().with_v_anchor(VAnchor::STRETCH);
+    let mut dials = row()
+        .with_name("bench-dials")
+        .with_v_anchor(VAnchor::STRETCH);
     for (i, name) in names.into_iter().enumerate() {
         let value = if i == 0 { r.average } else { r.second };
         let base = if mode == INTERNET {
@@ -554,6 +592,13 @@ fn chart(state: &AppState, f: &Fonts, session: &Rc<Session>) -> View {
         );
         dials = dials.add_flex(Box::new(gauge), 1.);
     }
+    let changed = session
+        .shown
+        .replace(Some(mode))
+        .is_some_and(|old| old != mode);
+    let dials = session
+        .fade
+        .wrap(changed, state.settings().motion, Box::new(dials));
     let mut panel = column().with_gap(6.).add(Box::new(header));
     if mode == INTERNET && r.review.is_none() {
         panel = panel.add(download::address(session, f, &r));
@@ -570,7 +615,7 @@ fn chart(state: &AppState, f: &Fonts, session: &Rc<Session>) -> View {
     };
     card(
         panel
-            .add_flex(Box::new(dials), 1.)
+            .add_flex(dials, 1.)
             .add(Box::new(
                 label(f, caption, 13.)
                     .with_wrap(r.error.is_none() && mode != INTERNET && mode != GPU)

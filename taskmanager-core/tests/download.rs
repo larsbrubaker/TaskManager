@@ -158,3 +158,56 @@ fn reset_cancels_work_but_keeps_the_address_and_history() {
     h.frame();
     assert!(!h.visible("bench-reset"));
 }
+
+#[test]
+fn changing_appearance_keeps_the_worker_but_leaving_for_settings_cancels_it() {
+    let mut h = page();
+    h.state.set_theme(taskmanager_core::ThemeChoice::Light);
+    h.frame();
+    enter(&mut h);
+    let (tx, cancel) = ACTIVE.take().unwrap();
+    h.state
+        .set_download_job(|_| panic!("appearance must not relaunch work"));
+    h.state.set_theme(taskmanager_core::ThemeChoice::Dark);
+    h.frame();
+    assert!(!cancel.load(Ordering::Acquire));
+    assert_eq!(h.label_text("bench-host"), "test.invalid");
+    tx.send(Ok(Transfer {
+        bytes: 123,
+        goal: 246,
+        average_mbps: 1.,
+        peak_mbps: Some(1.),
+        complete: false,
+    }))
+    .unwrap();
+    h.frame();
+    assert_ne!(h.label_text("bench-rate"), "—");
+    h.state.set_page(Page::Settings);
+    h.frame();
+    assert!(cancel.load(Ordering::Acquire));
+    h.state.set_page(Page::Benchmarks);
+    h.frame();
+    h.click("bench-mode-6");
+    h.click("bench-start");
+    assert!(h.visible("bench-url") && !h.visible("bench-result-0"));
+}
+
+#[test]
+fn dropping_window_or_switching_pages_between_frames_ends_benchmark_visit() {
+    for close in [true, false] {
+        let mut h = page();
+        enter(&mut h);
+        let (_, cancel) = ACTIVE.take().unwrap();
+        let state = h.state.clone();
+        if close {
+            drop(h);
+        } else {
+            state.show_summary();
+            state.set_page(Page::Benchmarks);
+            h.frame();
+            assert!(!h.visible("bench-host"));
+        }
+        assert!(cancel.load(Ordering::Acquire));
+        assert_eq!(state.page(), Page::Benchmarks);
+    }
+}
