@@ -6,7 +6,10 @@ use agg_gui::{
     widget::find_widget_screen_rect, DrawCtx, Event, EventResult, Rect, Size, WidgetBase,
 };
 
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 /// The footer is separated from the rows by a variable gap and sometimes
 /// a logo. Crossfade in place instead of sliding through that space.
@@ -44,6 +47,40 @@ impl Highlight {
     }
 }
 
+// Row pitch changes as the window shrinks, but the MORE divider stays
+// fixed. Interpolate both contributions on one clock so a resize or
+// reversal keeps the painted position without restarting the slide.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Position {
+    row: f64,
+    divider: f64,
+}
+
+impl Position {
+    fn for_page(page: Page) -> Option<Self> {
+        let row = Page::SIDEBAR.iter().position(|&p| p == page)?;
+        Some(Self {
+            row: row as f64,
+            divider: if page.group() == PageGroup::More {
+                DIVIDER_HEIGHT
+            } else {
+                0.
+            },
+        })
+    }
+
+    fn towards(self, end: Self, t: f64) -> Self {
+        Self {
+            row: self.row + (end.row - self.row) * t,
+            divider: self.divider + (end.divider - self.divider) * t,
+        }
+    }
+
+    fn offset(self, height: f64) -> f64 {
+        self.row * (height + ROW_GAP) + self.divider
+    }
+}
+
 pub(super) struct Rows {
     base: WidgetBase,
     bounds: Rect,
@@ -52,24 +89,14 @@ pub(super) struct Rows {
     version: u64,
     layout: RowLayout,
     children: Vec<Box<dyn Widget>>,
-    target: Option<f64>,
-    position: f64,
-    slide: Option<Transition>,
-    last_page: Page,
-    row: Highlight,
-    footer: Highlight,
-    pub(super) footer_opacity: Rc<Cell<f64>>,
+    selection: Rc<RefCell<Selection>>,
 }
+
 impl Rows {
-    pub(super) fn new(state: &AppState, fonts: &Fonts) -> Self {
+    pub(super) fn new(state: &AppState, fonts: &Fonts, selection: Rc<RefCell<Selection>>) -> Self {
         let layout = RowLayout::fit(f64::INFINITY);
-        let inline = state.page() == Page::Settings;
-        let footer = Highlight::new(inline || state.settings_window().get());
         Self {
-            last_page: state.page(),
-            row: Highlight::new(!inline),
-            footer_opacity: Rc::new(Cell::new(footer.opacity)),
-            footer,
+            selection,
             layout,
             base: WidgetBase::new().with_h_anchor(HAnchor::STRETCH),
             bounds: Rect::default(),
@@ -77,8 +104,37 @@ impl Rows {
             fonts: fonts.clone(),
             version: state.page_version(),
             children: vec![nav_rows(state, fonts, layout)],
+        }
+    }
+
+    fn deadline(&self) -> Option<web_time::Instant> {
+        self.selection.borrow().deadline()
+    }
+}
+
+// Keep only motion state alive when an appearance change rebuilds the tree.
+pub(super) struct Selection {
+    target: Option<Position>,
+    origin: Position,
+    position: Position,
+    slide: Option<Transition>,
+    last_page: Page,
+    row: Highlight,
+    footer: Highlight,
+    pub(super) footer_opacity: Rc<Cell<f64>>,
+}
+impl Selection {
+    pub(super) fn new(state: &AppState) -> Self {
+        let inline = state.page() == Page::Settings;
+        let footer = Highlight::new(inline || state.settings_window().get());
+        Self {
+            last_page: state.page(),
+            row: Highlight::new(!inline),
+            footer_opacity: Rc::new(Cell::new(footer.opacity)),
+            footer,
             target: None,
-            position: 0.,
+            origin: Position::default(),
+            position: Position::default(),
             slide: None,
         }
     }
@@ -88,18 +144,19 @@ impl Rows {
             .filter_map(|slot| slot.as_ref()?.deadline())
             .min()
     }
-    fn move_to(&mut self, y: f64) {
-        let mode = self.state.settings().motion;
+    fn move_to(&mut self, target: Position, mode: Motion) {
         if self.target.is_none() || mode == Motion::Off {
             self.slide = None;
-            self.position = y;
-        } else if self.target != Some(y) {
-            self.slide = Some(Transition::navigation(self.position, y, mode));
+            self.position = target;
+        } else if self.target != Some(target) {
+            self.origin = self.position;
+            self.slide = Some(Transition::navigation(0., 1., mode));
         }
-        self.target = Some(y);
+        self.target = Some(target);
         if let Some(slide) = self.slide.as_mut() {
-            self.position = slide.tick_with_motion(mode);
+            self.position = self.origin.towards(target, slide.tick_with_motion(mode));
             if !slide.is_animating() {
+                self.position = target;
                 self.slide = None;
             }
         }
@@ -136,11 +193,6 @@ impl Widget for Rows {
     }
     fn layout(&mut self, available: Size) -> Size {
         let layout = RowLayout::fit(available.height);
-        // Y-up row coordinates change with the viewport. Only animate navigation.
-        if self.bounds.height != available.height {
-            self.target = None;
-            self.slide = None;
-        }
         if self.state.page_version() != self.version || self.layout != layout {
             self.layout = layout;
             self.version = self.state.page_version();
@@ -161,25 +213,31 @@ impl Widget for Rows {
         let inline = page == Page::Settings;
         let mode = self.state.settings().motion;
         let active = inline || self.state.settings_window().get();
-        self.footer_opacity.set(self.footer.advance(active, mode));
-        let opacity = self.row.advance(!inline, mode);
+        let mut selection = self.selection.borrow_mut();
+        let footer = selection.footer.advance(active, mode);
+        selection.footer_opacity.set(footer);
+        let opacity = selection.row.advance(!inline, mode);
         if opacity == 0. {
-            self.target = None;
-            self.slide = None;
+            selection.target = None;
+            selection.slide = None;
             return;
         }
         if !inline {
-            self.last_page = page;
+            selection.last_page = page;
         }
-        let id = nav_row_id(self.last_page.id());
+        let id = nav_row_id(selection.last_page.id());
         let Some(r) = find_widget_screen_rect(self.children[0].as_ref(), &id) else {
             return;
         };
-        self.move_to(r.y);
+        let Some(target) = Position::for_page(selection.last_page) else {
+            return;
+        };
+        selection.move_to(target, mode);
+        let y = r.y + (target.offset(r.height) - selection.position.offset(r.height));
         let fill = selection_fill(&ctx.visuals());
         ctx.set_fill_color(fill.with_alpha(fill.a * opacity as f32));
         ctx.begin_path();
-        ctx.rounded_rect(r.x, self.position, r.width, r.height, PILL_RADIUS);
+        ctx.rounded_rect(r.x, y, r.width, r.height, PILL_RADIUS);
         ctx.fill();
     }
     fn next_draw_deadline(&self) -> Option<web_time::Instant> {
@@ -200,25 +258,26 @@ mod tests {
         ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
         let _time = clock::scoped_virtual(None);
         let state = AppState::new();
-        let fonts = crate::install_theme_and_fonts(1.).expect("fonts");
-        let mut rows = Rows::new(&state, &fonts);
-        rows.move_to(400.);
-        assert!(!rows.needs_draw());
-        rows.move_to(100.);
+        let mut rows = Selection::new(&state);
+        let pos = |page| Position::for_page(page).expect("sidebar row");
+        rows.move_to(pos(Page::Benchmarks), state.settings().motion);
+        assert!(rows.deadline().is_none());
+        rows.move_to(pos(Page::Summary), state.settings().motion);
         clock::advance(Duration::from_millis(80));
-        rows.move_to(100.);
+        rows.move_to(pos(Page::Summary), state.settings().motion);
         let mid = rows.position;
-        assert!(mid > 100. && mid < 400.);
-        rows.move_to(300.);
+        assert!(mid.row > 0. && mid.row < pos(Page::Benchmarks).row);
+        assert!(mid.divider > 0. && mid.divider < DIVIDER_HEIGHT);
+        rows.move_to(pos(Page::Connections), state.settings().motion);
         assert_eq!(rows.position, mid);
         clock::advance(Duration::from_millis(220));
-        rows.move_to(300.);
-        assert_eq!(rows.position, 300.);
-        assert!(!rows.needs_draw());
-        rows.move_to(40.);
+        rows.move_to(pos(Page::Connections), state.settings().motion);
+        assert_eq!(rows.position, pos(Page::Connections));
+        assert!(rows.deadline().is_none());
+        rows.move_to(pos(Page::Performance), state.settings().motion);
         state.edit_settings(|p| p.motion = Motion::Off);
-        rows.move_to(40.);
-        assert_eq!(rows.position, 40.);
-        assert!(!rows.needs_draw());
+        rows.move_to(pos(Page::Performance), state.settings().motion);
+        assert_eq!(rows.position, pos(Page::Performance));
+        assert!(rows.deadline().is_none());
     }
 }

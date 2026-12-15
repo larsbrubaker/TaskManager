@@ -11,8 +11,8 @@
 
 mod highlight;
 mod reveal;
-pub(in crate::ui) use reveal::Reveal;
 use std::sync::Arc;
+use std::{cell::RefCell, rc::Rc};
 
 use agg_gui::{
     current_visuals, Button, Clickable, Container, FlexColumn, FlexRow, HAnchor, Insets, Label,
@@ -68,9 +68,41 @@ const FOOTER_LINE_INSET: f64 = 7.0;
 
 /// Build the sidebar for the current look.
 pub fn build(state: &AppState, fonts: &Fonts) -> Box<dyn Widget> {
+    panel(
+        state,
+        fonts,
+        Rc::new(RefCell::new(highlight::Selection::new(state))),
+    )
+}
+
+#[derive(Clone)]
+pub(in crate::ui) struct Navigation {
+    reveal: reveal::Reveal,
+    selection: Rc<RefCell<highlight::Selection>>,
+}
+
+impl Navigation {
+    pub(in crate::ui) fn new(state: &AppState) -> Self {
+        Self {
+            reveal: reveal::Reveal::default(),
+            selection: Rc::new(RefCell::new(highlight::Selection::new(state))),
+        }
+    }
+
+    pub(in crate::ui) fn build(&self, state: &AppState, fonts: &Fonts) -> Box<dyn Widget> {
+        self.reveal
+            .wrap(state, panel(state, fonts, self.selection.clone()))
+    }
+}
+
+fn panel(
+    state: &AppState,
+    fonts: &Fonts,
+    selection: Rc<RefCell<highlight::Selection>>,
+) -> Box<dyn Widget> {
     let v = current_visuals();
-    let rows = highlight::Rows::new(state, fonts);
-    let footer = footer(state, fonts, rows.footer_opacity.clone());
+    let footer = footer(state, fonts, selection.borrow().footer_opacity.clone());
+    let rows = highlight::Rows::new(state, fonts, selection);
     let column = FlexColumn::new()
         .with_gap(0.0)
         .with_h_anchor(HAnchor::STRETCH)

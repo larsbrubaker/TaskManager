@@ -41,7 +41,7 @@ impl SecondaryButton for agg_gui::Button {
 pub fn build_root(state: &AppState, fonts: &Fonts) -> Box<dyn Widget> {
     let (key, row_state, row_fonts) = (state.clone(), state.clone(), fonts.clone());
     let settings = pages::settings::Navigation::default();
-    let reveal = chrome::sidebar::Reveal::default();
+    let navigation = chrome::sidebar::Navigation::new(state);
     let row = Rebuilder::new(
         move || key.appearance_version(),
         move || {
@@ -49,7 +49,7 @@ pub fn build_root(state: &AppState, fonts: &Fonts) -> Box<dyn Widget> {
                 &row_state,
                 &row_fonts.localized(&row_state),
                 settings.clone(),
-                reveal.clone(),
+                navigation.clone(),
             )
         },
     )
@@ -69,9 +69,9 @@ fn window_row(
     state: &AppState,
     fonts: &Fonts,
     settings: pages::settings::Navigation,
-    reveal: chrome::sidebar::Reveal,
+    navigation: chrome::sidebar::Navigation,
 ) -> Box<dyn Widget> {
-    let sidebar = reveal.wrap(state, chrome::sidebar::build(state, fonts));
+    let sidebar = navigation.build(state, fonts);
     let content = FlexColumn::new()
         .with_gap(0.0)
         .with_h_anchor(HAnchor::STRETCH)

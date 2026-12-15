@@ -165,3 +165,80 @@ fn hidden_sidebar_navigation_finishes_on_the_original_deadline() {
         );
     }
 }
+
+// Measure the painted pill between the first and last row centers. Ignore the
+// one-pixel divider by looking for a continuous band of the selection tint.
+fn travel(h: &mut Harness, height: f64, ms: u64) -> f64 {
+    clock::advance(Duration::from_millis(ms));
+    h.size.height = height;
+    h.app.layout(h.size);
+    let mut fb = Framebuffer::new(h.size.width as u32, height as u32);
+    h.app.paint(&mut GfxCtx::new(&mut fb));
+    let top = h.rect(&nav_row_id(Page::Summary.id()));
+    let bottom = h.rect(&nav_row_id(Page::Benchmarks.id()));
+    let x = (top.x + top.width - 10.) as usize;
+    let mut run = 0;
+    let mut longest = (0, 0);
+    for y in bottom.y.floor() as usize..(top.y + top.height).ceil() as usize {
+        let offset = (y * h.size.width as usize + x) * 4;
+        if fb.pixels()[offset + 2].saturating_sub(fb.pixels()[offset]) > 20 {
+            run += 1;
+            if run > longest.0 {
+                longest = (run, y + 1);
+            }
+        } else {
+            run = 0;
+        }
+    }
+    assert!((longest.0 as f64 - top.height).abs() <= 2., "{longest:?}");
+    let center = longest.1 as f64 - longest.0 as f64 / 2.;
+    (top.y + top.height / 2. - center) / (top.y - bottom.y)
+}
+
+#[test]
+fn resizing_during_navigation_preserves_progress_and_deadline() {
+    let _time = clock::scoped_virtual(None);
+    let mut h = sidebar(Motion::Fps60, false);
+    assert!(travel(&mut h, 800., 0).abs() < 0.003);
+    h.state.set_page(Page::Benchmarks);
+    travel(&mut h, 800., 0);
+    let mid = travel(&mut h, 800., 55);
+    assert!(mid > 0. && mid < 1.);
+    let compact = travel(&mut h, 600., 0);
+    assert!((compact - mid).abs() < 0.003, "{mid} became {compact}");
+    let later = travel(&mut h, 670., 20);
+    assert!(later > mid && later < 1.);
+    h.state.set_page(Page::Summary);
+    assert!((travel(&mut h, 800., 0) - later).abs() < 0.003);
+    let returning = travel(&mut h, 600., 65);
+    assert!(returning > 0. && returning < later);
+    assert!(travel(&mut h, 800., 145).abs() < 0.003);
+    assert!(h.app.next_draw_deadline().is_none());
+}
+
+#[test]
+fn appearance_rebuilds_keep_navigation_and_settings_fades_in_flight() {
+    let _time = clock::scoped_virtual(None);
+    let mut h = sidebar(Motion::Fps120, false);
+    h.state.set_page(Page::Benchmarks);
+    travel(&mut h, 800., 0);
+    let mid = travel(&mut h, 800., 65);
+    assert!(mid > 0. && mid < 1.);
+    h.state.toggle_theme();
+    let dark = travel(&mut h, 800., 0);
+    assert!((dark - mid).abs() < 0.003, "{mid} became {dark}");
+    h.state.set_page(Page::Summary);
+    colors(&mut h, 0);
+    let initial = colors(&mut h, 220);
+    h.state.open_settings();
+    colors(&mut h, 0);
+    let fading = colors(&mut h, 80);
+    h.state
+        .edit_settings(|s| s.language = taskmanager_core::language::Language::Spanish);
+    assert_eq!(colors(&mut h, 0), fading);
+    let settled = colors(&mut h, 150);
+    for i in 0..2 {
+        assert_ne!(initial[i], fading[i]);
+        assert_ne!(fading[i], settled[i]);
+    }
+}
