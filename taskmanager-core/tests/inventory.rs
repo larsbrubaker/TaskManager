@@ -631,3 +631,81 @@ fn startup_and_service_filters_reverse_from_the_displayed_tint() {
 
 #[path = "inventory/selection.rs"]
 mod selection;
+
+#[test]
+fn shared_windows_startup_accounts_are_searchable_without_translating_user_names() {
+    use taskmanager_core::{language::Language, platform::parse::reports::windows_startup};
+    let _time = clock::scoped_virtual(None);
+    for (lang, label) in [
+        (Language::English, "Shared"),
+        (Language::Spanish, "Compartido"),
+    ] {
+        ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+        let state = AppState::new();
+        state.start_demo();
+        state.edit_settings(|s| s.language = lang);
+        let service = Arc::new(Delayed::default());
+        state.set_services(service.clone());
+        state.set_page(Page::StartupApps);
+        let mut h = Harness::with_state(state);
+        h.size = Size::new(800., 600.);
+        let report = windows_startup(concat!(
+            "Calendar\t\tCal.exe\thklm\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\n",
+            "Notes\t\tNotes.lnk\tCommon Startup\n",
+            "Photos\t\tPhotos.exe\tHKEY_LOCAL_MACHINE\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run\n",
+            "Mail\t\tMail.exe\tHKCU\\Run\n",
+            "Aster\tUser\tEditor.exe\tStartup\n",
+            "Music\tMorgan\tMusic.exe\tHKLM\\Run"
+        )).unwrap();
+        service
+            .0
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap()
+            .send(Ok(report))
+            .unwrap();
+        h.frame();
+        service_click(&mut h, agg_gui::MouseButton::Left, 55.);
+        assert_eq!(h.label_text("startup-selection"), "Aster   ·   User");
+        // The Account header should order by the translated scope. Compartido
+        // sorts before Morgan, while Shared sorts after it.
+        let search = h.rect("inventory-search");
+        let (x, y) = (search.x + 320., h.size.height - search.y + 125.);
+        h.app.on_mouse_move(x, y);
+        h.app
+            .on_mouse_down(x, y, agg_gui::MouseButton::Left, Default::default());
+        h.app
+            .on_mouse_up(x, y, agg_gui::MouseButton::Left, Default::default());
+        h.frame();
+        service_click(&mut h, agg_gui::MouseButton::Left, 55.);
+        assert!(h
+            .label_text("startup-selection")
+            .ends_with(if lang == Language::Spanish {
+                label
+            } else {
+                "Morgan"
+            }));
+        h.click("inventory-search");
+        h.app.on_text_input(label);
+        h.frame();
+        assert!(h.label_text("inventory-count").starts_with("3 "));
+        service_click(&mut h, agg_gui::MouseButton::Left, 55.);
+        clock::advance(std::time::Duration::from_secs(1));
+        h.frame();
+        assert_eq!(
+            h.label_text("startup-selection"),
+            format!("Calendar   ·   {label}")
+        );
+        assert!(h.visible("startup-read-only"));
+        if let Some(prefix) = std::env::var_os("TASKMANAGER_SCOPE_PREVIEW") {
+            let mut fb = agg_gui::Framebuffer::new(800, 600);
+            h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+            std::fs::write(
+                format!("{}-{lang:?}.png", prefix.to_string_lossy()),
+                agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 800, 600).unwrap(),
+            )
+            .unwrap();
+        }
+    }
+}

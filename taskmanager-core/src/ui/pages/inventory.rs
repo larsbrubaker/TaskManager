@@ -26,19 +26,20 @@ use std::{
 };
 
 // Only translate controlled vocabulary. A process or file named "Running" stays intact.
-fn cell_label<'a>(
+fn cell_label(
     language: Language,
     request: Request,
     report: &Report,
+    i: usize,
     column: usize,
-    value: &'a str,
-) -> &'a str {
+) -> &str {
+    let value = &report.rows[i][column];
     match (request, column) {
         (Request::Services | Request::Drivers, 1)
         | (Request::Connections | Request::Applications | Request::Downloads, 2) => {
             language.text(value)
         }
-        (Request::Startup, 1) if report.startup_sources.is_none() => language.text(value),
+        (Request::Startup, 1) => startup::account(report, i, language),
         _ => value,
     }
 }
@@ -58,6 +59,7 @@ struct Listing {
 impl Listing {
     fn filter(&mut self, request: Request, language: Language) {
         let status = |i| startup::status(&self.report, i);
+        let account = |i| startup::account(&self.report, i, language).to_lowercase();
         let modules = if request == Request::Drivers && !self.query.is_empty() {
             drivers::module_names(&self.report)
         } else {
@@ -121,8 +123,8 @@ impl Listing {
                             && services::description(&self.report, i, language)
                                 .to_lowercase()
                                 .contains(&self.query))
-                        || r.iter().enumerate().any(|(i, cell)| {
-                            let shown = cell_label(language, request, &self.report, i, cell);
+                        || r.iter().enumerate().any(|(col, cell)| {
+                            let shown = cell_label(language, request, &self.report, i, col);
                             cell.to_lowercase().contains(&self.query)
                                 || (shown != cell && shown.to_lowercase().contains(&self.query))
                         }))
@@ -161,6 +163,8 @@ impl Listing {
                     .sort_by_key(|&i| self.report.apps.get(i).and_then(|a| a.size));
             } else if request == Request::Startup && col == 0 {
                 self.visible.sort_by_key(|&i| status(i));
+            } else if request == Request::Startup && col == 2 {
+                self.visible.sort_by_cached_key(|&i| account(i));
             } else if request == Request::Services && col == 4 {
                 self.visible
                     .sort_by_key(|&i| rows[i][2].parse::<u32>().unwrap_or_default());
@@ -755,7 +759,7 @@ fn table(b: Rc<Browser>, fonts: &Fonts) -> View {
             } else {
                 cell.visuals.text_color
             };
-            let text = cell_label(language, b.request.get(), &d.report, col, text);
+            let text = cell_label(language, b.request.get(), &d.report, i, col);
             draw_text(ctx, cell.rect, text, false, b.reveal.ink(cell.row, color));
         }))
         .build(fonts.ui.clone());

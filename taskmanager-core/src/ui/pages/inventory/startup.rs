@@ -14,6 +14,29 @@ pub(super) struct Control {
 fn source(report: &Report, i: usize) -> Option<StartupSource> {
     report.startup_sources.as_ref()?.get(i).copied()
 }
+// Keep real account names verbatim, even when they match a translated UI label.
+pub(super) fn account(report: &Report, i: usize, language: Language) -> &str {
+    let [_, owner, _, path] = &report.rows[i];
+    if report.startup_sources.is_none() {
+        return language.text(owner);
+    }
+    if owner != "—" {
+        return owner;
+    }
+    let shared = match source(report, i) {
+        Some(StartupSource::Folder) => path.trim().eq_ignore_ascii_case("Common Startup"),
+        Some(StartupSource::Registry) => path.trim().split_once('\\').is_some_and(|(root, _)| {
+            root.eq_ignore_ascii_case("HKLM") || root.eq_ignore_ascii_case("HKEY_LOCAL_MACHINE")
+        }),
+        _ => false,
+    };
+    if shared {
+        language.text("Shared")
+    } else {
+        owner
+    }
+}
+
 pub(super) fn has_state(report: &Report, i: usize) -> bool {
     report.startup_sources.is_none() || source(report, i) == Some(StartupSource::LogonTask)
 }
@@ -130,17 +153,13 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
     };
     let r = &d.report.rows[i];
     let mut actions: Vec<View> = Vec::new();
-    let account = if d.report.startup_sources.is_none() {
-        f.tr(&r[1])
-    } else {
-        &r[1]
-    };
+    let account = account(&d.report, i, f.language);
     let mut title = format!("{}   ·   {}", r[0], account);
     if editable(b, &d) {
         let enabled = d.report.startup[&r[3]].enabled;
         let action = if enabled { "Disable" } else { "Enable" };
         if b.startup.confirm.get() {
-            title = format!("{} {}?   ·   {}", f.tr(action), r[0], f.tr(&r[1]));
+            title = format!("{} {}?   ·   {}", f.tr(action), r[0], account);
             let cancel = b.clone();
             let apply_to = b.clone();
             actions.push(Box::new(
