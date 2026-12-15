@@ -80,19 +80,7 @@ fn switches(app: &mut App, state: &AppState, target: &mut HeadlessFrame) -> Resu
     }
     target.read_rgba()?;
     for (page, times) in pages.into_iter().zip(stats) {
-        let mean =
-            |get: fn(&Timing) -> f64| times.iter().map(get).sum::<f64>() / times.len() as f64;
-        println!(
-            "{page:?}: sample {:.2}, layout {:.2}, paint {:.2}, submit + pacing {:.2} ms",
-            mean(|t| t.sample),
-            mean(|t| t.layout),
-            mean(|t| t.paint),
-            mean(|t| t.total - t.paint - t.layout - t.sample)
-        );
-        report(
-            page.id(),
-            &mut times.iter().map(|t| t.total).collect::<Vec<_>>(),
-        );
+        report_phases(page, &times);
     }
     Ok(())
 }
@@ -106,6 +94,21 @@ fn navigate(app: &mut App, state: &AppState, page: Page) -> Result<()> {
     press(app, &id)?;
     assert_eq!(state.page(), page);
     Ok(())
+}
+
+fn report_phases(page: Page, times: &[Timing]) {
+    let mean = |get: fn(&Timing) -> f64| times.iter().map(get).sum::<f64>() / times.len() as f64;
+    println!(
+        "{page:?}: sample {:.2}, layout {:.2}, paint {:.2}, submit + pacing {:.2} ms",
+        mean(|t| t.sample),
+        mean(|t| t.layout),
+        mean(|t| t.paint),
+        mean(|t| t.total - t.paint - t.layout - t.sample)
+    );
+    report(
+        page.id(),
+        &mut times.iter().map(|t| t.total).collect::<Vec<_>>(),
+    );
 }
 
 fn report(name: &str, times: &mut [f64]) {
@@ -181,13 +184,27 @@ fn many_cores(fonts: &taskmanager_core::Fonts, target: &mut HeadlessFrame) -> Re
     machine.cpu.logical_cores = COUNT;
     machine.cpu.brand = Reading::Value("128 CPU benchmark".into());
     state.start_native(Arc::new(machine));
+    let bursty = std::env::args().any(|arg| arg == "--bursty");
     let sample = |generation: u64| {
         clock::advance(Duration::from_secs(1));
         let mut data = Snapshot::new(clock::now());
         data.generation = generation;
         data.cpu.per_cpu = (0..COUNT)
             .map(|index| {
-                let usage = ((generation * 17 + index as u64 * 31) % 997) as f32 / 10.;
+                // Mix idle cores with gently varying loads, abrupt spikes and
+                // busy threads. Keep the same sequence across GPU runs.
+                let phase = generation + index as u64 * 31;
+                let usage = if bursty {
+                    match index % 4 {
+                        0 => 0.,
+                        1 => 15. + 12. * (phase as f32 * 0.12).sin(),
+                        2 if phase % 13 < 2 => 100.,
+                        2 => (phase % 7) as f32,
+                        _ => ((phase * 7919 % 997) % 100) as f32,
+                    }
+                } else {
+                    ((generation * 17 + index as u64 * 31) % 997) as f32 / 10.
+                };
                 CoreSample {
                     util_pct: Reading::Value(usage),
                     kernel_pct: Reading::Value(usage * 0.2),
@@ -221,7 +238,7 @@ fn many_cores(fonts: &taskmanager_core::Fonts, target: &mut HeadlessFrame) -> Re
         let mut slides = Vec::new();
         for generation in start..start + 20 {
             sample(generation);
-            samples.push(draw(&mut app, &state, target)?);
+            samples.push(timed_frame(&mut app, &state, target)?);
             for _ in 0..6 {
                 clock::advance(Duration::from_nanos(16_666_667));
                 slides.push(draw(&mut app, &state, target)?);
@@ -244,7 +261,7 @@ fn many_cores(fonts: &taskmanager_core::Fonts, target: &mut HeadlessFrame) -> Re
                 clock::advance(Duration::from_nanos(16_666_667));
             }
         }
-        report(page.id(), &mut samples);
+        report_phases(page, &samples);
         report("intervening frames", &mut slides);
     }
     Ok(())

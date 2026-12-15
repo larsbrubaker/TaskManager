@@ -10,13 +10,14 @@ pub(super) fn append(
 ) {
     let transform = ctx.transform();
     let scale_y = transform.shx.hypot(transform.sy);
+    let scale_x = transform.sx.hypot(transform.shy);
     ctx.begin_path();
     let mut previous: Option<(f64, f64)> = None;
     // A final gap closes the last area just like a missing reading.
     for sample in points.chain([None]) {
         if let Some((x, y)) = sample {
             if let Some((px, py)) = previous {
-                if smooth && needs_curve((y - py).abs() * scale_y) {
+                if smooth && needs_curve((x - px).abs() * scale_x, (y - py).abs() * scale_y) {
                     // Horizontal tangents stay inside the measured range,
                     // including at local maxima and steep reversals.
                     let middle = (x + px) * 0.5;
@@ -47,8 +48,12 @@ pub(super) fn append(
 // the deviation from a chord at the same x is
 // 1.5 * t * (1 - t) * (2t - 1) * dy. Its peak is sqrt(3)/12 * |dy|.
 // A rise of one physical pixel stays within 0.145 px of the chord.
-fn needs_curve(rise: f64) -> bool {
-    rise > 1.
+//
+// Tiny segments in dense charts have at most 0.29 physical pixels
+// of vertical error with a two-pixel rise. Keep the tighter bound on
+// widely spaced samples where horizontal tangents are more visible.
+fn needs_curve(run: f64, rise: f64) -> bool {
+    rise > if run <= 6. { 2. } else { 1. }
 }
 
 #[cfg(test)]
@@ -94,14 +99,38 @@ mod tests {
 
     #[test]
     fn only_nearly_flat_segments_use_the_chord() {
-        assert!(!needs_curve(0.));
-        assert!(!needs_curve(1.));
-        assert!(needs_curve(1.01));
+        assert!(!needs_curve(44., 0.));
+        assert!(!needs_curve(44., 1.));
+        assert!(needs_curve(44., 1.01));
+        assert!(!needs_curve(6., 2.));
+        assert!(needs_curve(6., 2.01));
+        assert!(needs_curve(6.01, 2.));
         for i in 0..=1000 {
             let t = f64::from(i) / 1000.;
             let x = 1.5 * t * (1. - t) + t * t * t;
             let y = (3. - 2. * t) * t * t;
             assert!((x - y).abs() < 0.145);
         }
+    }
+
+    #[test]
+    fn dense_ramps_use_chords_but_steep_changes_keep_their_curve() {
+        use agg_gui::{Color, Framebuffer, GfxCtx};
+        let render = |rise: f64, smooth| {
+            let mut fb = Framebuffer::new(80, 100);
+            let mut ctx = GfxCtx::new(&mut fb);
+            ctx.scale(2., 2.);
+            let points = (0..16).map(|i| {
+                let i = f64::from(i);
+                Some((4. + 1.5 * i, 4. + rise * i / 2.))
+            });
+            append(&mut ctx, points, smooth, false);
+            ctx.set_line_width(1.8);
+            ctx.set_stroke_color(Color::white());
+            ctx.stroke();
+            fb.pixels_flipped()
+        };
+        assert!(render(1.75, true) == render(1.75, false));
+        assert!(render(5., true) != render(5., false));
     }
 }
