@@ -6,15 +6,19 @@ fn process_fault_rate_matches_the_live_counter_and_measured_interval() {
     let (provider, _) = native_platform();
     let mut producer = taskmanager_core::SampleProducer::new(Box::new(provider));
     let pid = std::process::id();
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(target_os = "linux")]
     let before = own_fault_subset();
+    #[cfg(target_os = "macos")]
+    let (before, pages_before) = own_fault_events();
     #[cfg(target_os = "macos")]
     let idle_before = own_idle_wakeups();
     let first = producer.force_sample(Instant::now());
     sleep(GAP);
     let second = producer.force_sample(Instant::now());
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(target_os = "linux")]
     let after = own_fault_subset();
+    #[cfg(target_os = "macos")]
+    let (after, pages_after) = own_fault_events();
     let elapsed = second.taken_at.duration_since(first.taken_at);
     let a = row(&first, pid).expect("first test process sample");
     let b = row(&second, pid).expect("second test process sample");
@@ -39,6 +43,14 @@ fn process_fault_rate_matches_the_live_counter_and_measured_interval() {
     }
     #[cfg(target_os = "macos")]
     {
+        let start = a.page_ins.into_value().unwrap();
+        let end = b.page_ins.into_value().unwrap();
+        assert!(pages_before <= start && end <= pages_after);
+        assert!(a.page_ins_per_sec.is_unavailable());
+        assert_eq!(
+            b.page_ins_per_sec,
+            Reading::Value((end - start) as f64 / elapsed.as_secs_f64())
+        );
         assert!(a.switches_per_sec.is_unavailable());
         let switches =
             b.context_switches.into_value().unwrap() - a.context_switches.into_value().unwrap();
@@ -117,6 +129,14 @@ fn verify_ranking(first: std::sync::Arc<Snapshot>, second: std::sync::Arc<Snapsh
         assert_eq!(state.selected_process(), Some(top.key));
         click(&mut app, &mut fb, "process-properties");
         assert_eq!(text(&app, "property-switch-rate"), format!("{rate:.1}"));
+        click(&mut app, &mut fb, "property-page-ins-toggle");
+        let pages = top.page_ins_per_sec.into_value().unwrap();
+        let expected = if pages > 0. && pages < 0.05 {
+            "<0.1".to_string()
+        } else {
+            format!("{pages:.1}")
+        };
+        assert_eq!(text(&app, "property-page-in-rate"), expected);
         state.show_performance(taskmanager_core::SeriesId::SystemPower);
         frame(&mut app, &mut fb);
         click(&mut app, &mut fb, "energy-switch");
@@ -154,9 +174,9 @@ fn own_fault_subset() -> u64 {
 /// from the test process itself. No access to another task is required.
 #[cfg(target_os = "macos")]
 #[allow(deprecated)]
-fn own_fault_subset() -> u64 {
+fn own_fault_events() -> (u64, u64) {
     const TASK_EVENTS_INFO: u32 = 2;
-    // mach/task_info.h defines eight integer_t fields, cow_faults is third.
+    // mach/task_info.h defines eight integer_t fields, pageins second and cow_faults third.
     let mut info = [0_i32; 8];
     let mut count = info.len() as u32;
     // SAFETY: the buffer is aligned, sized in Mach integers and used only
@@ -171,7 +191,10 @@ fn own_fault_subset() -> u64 {
     };
     assert_eq!(result, libc::KERN_SUCCESS);
     assert_eq!(count, 8);
-    u64::try_from(info[2]).unwrap()
+    (
+        u64::try_from(info[2]).unwrap(),
+        u64::try_from(info[1]).unwrap(),
+    )
 }
 
 #[cfg(target_os = "macos")]

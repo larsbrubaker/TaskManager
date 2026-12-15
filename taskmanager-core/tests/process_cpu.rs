@@ -160,6 +160,12 @@ fn compact_spanish_cpu_properties_keep_their_values_inside_the_panel() {
     for id in ["property-messages-received", "property-messages-sent"] {
         assert_eq!(h.property(id, "ellipsis_active"), "false");
     }
+    h.click("property-page-ins-toggle");
+    assert_eq!(h.label_text("property-page-in-rate-caption"), "Pág./s");
+    assert_eq!(
+        h.property("property-page-in-rate", "ellipsis_active"),
+        "false"
+    );
     if let Some(path) = std::env::var_os("TASKMANAGER_MESSAGES_PREVIEW") {
         let mut fb = agg_gui::Framebuffer::new(800, 600);
         h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
@@ -485,4 +491,91 @@ fn compact_process_rates_keep_directions_stable_as_load_changes() {
             assert!(h.label_text("process-net-in").ends_with('—'));
         }
     }
+}
+
+#[test]
+fn page_ins_fade_independently_and_follow_the_recorded_process() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let key = ProcessKey::new(32, 100);
+    let state = AppState::new();
+    state.start_native(Default::default());
+    state.edit_settings(|s| s.motion = Motion::Fps60);
+    let mut row = ProcessRow::new(key, "Editor");
+    row.context_switches = Value(15);
+    row.switches_per_sec = Value(3.);
+    let push = |generation, total: Option<u64>, rate: Option<f64>| {
+        let mut json = serde_json::to_value(&row).unwrap();
+        if let Some(n) = total {
+            json["page_ins"] = serde_json::to_value(Value(n)).unwrap();
+        }
+        if let Some(n) = rate {
+            json["page_ins_per_sec"] = serde_json::to_value(Value(n)).unwrap();
+        }
+        let restored: ProcessRow = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&restored).unwrap(), json);
+        let mut s = Snapshot::new(clock::now());
+        s.generation = generation;
+        s.processes = Value(ProcessTable::new(vec![restored]));
+        state.ingest(s.into());
+    };
+    push(1, None, None);
+    state.show_process(key);
+    let mut h = Harness::with_state(state.clone());
+    h.size = Size::new(800., 600.);
+    let wait = |ms| clock::advance(Duration::from_millis(ms));
+    h.frame();
+    h.click("process-properties");
+    wait(300);
+    h.frame();
+    let height = h.rect("process-table").height;
+    let toggle = "property-page-ins-toggle";
+    assert!(!h.visible(toggle));
+    push(2, Some(1234), None);
+    h.frame();
+    h.click(toggle);
+    wait(65);
+    h.frame();
+    assert_eq!(h.label_text("property-switch-rate"), "3.0");
+    h.click(toggle);
+    wait(95);
+    h.frame();
+    assert!(!h.visible("property-page-in-rate"));
+    h.click(toggle);
+    wait(120);
+    h.frame();
+    assert_eq!(h.label_text("property-page-in-rate"), "Unavailable");
+    assert_eq!(
+        h.tooltip("property-page-in-rate").as_deref(),
+        Some("Page ins · 1 234")
+    );
+    push(3, Some(1239), Some(2.5));
+    wait(100);
+    h.frame();
+    assert_eq!(h.label_text("property-page-in-rate"), "2.5");
+    h.size.width = 1100.;
+    h.frame();
+    assert_eq!(
+        h.label_text("property-page-in-rate-caption"),
+        "Page ins/sec"
+    );
+    h.size.width = 800.;
+    h.frame();
+    assert_eq!(h.rect("process-table").height, height);
+    state.edit_settings(|s| {
+        s.motion = Motion::Off;
+        s.language = taskmanager_core::language::Language::Spanish;
+    });
+    h.frame();
+    assert_eq!(
+        h.tooltip("property-page-in-rate").as_deref(),
+        Some("Páginas leídas · 1 239")
+    );
+    h.click(toggle);
+    assert_eq!(h.label_text("property-switch-rate"), "3.0");
+    h.click(toggle);
+    push(4, None, None);
+    h.frame();
+    assert!(!h.visible(toggle));
+    assert_eq!(h.label_text("property-switch-rate"), "3.0");
 }

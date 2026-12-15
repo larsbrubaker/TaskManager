@@ -11,13 +11,20 @@ const EXTRA: f64 = 144.;
 
 #[derive(Default)]
 pub(super) struct Panel {
-    expanded: Cell<bool>,
+    expanded: Rc<Cell<bool>>,
     pub(super) compact: Cell<bool>,
     slide: RefCell<Option<Transition>>,
     height: Cell<f64>,
 }
 
 impl Panel {
+    pub(super) fn new(expanded: Rc<Cell<bool>>) -> Self {
+        Self {
+            expanded,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn target(&self, open: bool, mode: Motion) {
         self.expanded.set(open);
         self.slide.replace((mode != Motion::Off).then(|| {
@@ -59,6 +66,7 @@ impl Details {
             .into_iter()
             .chain(self.browser.calls.deadline())
             .chain(self.browser.messages.deadline())
+            .chain(self.browser.page_ins.deadline())
             .chain(self.browser.subset.deadline())
             .min()
     }
@@ -135,6 +143,7 @@ pub(super) fn details(browser: &Rc<Browser>, fonts: &Fonts) -> View {
                 key.subset.advance(mode),
                 key.calls.advance(mode),
                 key.messages.advance(mode),
+                key.page_ins.advance(mode),
                 key.properties.height.get() > 0.,
                 key.properties.compact.get(),
             )
@@ -335,7 +344,15 @@ pub(super) fn append(
             display(p.wakeups_per_sec, ranking::event_rate),
         ));
     }
-    if p.context_switches.is_value() || p.switches_per_sec.is_value() {
+    let switches = p.context_switches.is_value() || p.switches_per_sec.is_value();
+    let page_ins = p.page_ins.is_value() || p.page_ins_per_sec.is_value();
+    if page_ins && (!switches || b.page_ins.shown.get()) {
+        values.push((
+            "Page ins/sec",
+            "page-in-rate",
+            display(p.page_ins_per_sec, ranking::event_rate),
+        ));
+    } else if switches {
         values.push((
             "Switches/sec",
             "switch-rate",
@@ -383,6 +400,10 @@ pub(super) fn append(
                 p.idle_wakeups
                     .into_value()
                     .map(|n| format!("{} · {}", f.tr("Package idle wakeups"), format_count(n)))
+            } else if *id == "page-in-rate" {
+                p.page_ins
+                    .into_value()
+                    .map(|n| format!("{} · {}", f.tr("Page ins"), format_count(n)))
             } else if *id == "switch-rate" {
                 p.context_switches
                     .into_value()
@@ -407,6 +428,7 @@ pub(super) fn append(
                 "idle-wakeups" => "Idle/s",
                 _ => title,
             };
+            let events = switches && page_ins && matches!(*id, "switch-rate" | "page-in-rate");
             let io_pair = has_messages
                 && matches!(
                     *id,
@@ -420,12 +442,14 @@ pub(super) fn append(
             let heading_text = |name: &str| -> View {
                 let text = Box::new(
                     label(f, f.tr(name), 11.5)
+                        .with_name(format!("property-{id}-caption"))
                         .with_tooltip(f.tr(title))
                         .with_color(ink.with_alpha(0.62)),
                 );
-                if pair || io_pair || (*id == "faults" && p.fault_detail.is_some()) {
+                if pair || io_pair || events || (*id == "faults" && p.fault_detail.is_some()) {
                     Box::new(
                         row()
+                            .with_fit_width(true)
                             .with_h_anchor(HAnchor::FIT)
                             .with_gap(4.)
                             .add(text)
@@ -442,6 +466,8 @@ pub(super) fn append(
                 "Page faults" => Some("Faults"),
                 "Private memory" => Some("Private"),
                 "Wakeups/sec" => Some("Wake/s"),
+                "Switches/sec" if events => Some("Ctx/s"),
+                "Page ins/sec" => Some("Pg in/s"),
                 _ => None,
             };
             let heading = row().with_gap(4.);
@@ -519,8 +545,9 @@ pub(super) fn append(
                 (Some(detail), "faults" | "fault-rate") => {
                     faults::cell(b, f, detail.kind, id, cell)
                 }
-                _ if pair => pair_toggle(b, f, id, cell, |b| &b.calls),
-                _ if io_pair => pair_toggle(b, f, id, cell, |b| &b.messages),
+                _ if events => property_toggle(b, f, id, cell, |b| &b.page_ins),
+                _ if pair => property_toggle(b, f, id, cell, |b| &b.calls),
+                _ if io_pair => property_toggle(b, f, id, cell, |b| &b.messages),
                 _ => cell,
             };
             // Keep both rows aligned, including recordings without CPU splits.
@@ -550,8 +577,8 @@ pub(super) fn append(
     body
 }
 
-/// Both cells change together, without changing the height of the drawer.
-fn pair_toggle(
+/// Fade related values together without changing the height of the drawer.
+fn property_toggle(
     b: &Rc<Browser>,
     f: &Fonts,
     id: &str,
@@ -559,6 +586,14 @@ fn pair_toggle(
     switch: fn(&Browser) -> &ranking::Switch,
 ) -> View {
     let (name, hint) = match id {
+        "switch-rate" | "page-in-rate" => (
+            "property-page-ins-toggle",
+            if id == "page-in-rate" {
+                "Show context switches per second"
+            } else {
+                "Show page ins per second"
+            },
+        ),
         "read" | "written" | "messages-sent" | "messages-received" => (
             if matches!(id, "read" | "messages-received") {
                 "property-read-toggle"

@@ -50,6 +50,7 @@ pub(super) fn selection() -> (&'static str, bool) {
         "properties",
         "calls",
         "messages",
+        "page-ins",
         "faults",
         "switches",
         "startup",

@@ -168,6 +168,11 @@ pub struct ProcessRow {
     /// Change in the cumulative fault count per elapsed second, captured before replay.
     #[serde(default, skip_serializing_if = "Reading::is_unavailable")]
     pub faults_per_sec: Reading<f64>,
+    /// Actual page-ins since launch, independent of copy-on-write faults.
+    #[serde(default, skip_serializing_if = "Reading::is_unavailable")]
+    pub page_ins: Reading<u64>,
+    #[serde(default, skip_serializing_if = "Reading::is_unavailable")]
+    pub page_ins_per_sec: Reading<f64>,
     /// Context switches across all threads since the process started.
     #[serde(default, skip_serializing_if = "Reading::is_unavailable")]
     pub context_switches: Reading<u64>,
@@ -224,6 +229,7 @@ impl ProcessRow {
         if let Some(detail) = &mut self.fault_detail {
             detail.per_sec = None;
         }
+        self.page_ins_per_sec = Reading::Unavailable;
         self.switches_per_sec = Reading::Unavailable;
         self.wakeups_per_sec = Reading::Unavailable;
         self.idle_wakeups_per_sec = Reading::Unavailable;
@@ -426,6 +432,7 @@ impl ProcessTable {
                     .and_then(|old| detail.total.checked_sub(old.total))
                     .map(|delta| delta as f64 / elapsed.as_secs_f64());
             }
+            row.page_ins_per_sec = rate(old.page_ins, row.page_ins);
             row.switches_per_sec = rate(old.context_switches, row.context_switches);
             row.wakeups_per_sec = rate(old.interrupt_wakeups, row.interrupt_wakeups);
             row.idle_wakeups_per_sec = rate(old.idle_wakeups, row.idle_wakeups);
@@ -494,6 +501,7 @@ mod tests {
     fn fault_rates_reject_counter_resets_missing_values_and_reused_pids() {
         let process = |pid, start, value| ProcessRow {
             page_faults: value,
+            page_ins: value,
             interrupt_wakeups: value,
             idle_wakeups: value,
             context_switches: value,
@@ -522,7 +530,12 @@ mod tests {
         assert!(current
             .iter()
             .all(|p| p.idle_wakeups_per_sec == p.faults_per_sec));
+        assert!(current
+            .iter()
+            .all(|p| p.page_ins_per_sec == p.faults_per_sec));
         let json = serde_json::to_value(&current).unwrap();
+        assert!(json["rows"][2].get("page_ins").is_none());
+        assert!(json["rows"][1].get("page_ins_per_sec").is_none());
         assert!(json["rows"][2].get("idle_wakeups").is_none());
         assert!(json["rows"][1].get("idle_wakeups_per_sec").is_none());
         assert!(json["rows"][1].get("switches_per_sec").is_none());

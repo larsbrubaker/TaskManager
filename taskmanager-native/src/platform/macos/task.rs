@@ -92,6 +92,7 @@ pub(crate) fn sample_task(row: &mut ProcessRow) -> Option<(u64, u64)> {
     row.messages_sent = u32::try_from(task.pti_messages_sent).ok().into();
     row.messages_received = u32::try_from(task.pti_messages_received).ok().into();
     row.context_switches = u64::try_from(task.pti_csw).ok().into();
+    row.page_ins = u64::try_from(task.pti_pageins).ok().into();
     row.page_faults = u64::try_from(task.pti_faults).ok().into();
     row.fault_detail = u64::try_from(task.pti_cow_faults)
         .ok()

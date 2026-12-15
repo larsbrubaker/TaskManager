@@ -15,6 +15,7 @@ pub(crate) struct Browse {
     pub sort: Cell<Option<(usize, bool)>>,
     pub fault_subset: Rc<Cell<bool>>,
     pub show_calls: Rc<Cell<bool>>,
+    pub show_page_ins: Rc<Cell<bool>>,
     pub show_messages: Rc<Cell<bool>>,
     pub process_mode: Cell<usize>,
     pub process_scroll: Rc<Cell<f64>>,

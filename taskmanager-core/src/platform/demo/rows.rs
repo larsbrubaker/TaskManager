@@ -233,6 +233,12 @@ pub fn sample_rows(
                     )
                 }),
                 faults_per_sec: Reading::Unavailable,
+                // Simulate a stable fraction of faults that require a page-in.
+                page_ins: reading(
+                    open,
+                    p.page_faults as u64 / (35 + u64::from(p.key.pid.0 % 97)),
+                ),
+                page_ins_per_sec: Reading::Unavailable,
                 context_switches: reading(open, p.switches as u64),
                 switches_per_sec: Reading::Unavailable,
                 interrupt_wakeups: reading(open, p.wakeups as u64),

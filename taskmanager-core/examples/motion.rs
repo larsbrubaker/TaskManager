@@ -43,7 +43,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let faults = scene == "faults";
     let switches = scene == "switches";
     let messages = scene == "messages";
-    let calls = messages || scene == "calls";
+    let page_ins = scene == "page-ins";
+    let calls = page_ins || messages || scene == "calls";
     let properties = scene == "properties" || calls;
     let row_selection = matches!(scene, "startup-selection" | "service-selection");
     let startup_filters = matches!(scene, "startup-filters" | "packaged");
@@ -552,6 +553,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 navigation::ranking_button(wakeups, tick)
             } else if switches {
                 "rank-context-toggle"
+            } else if page_ins && tick > 0 {
+                "property-page-ins-toggle"
             } else if messages && tick > 0 {
                 ["property-write-toggle", "property-read-toggle"][tick % 2]
             } else if calls && tick > 0 {
