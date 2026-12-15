@@ -223,13 +223,25 @@ fn check_meter_and_close(app: &mut App, window: &Arc<Window>, state: &AppState) 
         }
         save("Meters", &strip, 7 * 64, 128);
     }
+    // Scrolled-out card borders once crossed the stationary Settings title.
+    // Compare the whole header on this host, including intermediate frames.
+    const HEADER_BYTES: usize = 54 * 1100 * 4;
+    let before = frame(app).pixels_flipped();
     click(app, "jump-window");
-    clock::advance(Duration::from_millis(450));
-    frame(app);
+    for step in 1..=27 {
+        clock::advance(Duration::from_secs_f64(1. / 60.));
+        let pixels = frame(app).pixels_flipped();
+        assert!(
+            pixels[..HEADER_BYTES] == before[..HEADER_BYTES],
+            "Settings header changed during Window navigation at frame {step}"
+        );
+    }
     click(app, "pref-hide");
     assert!(state.settings().hide_on_close);
     clock::advance(Duration::from_millis(450));
-    save("Window", &frame(app).pixels_flipped(), 1100, 700);
+    let after = frame(app).pixels_flipped();
+    assert!(after[..HEADER_BYTES] == before[..HEADER_BYTES]);
+    save("Window", &after, 1100, 700);
     click(app, "pref-quit");
     #[cfg(windows)]
     assert!(desktop.sync(state));
