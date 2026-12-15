@@ -49,7 +49,8 @@ if (!$fixture) {
     foreach ($base in [Microsoft.Win32.Registry]::CurrentUser,[Microsoft.Win32.Registry]::LocalMachine) {
         foreach ($prefix in 'Software','Software\WOW6432Node') {
             if ($base.Name -eq 'HKEY_CURRENT_USER' -and $prefix -ne 'Software') { continue }
-            foreach ($leaf in 'Run','RunOnce') {
+            foreach ($leaf in 'Run','RunOnce','Policies\Explorer\Run') {
+                if ($leaf -eq 'Policies\Explorer\Run' -and $prefix -ne 'Software') { continue }
                 $key = $base.OpenSubKey("$prefix\Microsoft\Windows\CurrentVersion\$leaf", $false)
                 if (!$key) { continue }
                 try {

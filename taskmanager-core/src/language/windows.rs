@@ -19,6 +19,8 @@ pub(super) fn spanish(original: &str) -> &str {
         "Count unknown. This source could not be read completely." => "Cantidad desconocida. No se pudo leer todo el origen.",
         "Only readable entries are counted. There may be more." => "Solo se cuentan las entradas que se pudieron leer. Puede haber más.",
         "Logon tasks unavailable. Some packaged startup entries could not be read." => "Tareas de inicio no disponibles. No se pudieron leer algunas entradas de inicio de paquetes.",
+        "Policy" => "Directiva",
+        "Windows policy lists this program for sign-in." => "Una directiva de Windows incluye este programa en el inicio de sesión.",
         "Run once" => "Una vez",
         "Registered to run once at sign-in." => "Configurado para ejecutarse una vez al iniciar sesión.",
         "Registry" => "Registro",

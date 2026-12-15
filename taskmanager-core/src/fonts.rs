@@ -103,8 +103,10 @@ pub mod fa {
     pub const FOLDER_OPEN: char = '\u{f07c}';
     pub const STOP: char = '\u{f04d}';
     pub const TIMES_CIRCLE: char = '\u{f057}';
+    pub const SHIELD: char = '\u{f132}';
     pub const EXCHANGE: char = '\u{f0ec}';
-    pub const ALL: [char; 44] = [
+    pub const ALL: [char; 45] = [
+        SHIELD,
         EXCHANGE,
         FILES_O,
         FOLDER_OPEN,

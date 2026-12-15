@@ -40,13 +40,28 @@ pub(super) fn account(report: &Report, i: usize, language: Language) -> &str {
 pub(super) fn has_state(report: &Report, i: usize) -> bool {
     report.startup_sources.is_none() || source(report, i) == Some(StartupSource::LogonTask)
 }
-fn run_once(report: &Report, i: usize) -> bool {
-    source(report, i) == Some(StartupSource::Registry)
-        && report.rows[i][3]
-            .trim()
-            .rsplit('\\')
-            .next()
-            .is_some_and(|key| key.eq_ignore_ascii_case("RunOnce"))
+#[derive(Clone, Copy)]
+enum Registration {
+    Once,
+    Policy,
+}
+
+fn registration(report: &Report, i: usize) -> Option<Registration> {
+    if source(report, i) != Some(StartupSource::Registry) {
+        return None;
+    }
+    let path = report.rows[i][3].trim();
+    let ends_with = |suffix: &str| {
+        path.get(path.len().saturating_sub(suffix.len())..)
+            .is_some_and(|end| end.eq_ignore_ascii_case(suffix))
+    };
+    if ends_with(r"\RunOnce") {
+        Some(Registration::Once)
+    } else if ends_with(r"\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run") {
+        Some(Registration::Policy)
+    } else {
+        None
+    }
 }
 
 pub(super) fn search(report: &Report, i: usize, language: Language, query: &str) -> bool {
@@ -55,8 +70,10 @@ pub(super) fn search(report: &Report, i: usize, language: Language, query: &str)
 }
 
 pub(super) fn status(report: &Report, i: usize) -> &'static str {
-    if run_once(report, i) {
-        return "Run once";
+    match registration(report, i) {
+        Some(Registration::Once) => return "Run once",
+        Some(Registration::Policy) => return "Policy",
+        None => {}
     }
     if !has_state(report, i) {
         return source(report, i).map_or("Unavailable", StartupSource::label);
@@ -138,12 +155,12 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
     let package = d
         .selected
         .is_some_and(|i| source(&d.report, i) == Some(StartupSource::PackagedApp));
-    let once = d.selected.is_some_and(|i| run_once(&d.report, i));
+    let kind = d.selected.and_then(|i| registration(&d.report, i));
     let note = f.tr(if reviewing_task {
         "Changes future sign-in for this account. Running apps stay open."
     } else {
         host::notice(b).unwrap_or(
-            if (package || once)
+            if (package || kind.is_some())
                 && !d.stale
                 && !b.state.replaying()
                 && b.pending.borrow().is_none()
@@ -153,10 +170,10 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
                         | "Manage logon tasks here and other entries in Windows Settings."
                 )
             {
-                if once {
-                    "Registered to run once at sign-in."
-                } else {
-                    "Startup declared by this app. Check its status in Windows Settings."
+                match kind {
+                    Some(Registration::Once) => "Registered to run once at sign-in.",
+                    Some(Registration::Policy) => "Windows policy lists this program for sign-in.",
+                    None => "Startup declared by this app. Check its status in Windows Settings.",
                 }
             } else {
                 &d.report.note
@@ -257,8 +274,11 @@ pub(super) fn paint(
     if !has_state(&d.report, i) {
         use crate::fonts::fa;
         let (glyph, channel) = match source(&d.report, i) {
-            Some(StartupSource::Registry) if run_once(&d.report, i) => (fa::CLOCK_O, Channel::Cpu),
-            Some(StartupSource::Registry) => (fa::CUBES, Channel::Cpu),
+            Some(StartupSource::Registry) => match registration(&d.report, i) {
+                Some(Registration::Once) => (fa::CLOCK_O, Channel::Cpu),
+                Some(Registration::Policy) => (fa::SHIELD, Channel::Gpu),
+                None => (fa::CUBES, Channel::Cpu),
+            },
             Some(StartupSource::PackagedApp) => (fa::CUBE, Channel::Thermals),
             Some(StartupSource::Folder) => (fa::FOLDER_OPEN, Channel::Energy),
             _ => (fa::FILES_O, Channel::Memory),

@@ -208,7 +208,9 @@ foreach ($path in 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run',
                   'HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run',
                   'HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce',
                   'HKLM\Software\Microsoft\Windows\CurrentVersion\RunOnce',
-                  'HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\RunOnce') {
+                  'HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\RunOnce',
+                  'HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run',
+                  'HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run') {
     $base = if ($path.StartsWith('HKCU')) { [Microsoft.Win32.Registry]::CurrentUser } else { [Microsoft.Win32.Registry]::LocalMachine }
     $referenceKey = $base.OpenSubKey($path.Substring(5), $false)
     if (!$referenceKey) { continue }
@@ -259,10 +261,10 @@ foreach ($path in 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run',
         .collect::<Vec<_>>();
     actual.sort_unstable();
     values.sort_unstable();
-    assert!(actual == values, "Run and RunOnce entries differ");
+    assert!(actual == values, "Run, RunOnce and policy entries differ");
     assert_eq!(report.startup_incomplete(StartupSource::Registry), failed);
     eprintln!(
-        "Windows Registry fallback matched {} Run and RunOnce entries",
+        "Windows Registry fallback matched {} Run, RunOnce and policy entries",
         actual.len()
     );
     assert_eq!(report.startup_incomplete(StartupSource::Folder), failed);
@@ -296,6 +298,7 @@ function Get-CimInstance {
     throw 'Interrupted'
 }
 function Get-Item($LiteralPath) {
+    if ($LiteralPath -like '*\Policies\Explorer\Run') { return }
     if ($LiteralPath -like '*RunOnce') { return }
     if ($LiteralPath -like 'HKLM:*' -and $LiteralPath -notlike '*WOW6432Node*') { throw 'Denied' }
     $key = [pscustomobject]@{Machine=($LiteralPath -like 'HKLM:*')}
@@ -360,6 +363,7 @@ function Get-CimInstance {
     [pscustomobject]@{Name='SYNC';User='Morgan';Command='From provider';Location='HKEY_USERS\S-1-5-21-123\Software\Microsoft\Windows\CurrentVersion\RunOnce'}
 }
 function Get-Item($LiteralPath) {
+    if ($LiteralPath -like '*\Policies\Explorer\Run') { return }
     if ($LiteralPath -like '*WOW6432Node*RunOnce') { throw 'Access denied' }
     $key = [pscustomobject]@{}
     $key | Add-Member ScriptMethod GetValueNames { 'Sync' }
@@ -464,4 +468,74 @@ function Get-AppxPackage {}
     assert_eq!(partial.rows[1][3], "Startup");
     assert_eq!(partial.incomplete_startup_sources, [StartupSource::Folder]);
     assert_eq!(partial.note, DESKTOP_PARTIAL);
+}
+
+#[test]
+fn policy_startup_preserves_scope_and_deduplicates_provider_aliases() {
+    let Some(exe) = super::super::test_shell() else {
+        return;
+    };
+    let mocks = r#"
+function Get-CimInstance {
+    [pscustomobject]@{Name='1';User='Morgan';Command='Provided';Location='HKEY_USERS\S-1-5-21-123\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run'}
+}
+function Get-Item($LiteralPath) {
+    if ($LiteralPath -notlike '*\Policies\Explorer\Run') { return }
+    if ($LiteralPath -like '*WOW6432Node*') { throw 'Unexpected duplicate view' }
+    $key = [pscustomobject]@{User=($LiteralPath -like 'HKCU:*')}
+    $key | Add-Member ScriptMethod GetValueNames {
+        if ($this.User) { return @('1','2') }
+        return @('1')
+    }
+    $key | Add-Member ScriptMethod GetValue {
+        param($name,$fallback,$options)
+        if ($options -ne 'DoNotExpandEnvironmentNames') { throw 'Expected raw command' }
+        if ($this.User) {return '%LOCALAPPDATA%\Notes.exe'}
+        return 'Calendar.exe'
+    }
+    $key
+}
+function Get-ChildItem {}
+function Get-StartApps {}
+function Get-AppxPackage {}
+"#;
+    let script = format!(
+        "{}\n{mocks}\n{}",
+        super::super::PRELUDE,
+        include_str!("../packaged.ps1").replace(
+            "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
+            "'S-1-5-21-123'"
+        )
+    );
+    for denied in [false, true] {
+        let code = if denied {
+            script.replace("return 'Calendar.exe'", "throw 'Denied'")
+        } else {
+            script.clone()
+        };
+        let output = std::process::Command::new(&exe)
+            .args(["-NoProfile", "-NonInteractive", "-Command", &code])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let r = parse(&String::from_utf8(output.stdout).unwrap()).unwrap();
+        assert_eq!(r.rows.len(), if denied { 2 } else { 3 });
+        assert_eq!(r.rows[0][2], "Provided");
+        assert_eq!(r.rows[1][2], r"%LOCALAPPDATA%\Notes.exe");
+        assert!(r.rows[1][3].starts_with("HKCU\\"));
+        if !denied {
+            assert_eq!(r.rows[2][2], "Calendar.exe");
+            assert!(r.rows[2][3].starts_with("HKLM\\"));
+        }
+        assert!(r.startup.is_empty());
+        assert_eq!(r.startup_incomplete(StartupSource::Registry), denied);
+        assert_eq!(
+            r.startup_sources.unwrap(),
+            vec![StartupSource::Registry; r.rows.len()]
+        );
+    }
 }

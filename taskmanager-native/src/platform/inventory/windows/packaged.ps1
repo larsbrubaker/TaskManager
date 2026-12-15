@@ -23,9 +23,10 @@ try {
 $registryPartial = $false
 $sid = $null
 try { $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value } catch {}
-foreach ($kind in 'Run','RunOnce') {
+foreach ($kind in 'Run','RunOnce','Policies\Explorer\Run') {
     $run = "Microsoft\Windows\CurrentVersion\$kind"
     foreach ($root in 'HKCU\Software','HKLM\Software','HKLM\Software\WOW6432Node') {
+        if ($kind -eq 'Policies\Explorer\Run' -and $root -like '*WOW6432Node') { continue }
         $location = "$root\$run"
         $personal = $root -like 'HKCU\*'
         $user = if ($personal) { [Environment]::UserName } else { '' }
