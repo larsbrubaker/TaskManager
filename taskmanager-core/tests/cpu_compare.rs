@@ -157,6 +157,11 @@ fn cpu_model_and_compressed_age_fit_the_compact_panel() {
 fn cpu_and_preview_markers_reverse_without_resetting_on_rebuild() {
     ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
     let _clock = clock::scoped_virtual(None);
+    check_sliding_tabs(taskmanager_core::ThemeChoice::Light);
+    check_sliding_tabs(taskmanager_core::ThemeChoice::Dark);
+}
+
+fn check_sliding_tabs(theme: taskmanager_core::ThemeChoice) {
     for (page, marker, first, last) in [
         (
             taskmanager_core::Page::Performance,
@@ -173,6 +178,7 @@ fn cpu_and_preview_markers_reverse_without_resetting_on_rebuild() {
     ] {
         let state = AppState::new();
         state.start_demo();
+        state.set_theme(theme);
         state.set_page(page);
         let mut h = Harness::with_state(state);
         h.size = Size::new(1100., 700.);
@@ -186,7 +192,34 @@ fn cpu_and_preview_markers_reverse_without_resetting_on_rebuild() {
             let r = h.rect(id);
             r.x + r.width / 2.
         };
+        // Sample inside the top padding above the label, clear of the
+        // underline. Selection colour must follow the marker during motion.
+        let highlight = |h: &mut Harness, phase: &str| {
+            let mut fb = agg_gui::Framebuffer::new(1100, 700);
+            h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+            let pixels = fb.pixels_flipped();
+            if let Some(dir) = std::env::var_os("TASKMANAGER_TAB_PREVIEW") {
+                std::fs::create_dir_all(&dir).unwrap();
+                let path =
+                    std::path::Path::new(&dir).join(format!("{theme:?}-{marker}-{phase}.png"));
+                std::fs::write(
+                    path,
+                    agg_gui::screenshot::encode_png_rgba(&pixels, 1100, 700).unwrap(),
+                )
+                .unwrap();
+            }
+            let tab = h.rect(first);
+            let x = center(h, marker) as usize;
+            let y = (700. - tab.y - tab.height + 2.) as usize;
+            let i = 4 * (y * 1100 + x);
+            pixels[i..i + 3].to_vec()
+        };
         let start = center(&h, marker);
+        let selected = highlight(&mut h, "start");
+        assert!(
+            selected[2] > selected[0].saturating_add(12),
+            "missing blue tint on {marker}"
+        );
         assert!((start - center(&h, first)).abs() < 1.);
         h.click(last);
         assert!((center(&h, marker) - start).abs() < 1.);
@@ -194,8 +227,23 @@ fn cpu_and_preview_markers_reverse_without_resetting_on_rebuild() {
         h.frame();
         let halfway = center(&h, marker);
         assert!(halfway > start && halfway < center(&h, last));
+        let progress = (halfway - start) / (center(&h, last) - start);
+        let expected = h.rect(first).width + progress * (h.rect(last).width - h.rect(first).width);
+        assert!(
+            (h.rect(marker).width + 10. - expected).abs() < 0.1,
+            "{marker} changed width to fit an intervening label"
+        );
+        h.app.on_mouse_move(0., 0.);
+        h.frame();
+        assert_eq!(
+            highlight(&mut h, "moving"),
+            selected,
+            "{marker} fill lagged behind the line"
+        );
+        let moving_width = h.rect(marker).width;
         h.click(first);
         assert!((center(&h, marker) - halfway).abs() < 1.);
+        assert!((h.rect(marker).width - moving_width).abs() < 0.1);
         clock::advance(Duration::from_millis(260));
         h.frame();
         assert!((center(&h, marker) - start).abs() < 1.);

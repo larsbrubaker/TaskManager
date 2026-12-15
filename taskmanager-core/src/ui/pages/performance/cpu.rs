@@ -51,7 +51,7 @@ pub(super) fn controls(
     selection: Rc<Cell<Mode>>,
     classes: bool,
     numa: bool,
-    tabs: Rc<std::cell::RefCell<navigation::Slide>>,
+    tabs: Rc<std::cell::RefCell<navigation::TabSlide>>,
     motion: crate::settings::Motion,
 ) -> View {
     let mut group = agg_gui::FlexRow::new().with_gap(3.);
@@ -73,9 +73,8 @@ pub(super) fn controls(
         group = group.add(Box::new(
             agg_gui::Button::new(fonts.tr(name), fonts.ui.clone())
                 .with_font_size(12.)
-                .with_subtle()
-                .with_outlined()
-                .with_active_fn(move || selected)
+                .with_ghost()
+                .with_active_fn(|| false)
                 .with_name(id)
                 .on_click(move || {
                     click.set(if selected { Mode::Overall } else { mode });
@@ -141,7 +140,7 @@ const PLOT_GAP: f64 = 10.;
 // Samples can replace the plots without remounting the scroll view.
 #[derive(Default)]
 pub(super) struct Views {
-    pub tabs: Rc<std::cell::RefCell<navigation::Slide>>,
+    pub tabs: Rc<std::cell::RefCell<navigation::TabSlide>>,
     shown: Cell<Option<Mode>>,
     fade: Rc<std::cell::RefCell<Option<Transition>>>,
 }

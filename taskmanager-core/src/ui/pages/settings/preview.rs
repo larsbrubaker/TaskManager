@@ -64,7 +64,7 @@ fn available(state: &AppState, inventory: &picker::Inventory) -> [bool; CHOICES.
 #[derive(Clone, Default)]
 pub(super) struct Preview(Rc<RefCell<Mix>>);
 struct Mix {
-    tabs: Rc<RefCell<nav::Slide>>,
+    tabs: Rc<RefCell<nav::TabSlide>>,
     selected: Plot,
     shown: Plot,
     compact: bool,
@@ -198,8 +198,7 @@ impl Preview {
                             if !choices[plot as usize] {
                                 continue;
                             }
-                            let (active, click, s) =
-                                (preview.clone(), preview.clone(), state.clone());
+                            let (click, s) = (preview.clone(), state.clone());
                             if preview.0.borrow().selected == plot {
                                 index = tabs.children().len();
                             }
@@ -214,9 +213,8 @@ impl Preview {
                             };
                             tabs = tabs.add(Box::new(
                                 button
-                                    .with_subtle()
-                                    .with_outlined()
-                                    .with_active_fn(move || active.0.borrow().selected == plot)
+                                    .with_ghost()
+                                    .with_active_fn(|| false)
                                     .with_name(id)
                                     .on_click(move || {
                                         click.0.borrow_mut().choose(plot, s.settings().motion);

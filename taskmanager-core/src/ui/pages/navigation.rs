@@ -345,12 +345,47 @@ impl Widget for Viewport {
     }
 }
 
-/// Animated underline for a group of unequal-width stock buttons. The row
-/// owns hit testing and keyboard focus. Only the underline moves.
+// Store the visible left edge and width as fractions of the row so a
+// resize during a jump cannot send the selection outside the tab strip.
+#[derive(Default)]
+pub(super) struct TabSlide {
+    goal: Option<usize>,
+    origin: [f64; 2],
+    current: [f64; 2],
+    animation: Option<Transition>,
+}
+
+impl TabSlide {
+    fn track(&mut self, goal: usize, mode: Motion, row_width: f64, tab: Rect) -> [f64; 2] {
+        if row_width <= 0. {
+            return [0.; 2];
+        }
+        if mode == Motion::Off || self.goal.is_none() {
+            self.animation = None;
+        } else if self.goal != Some(goal) {
+            self.origin = self.current;
+            self.animation = Some(Transition::navigation(0., 1., mode));
+        }
+        self.goal = Some(goal);
+        let progress = self.animation.as_mut().map_or(1., Transition::tick);
+        if progress >= 1. {
+            self.animation = None;
+        }
+        // Interpolate directly between endpoints. Stepping through tab
+        // indices makes the highlight swell and shrink over long labels.
+        let target = [tab.x / row_width, tab.width / row_width];
+        self.current =
+            std::array::from_fn(|i| self.origin[i] + (target[i] - self.origin[i]) * progress);
+        self.current.map(|v| v * row_width)
+    }
+}
+
+/// A single sliding selection behind unequal-width ghost buttons. The row
+/// keeps ownership of pointer and keyboard input throughout the transition.
 pub(super) fn tabs(
     row: FlexRow,
     active: usize,
-    slide: Rc<RefCell<Slide>>,
+    slide: Rc<RefCell<TabSlide>>,
     mode: Motion,
     id: &str,
 ) -> View {
@@ -370,7 +405,7 @@ pub(super) fn tabs(
 struct Tabs {
     children: Vec<View>,
     active: usize,
-    slide: Rc<RefCell<Slide>>,
+    slide: Rc<RefCell<TabSlide>>,
     mode: Motion,
     bounds: Rect,
 }
@@ -402,24 +437,34 @@ impl Widget for Tabs {
         };
         let size = row.layout(available);
         row.set_bounds(Rect::new(0., 4., size.width, size.height));
-        let buttons = row.children();
-        if !buttons.is_empty() {
-            let pos = self
-                .slide
-                .borrow_mut()
-                .track(self.active, self.mode, None)
-                .clamp(0., (buttons.len() - 1) as f64);
-            let a = buttons[pos.floor() as usize].bounds();
-            let b = buttons[pos.ceil() as usize].bounds();
-            let x = a.x + (b.x - a.x) * pos.fract();
-            let width = a.width + (b.width - a.width) * pos.fract();
+        if let Some(button) = row.children().get(self.active) {
+            let [x, width] =
+                self.slide
+                    .borrow_mut()
+                    .track(self.active, self.mode, size.width, button.bounds());
             let w = (width - 10.).max(0.);
             marker.layout(Size::new(w, 2.));
             marker.set_bounds(Rect::new(x + 5., 0., w, 2.));
         }
         Size::new(size.width, size.height + 4.)
     }
-    fn paint(&mut self, _: &mut dyn DrawCtx) {}
+    fn paint(&mut self, ctx: &mut dyn DrawCtx) {
+        let [row, marker] = self.children.as_slice() else {
+            return;
+        };
+        let line = marker.bounds();
+        if line.width <= 0. {
+            return;
+        }
+        // Match the Settings section navigator. Derive the tint from the
+        // laid-out underline so a reversal cannot put them on different tabs.
+        let accent = ctx.visuals().accent;
+        let track = row.bounds();
+        ctx.begin_path();
+        ctx.rounded_rect(line.x - 5., track.y, line.width + 10., track.height, 6.);
+        ctx.set_fill_color(accent.with_alpha(0.16));
+        ctx.fill();
+    }
     fn next_draw_deadline(&self) -> Option<web_time::Instant> {
         crate::ui::instruments::transition::earliest_frame(
             self.slide
