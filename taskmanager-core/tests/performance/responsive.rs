@@ -249,6 +249,17 @@ fn network_packet_pairs_stay_together_and_leave_room_for_both_plots() {
     }
 }
 
+// The software harness uses per-label buffers. Their allocation records
+// whether the paint traversal actually reached a label after layout.
+fn painted(h: &mut Harness, id: &str) -> bool {
+    agg_gui::widget::find_widget_by_id_mut(h.app.root_mut(), id)
+        .unwrap()
+        .backbuffer_cache_mut()
+        .unwrap()
+        .pixels
+        .is_some()
+}
+
 #[test]
 fn stats_wait_for_viewport_then_paint_on_scroll_without_a_sample() {
     ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
@@ -262,22 +273,63 @@ fn stats_wait_for_viewport_then_paint_on_scroll_without_a_sample() {
     clock::advance(Duration::from_millis(500));
     h.frame();
     let id = "stat-Virtualization";
-    let painted = |h: &mut Harness| {
-        agg_gui::widget::find_widget_by_id_mut(h.app.root_mut(), id)
-            .unwrap()
-            .backbuffer_cache_mut()
-            .unwrap()
-            .pixels
-            .is_some()
-    };
     let r = h.rect(id);
     assert!(r.y + r.height < 0., "{r:?}");
-    assert!(!painted(&mut h), "hidden value was rasterized");
+    assert!(!painted(&mut h, id), "hidden value was rasterized");
     h.app.on_mouse_wheel(640., 400., -2400.);
     clock::advance(Duration::from_millis(500));
     h.frame();
     let r = h.rect(id);
     assert!(r.y > 36. && r.y + r.height < 546., "{r:?}");
-    assert!(painted(&mut h));
+    assert!(painted(&mut h, id));
     assert_eq!(h.label_text(id), "Supported");
+}
+
+#[test]
+fn large_cpu_grid_defers_hidden_titles_and_scrolls_to_the_latest_sample() {
+    use std::sync::Arc;
+    use taskmanager_core::{telemetry::CoreSample, MachineInfo, Reading, Snapshot};
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    for page in [Page::Performance, Page::Processor] {
+        let state = AppState::new();
+        let mut machine = MachineInfo::default();
+        machine.cpu.logical_cores = 128;
+        state.start_native(Arc::new(machine));
+        let sample = |generation, usage| {
+            let mut data = Snapshot::new(clock::now());
+            data.generation = generation;
+            data.cpu.total_pct = Reading::Value(usage);
+            data.cpu.per_cpu = vec![
+                CoreSample {
+                    util_pct: Reading::Value(usage),
+                    kernel_pct: Reading::Value(2.),
+                };
+                128
+            ];
+            state.ingest(Arc::new(data));
+        };
+        sample(1, 15.);
+        state.set_page(page);
+        let mut h = Harness::with_state(state.clone());
+        if page == Page::Performance {
+            h.click("cpu-mode");
+        }
+        clock::advance(Duration::from_secs(1));
+        sample(2, 42.);
+        h.frame();
+        assert!(painted(&mut h, "core-0"));
+        assert!(h.rect("core-127").y < 0.);
+        assert!(!painted(&mut h, "core-127"), "{page:?}");
+        h.app.on_mouse_wheel(760., 340., -12000.);
+        clock::advance(Duration::from_millis(500));
+        h.frame();
+        let r = h.rect("core-127");
+        assert!(
+            r.y > 32. && r.y + r.height < h.size.height - 54.,
+            "{page:?} {r:?}"
+        );
+        assert!(painted(&mut h, "core-127"));
+        assert!(h.label_text("core-127").contains("42.0%"));
+    }
 }

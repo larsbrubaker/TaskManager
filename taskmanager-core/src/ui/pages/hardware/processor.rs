@@ -395,14 +395,14 @@ impl Panel<'_> {
                     .with_trace(Channel::Kernel, kernel, 100.);
                 let cell = column()
                     .with_gap(2.)
-                    .add(Box::new(
+                    .add(when_visible(Box::new(
                         readout(self.f, self.style, &text, 12.)
                             .with_color(visuals(true).text_color)
                             .with_name(format!("core-{i}"))
                             .with_h_anchor(HAnchor::STRETCH)
                             .with_tooltip(&text)
                             .with_ellipsis_if_clipped(true),
-                    ))
+                    )))
                     .add_flex(Box::new(graph), 1.);
                 cells = cells.add_flex(Box::new(cell), 1.);
             }

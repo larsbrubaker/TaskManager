@@ -10,6 +10,8 @@ mod pressure;
 pub mod processes;
 mod ranking;
 pub mod summary;
+mod visibility;
+use visibility::when_visible;
 
 use crate::{
     format::format_percent,

@@ -409,7 +409,7 @@ fn logical(
             );
             let core = column()
                 .with_gap(2.)
-                .add(title)
+                .add(when_visible(title))
                 .add_flex(Box::new(graph), 1.);
             group = group.add_flex(Box::new(core), 1.);
         }

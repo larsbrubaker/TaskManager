@@ -169,6 +169,71 @@ fn drawer(
     Ok(())
 }
 
+// A repeatable high-core-count workload, independent of the host topology.
+// Time sample rebuilds separately from the following six animation frames.
+// Each new sample changes the readouts while the viewport stays fixed.
+fn many_cores(fonts: &taskmanager_core::Fonts, target: &mut HeadlessFrame) -> Result<()> {
+    use std::sync::Arc;
+    use taskmanager_core::{telemetry::CoreSample, MachineInfo, Reading, Snapshot};
+    const COUNT: usize = 128;
+    let state = AppState::new();
+    let mut machine = MachineInfo::default();
+    machine.cpu.logical_cores = COUNT;
+    machine.cpu.brand = Reading::Value("128 CPU benchmark".into());
+    state.start_native(Arc::new(machine));
+    let sample = |generation: u64| {
+        clock::advance(Duration::from_secs(1));
+        let mut data = Snapshot::new(clock::now());
+        data.generation = generation;
+        data.cpu.per_cpu = (0..COUNT)
+            .map(|index| {
+                let usage = ((generation * 17 + index as u64 * 31) % 997) as f32 / 10.;
+                CoreSample {
+                    util_pct: Reading::Value(usage),
+                    kernel_pct: Reading::Value(usage * 0.2),
+                }
+            })
+            .collect();
+        let sum = data
+            .cpu
+            .per_cpu
+            .iter()
+            .filter_map(|c| c.util_pct.value())
+            .sum::<f32>();
+        data.cpu.total_pct = Reading::Value(sum / COUNT as f32);
+        data.cpu.kernel_pct = data.cpu.total_pct.map(|v| v * 0.2);
+        state.ingest(Arc::new(data));
+    };
+    for generation in 1..=60 {
+        sample(generation);
+    }
+    state.set_page(Page::Performance);
+    let mut app = build_app(&state, fonts);
+    draw(&mut app, &state, target)?;
+    press(&mut app, "cpu-mode")?;
+    for (page, start) in [(Page::Performance, 61), (Page::Processor, 81)] {
+        if page == Page::Processor {
+            navigate(&mut app, &state, page)?;
+        }
+        let mut samples = Vec::new();
+        let mut slides = Vec::new();
+        for generation in start..start + 20 {
+            sample(generation);
+            samples.push(draw(&mut app, &state, target)?);
+            for _ in 0..6 {
+                clock::advance(Duration::from_nanos(16_666_667));
+                slides.push(draw(&mut app, &state, target)?);
+            }
+        }
+        let last = find_widget_screen_rect(app.root(), "core-127").ok_or("missing last CPU")?;
+        assert!(last.y < 0.);
+        target.read_rgba()?;
+        report(page.id(), &mut samples);
+        report("intervening frames", &mut slides);
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     ui_thread::mark_current_thread_as_ui_thread();
     let _clock = clock::scoped_virtual(None);
@@ -186,6 +251,9 @@ fn main() -> Result<()> {
     let (width, height) = (WIDTH * scale, HEIGHT * scale);
     let mut target = HeadlessFrame::new(gpu, width, height);
     let fonts = install_theme_and_fonts(scale.into())?.with_shared_text_cache();
+    if std::env::args().any(|arg| arg == "--many-cores") {
+        return many_cores(&fonts, &mut target);
+    }
     let stride = width as usize * 4;
     let scale = scale as usize;
     let suffix = if scale == 2 { "-2x" } else { "" };

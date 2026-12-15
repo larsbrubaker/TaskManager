@@ -1,51 +1,5 @@
 //! Lay out device readings and keep related CPU policies together.
 use super::*;
-use agg_gui::{DrawCtx, Event, EventResult, Rect, Size};
-
-// These cards contain only static labels and a background. Keep them laid
-// out for scrolling, but defer text rasterization until a card is visible.
-// Live GPU allocation meters have their own paint clock and stay outside.
-struct StatCard {
-    bounds: Rect,
-    children: Vec<View>,
-}
-
-impl Widget for StatCard {
-    fn type_name(&self) -> &'static str {
-        "StatCard"
-    }
-    fn bounds(&self) -> Rect {
-        self.bounds
-    }
-    fn set_bounds(&mut self, bounds: Rect) {
-        self.bounds = bounds;
-    }
-    fn h_anchor(&self) -> HAnchor {
-        HAnchor::STRETCH
-    }
-    fn v_anchor(&self) -> VAnchor {
-        VAnchor::STRETCH
-    }
-    fn children(&self) -> &[View] {
-        &self.children
-    }
-    fn children_mut(&mut self) -> &mut Vec<View> {
-        &mut self.children
-    }
-    fn layout(&mut self, size: Size) -> Size {
-        let measured = self.children[0].layout(size);
-        self.children[0].set_bounds(Rect::new(0., 0., measured.width, measured.height));
-        measured
-    }
-    fn skip_paint_when_clipped_out(&self) -> bool {
-        true
-    }
-    fn paint(&mut self, _: &mut dyn DrawCtx) {}
-    fn on_event(&mut self, _: &Event) -> EventResult {
-        EventResult::Ignored
-    }
-}
-
 /// Give long addresses and cumulative request counts their own rows.
 /// Chart sizing and layout must agree on the number of rows.
 pub(super) fn rows<'a>(
@@ -162,10 +116,7 @@ pub(super) fn grid(
             .with_h_anchor(HAnchor::STRETCH)
             .with_v_anchor(VAnchor::STRETCH)
             .add(Box::new(pair));
-        StatCard {
-            bounds: Rect::default(),
-            children: vec![Box::new(panel)],
-        }
+        when_visible(Box::new(panel))
     };
     if d.id == Id::MemoryUsed {
         // Memory cards share a wrapping row so usage, totals and hardware
@@ -183,7 +134,7 @@ pub(super) fn grid(
                     .with_margin(agg_gui::Insets::all(3.5))
                     .with_h_anchor(HAnchor::STRETCH)
                     .with_height(63.)
-                    .with_child(Box::new(make_cell(name, value, 15., false))),
+                    .with_child(make_cell(name, value, 15., false)),
             ));
         }
         return Box::new(body.add(Box::new(memory)));
@@ -206,7 +157,7 @@ pub(super) fn grid(
             }
             let size = if has_policy { 12.5 } else { 15. };
             group.push(
-                Box::new(make_cell(name, value, size, has_policy && i >= extra.len())),
+                make_cell(name, value, size, has_policy && i >= extra.len()),
                 match *name {
                     "NUMA nodes" if has_policy && stats.len() == 4 => 0.64,
                     "Hardware address" => 1.35,
