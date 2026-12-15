@@ -1,14 +1,44 @@
 # A failed CIM enumeration can still have streamed valid registrations.
 # Don't mix raw files with CIM entries from the same Startup folder.
 $seenFolders = @{}
+$seenValues = @{}
 try {
     Get-CimInstance Win32_StartupCommand | ForEach-Object {
         WriteRow $_.Name $_.User $_.Command $_.Location
+        if ($_.Location -like '*\Run') {
+            $location = $_.Location -replace '^HKEY_CURRENT_USER\\','HKCU\' -replace '^HKEY_LOCAL_MACHINE\\','HKLM\' -replace '^HKEY_USERS\\','HKU\'
+            $seenValues[$location + [char]0 + $_.Name] = $true
+        }
         if ($_.Location -in 'Startup','User Startup') { $seenFolders['Startup'] = $true }
         if ($_.Location -eq 'Common Startup') { $seenFolders['CommonStartup'] = $true }
     }
 } catch {
     'TM-DESKTOP-PARTIAL'
+    # Read only fixed Run keys. Match by key and value name, since CIM
+    # may have expanded the command or used the current user's SID.
+    $sid = $null
+    try { $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value } catch {}
+    $run = 'Microsoft\Windows\CurrentVersion\Run'
+    foreach ($root in 'HKCU\Software','HKLM\Software','HKLM\Software\WOW6432Node') {
+        $location = "$root\$run"
+        $personal = $root -like 'HKCU\*'
+        $user = if ($personal) { [Environment]::UserName } else { '' }
+        $key = $null
+        try {
+            $key = Get-Item -LiteralPath ($location.Insert(4, ':'))
+            foreach ($name in $key.GetValueNames()) {
+                if (!$name -or $seenValues[$location + [char]0 + $name]) { continue }
+                if ($personal -and $sid -and $seenValues["HKU\$sid\Software\$run" + [char]0 + $name]) { continue }
+                try {
+                    $command = $key.GetValue($name, $null, 'DoNotExpandEnvironmentNames')
+                    if ($command -is [string] -and $command.Trim()) {
+                        WriteRow $name $user $command $location
+                    }
+                } catch { continue }
+            }
+        } catch { continue }
+        finally { if ($key -is [IDisposable]) { $key.Dispose() } }
+    }
     foreach ($scope in 'Startup','CommonStartup') {
         if ($seenFolders[$scope]) { continue }
         try {

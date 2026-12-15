@@ -109,6 +109,7 @@ function Get-CimInstance {
     [pscustomobject]@{Name='Editor';User='Morgan';Command='Edit.exe';Location='HKCU\Run'}
     throw 'Fixture desktop failure'
 }
+function Get-Item { throw 'Fixture no keys' }
 function Get-ChildItem {
     param($LiteralPath, [switch]$File)
     if ($LiteralPath -eq 'Startup') { throw 'Fixture access denied' }
@@ -167,7 +168,7 @@ function Get-AppxPackageManifest {
     assert!(streamed.incomplete_startup_sources.contains(&Folder));
 }
 
-/// Exercise real known-folder resolution on Windows without disturbing CIM,
+/// Exercise real Run keys and known folders on Windows without disturbing CIM,
 /// registering shortcuts or printing paths. Compare against a separate .NET
 /// enumeration, including the case where a folder exists but has no entries.
 #[cfg(windows)]
@@ -192,6 +193,23 @@ foreach ($folder in [Environment+SpecialFolder]::Startup,[Environment+SpecialFol
         $file
     }
 }
+'TM-REFERENCE-KEYS'
+foreach ($path in 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run',
+                  'HKLM\Software\Microsoft\Windows\CurrentVersion\Run',
+                  'HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run') {
+    $base = if ($path.StartsWith('HKCU')) { [Microsoft.Win32.Registry]::CurrentUser } else { [Microsoft.Win32.Registry]::LocalMachine }
+    $referenceKey = $base.OpenSubKey($path.Substring(5), $false)
+    if (!$referenceKey) { continue }
+    try {
+        foreach ($entry in $referenceKey.GetValueNames()) {
+            if (!$entry) { continue }
+            $value = $referenceKey.GetValue($entry, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            if ($value -is [string] -and ![string]::IsNullOrWhiteSpace($value)) {
+                WriteRow $entry '' $value $path
+            }
+        }
+    } finally { $referenceKey.Dispose() }
+}
 'TM-REFERENCE-END'
 "#,
         include_str!("../packaged.ps1")
@@ -200,21 +218,46 @@ foreach ($folder in [Environment+SpecialFolder]::Startup,[Environment+SpecialFol
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .output()
         .unwrap();
-    assert!(out.status.success(), "Startup folder comparison failed");
+    assert!(out.status.success(), "Desktop startup comparison failed");
     let text = String::from_utf8(out.stdout).unwrap();
     let (expected, listing) = text
         .trim_start_matches('\u{feff}')
         .split_once("TM-REFERENCE-END")
         .unwrap();
-    let report = parse(listing.trim_start()).unwrap();
+    let (files, keys) = expected.split_once("TM-REFERENCE-KEYS").unwrap();
+    let report = parse(listing.trim_start_matches(['\r', '\n'])).unwrap();
+    let sources = report.startup_sources.as_ref().unwrap();
+    let mut actual = report
+        .rows
+        .iter()
+        .zip(sources)
+        .filter(|(_, source)| **source == StartupSource::Registry)
+        .map(|(row, _)| (&row[0], &row[2], &row[3]))
+        .collect::<Vec<_>>();
+    let reference = windows_startup(keys).unwrap();
+    let mut values = reference
+        .rows
+        .iter()
+        .map(|row| (&row[0], &row[2], &row[3]))
+        .collect::<Vec<_>>();
+    actual.sort_unstable();
+    values.sort_unstable();
+    assert!(actual == values, "Run entries differ");
+    assert!(report.startup_incomplete(StartupSource::Registry));
+    eprintln!(
+        "Windows Registry fallback matched {} Run entries",
+        actual.len()
+    );
     assert!(report.startup_incomplete(StartupSource::Folder));
     assert!(report.startup.is_empty());
     let mut paths = report
         .rows
         .iter()
-        .map(|row| row[2].as_str())
+        .zip(sources)
+        .filter(|(_, source)| **source == StartupSource::Folder)
+        .map(|(row, _)| row[2].as_str())
         .collect::<Vec<_>>();
-    let mut reference = expected.lines().collect::<Vec<_>>();
+    let mut reference = files.lines().collect::<Vec<_>>();
     paths.sort_unstable();
     reference.sort_unstable();
     assert!(paths == reference, "Startup folder contents differ");
@@ -222,4 +265,68 @@ foreach ($folder in [Environment+SpecialFolder]::Startup,[Environment+SpecialFol
         "Windows Startup folder fallback matched {} files",
         paths.len()
     );
+}
+
+#[test]
+fn failed_desktop_query_recovers_distinct_run_values_without_expanding_commands() {
+    let Some(exe) = super::super::test_shell() else {
+        return;
+    };
+    let mocks = r#"
+function Get-CimInstance {
+    [pscustomobject]@{Name='EDITOR';User='Morgan';Command='Streamed';Location='HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run'}
+    [pscustomobject]@{Name='Alias';User='Morgan';Command='Streamed by SID';Location='HKU\S-1-5-21-123\Software\Microsoft\Windows\CurrentVersion\Run'}
+    throw 'Interrupted'
+}
+function Get-Item($LiteralPath) {
+    if ($LiteralPath -like 'HKLM:*' -and $LiteralPath -notlike '*WOW6432Node*') { throw 'Denied' }
+    $key = [pscustomobject]@{Machine=($LiteralPath -like 'HKLM:*')}
+    $key | Add-Member ScriptMethod GetValueNames {
+        if ($this.Machine) { return @('Editor') }
+        return @('Editor','Alias','Missing','Binary','Empty','','Cloud')
+    }
+    $key | Add-Member ScriptMethod GetValue {
+        param($name,$fallback,$options)
+        if ($options -ne 'DoNotExpandEnvironmentNames') { throw 'Expected raw command' }
+        if ($name -eq 'Missing') { throw 'Removed' }
+        if ($name -eq 'Binary') { return 7 }
+        if ($name -eq 'Empty') { return '   ' }
+        if ($name -eq 'Cloud') { return '"%USERPROFILE%\Cloud.exe" /quiet' }
+        return 'Editor.exe'
+    }
+    $key
+}
+function Get-ChildItem {}
+function Get-StartApps {}
+function Get-AppxPackage {}
+"#;
+    let script = format!(
+        "{}\n{mocks}\n{}",
+        super::super::PRELUDE,
+        include_str!("../packaged.ps1").replace(
+            "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
+            "'S-1-5-21-123'"
+        )
+    );
+    let out = std::process::Command::new(exe)
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report = parse(&String::from_utf8(out.stdout).unwrap()).unwrap();
+    assert_eq!(report.rows.len(), 4);
+    assert_eq!(report.rows[0][2], "Streamed");
+    assert_eq!(report.rows[2][2], r#""%USERPROFILE%\Cloud.exe" /quiet"#);
+    assert_eq!(report.rows[3][0], "Editor");
+    assert!(report.rows[3][3].contains("WOW6432Node"));
+    assert!(report.startup_incomplete(StartupSource::Registry));
+    assert_eq!(
+        report.startup_sources.unwrap(),
+        [StartupSource::Registry; 4]
+    );
+    assert!(report.startup.is_empty());
 }
