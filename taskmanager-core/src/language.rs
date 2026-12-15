@@ -1,5 +1,6 @@
 //! Translate interface copy at the point where a view picks a label. IDs,
 //! OS data, user input and persisted values are independent of the language.
+mod desktop;
 mod paging;
 mod processes;
 mod windows;

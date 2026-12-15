@@ -150,7 +150,7 @@ for Appearance to Desktop and back, followed by a reversal after 100 ms. Use `--
 
 Settings → Appearance switches between English and Spanish in the page or floating
 window. The choice persists and applies during recording. Spanish covers navigation,
-page controls, common states and Settings. Native error messages, some tooltips
+page controls, common states and Settings. Tray, Dock, shortcut and desktop icon notices update with the selected language and retain OS details. Native error messages, some tooltips
 and system-provided text can still appear in English.
 
 Process Properties displays sampled uptime, including during replay. User CPU and Kernel CPU show lifetime times and animate each share of the process total. macOS converts Mach ticks, Linux reads stat fields 14 and 15 using CLK_TCK and Windows reuses GetProcessTimes. A zero total has no shares. The optional split survives replay and older traces keep their original totals. Older

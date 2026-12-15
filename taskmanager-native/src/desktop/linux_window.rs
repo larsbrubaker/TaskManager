@@ -140,6 +140,12 @@ impl ApplicationHandler for DisplayCheck {
                 state.settings_notice().as_deref(),
                 Some("This desktop controls its own app icons")
             );
+            state.edit_settings(|p| p.language = Language::Spanish);
+            assert!(!desktop.sync(&state));
+            assert_eq!(
+                state.settings_notice().as_deref(),
+                Some("El escritorio gestiona los iconos de las aplicaciones")
+            );
             state.edit_settings(|p| p.live_icon = MeterIcon::Off);
             assert!(!desktop.sync(&state));
             assert_eq!(state.settings_notice(), None);

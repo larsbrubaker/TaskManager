@@ -8,7 +8,7 @@ pub(super) struct Preferences {
     system_motion: Cell<Motion>,
     store: RefCell<Option<Box<dyn SettingsStore>>>,
     notice: RefCell<Option<(&'static str, String)>>,
-    desktop_notice: RefCell<Option<String>>,
+    desktop_notice: RefCell<Vec<String>>,
     version: Cell<u64>,
     pid: Cell<Option<crate::Pid>>,
     pinned_theme: Cell<Option<crate::ThemeChoice>>,
@@ -60,12 +60,24 @@ impl AppState {
         let storage = p.notice.borrow().as_ref().map(|(action, detail)| {
             format!("{} · {}", language.text(action), language.text(detail))
         });
-        match (storage, p.desktop_notice.borrow().clone()) {
-            (Some(a), Some(b)) => Some(format!("{a} · {b}")),
-            (a, b) => a.or(b),
-        }
+        let desktop = p.desktop_notice.borrow();
+        let messages = storage
+            .into_iter()
+            .chain(
+                desktop
+                    .iter()
+                    .map(|message| language.desktop_notice(message)),
+            )
+            .collect::<Vec<_>>();
+        (!messages.is_empty()).then(|| messages.join(" · "))
     }
-    pub fn set_desktop_notice(&self, notice: Option<String>) {
+    /// Preserve message boundaries so a language change can translate each
+    /// diagnostic independently of the native details that follow it.
+    pub fn set_desktop_notice(&self, notices: impl IntoIterator<Item = String>) {
+        let notice = notices
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>();
         let p = &self.inner.preferences;
         if *p.desktop_notice.borrow() != notice {
             *p.desktop_notice.borrow_mut() = notice;

@@ -762,3 +762,34 @@ fn memory_preview_uses_the_summary_reading_and_survives_theme_changes() {
 
 #[path = "settings/temperature.rs"]
 mod temperature;
+
+#[test]
+fn desktop_notice_follows_language_without_rewriting_system_details() {
+    use taskmanager_core::language::Language;
+    let _clock = clock::scoped_virtual(None);
+    let mut h = settings();
+    let original = "Tray unavailable · Settings · User";
+    h.state.set_desktop_notice(Some(original.into()));
+    h.frame();
+    assert_eq!(h.label_text("settings-error"), original);
+    h.state.edit_settings(|s| s.language = Language::Spanish);
+    h.frame();
+    assert_eq!(
+        h.label_text("settings-error"),
+        "Bandeja no disponible · Settings · User"
+    );
+    h.state.set_desktop_notice([
+        original.into(),
+        "Desktop tray disconnected".into(),
+        "User".into(),
+    ]);
+    h.frame();
+    assert_eq!(
+        h.tooltip("settings-error").as_deref(),
+        Some("Bandeja no disponible · Settings · User · Bandeja del sistema desconectada · User")
+    );
+    h.state.set_desktop_notice(Some(original.into()));
+    h.state.edit_settings(|s| s.language = Language::English);
+    h.frame();
+    assert_eq!(h.label_text("settings-error"), original);
+}

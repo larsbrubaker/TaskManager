@@ -221,13 +221,7 @@ impl Desktop {
                 self.tray_error.as_ref(),
                 self.dock_error.as_ref(),
             ];
-            let message = errors
-                .into_iter()
-                .flatten()
-                .map(String::as_str)
-                .collect::<Vec<_>>()
-                .join(" · ");
-            state.set_desktop_notice((!message.is_empty()).then_some(message));
+            state.set_desktop_notice(errors.into_iter().flatten().cloned());
         }
         while let Ok(cmd) = self.rx.try_recv() {
             match cmd {
