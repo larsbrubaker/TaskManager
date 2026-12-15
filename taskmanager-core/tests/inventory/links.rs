@@ -2,7 +2,7 @@
 use super::*;
 use taskmanager_core::{language::Language, platform::parse::reports::windows_startup};
 
-fn folder(language: Language) -> Harness {
+fn listing(language: Language, rows: &str) -> Harness {
     let state = AppState::new();
     state.start_demo();
     state.edit_settings(|s| s.language = language);
@@ -11,19 +11,7 @@ fn folder(language: Language) -> Harness {
     state.set_page(Page::StartupApps);
     let mut h = Harness::with_state(state);
     h.size = Size::new(800., 600.);
-    let report = windows_startup(concat!(
-        "Calendar.UrL\t\tC:\\Shared\\Calendar.UrL\tCommon Startup\n",
-        "Portal.website\tMorgan\t\"C:\\My files\\portal.WEBSITE\"\tStartup\n",
-        "Reader.AppRef-MS\tMorgan\tC:\\My files\\Reader.AppRef-MS\tStartup\n",
-        "Music.LNK\tMorgan\tC:\\My files\\Music.LNK\tStartup\n",
-        "Notes.exe\tMorgan\tC:\\My files\\Notes.exe\tStartup\n",
-        "Archive.url.disabled\tMorgan\tC:\\My files\\Archive.url.disabled\tStartup\n",
-        "Viewer.lnk\tMorgan\tC:\\Apps\\Viewer.exe\tUser Startup\n",
-        "Report.url\tMorgan\tbrowser.exe C:\\Docs\\Report.url\tStartup\n",
-        "Work.url\tMorgan\t\"C:\\Apps\\Browser.exe\" \"C:\\Docs\\Work.url\"\tStartup\n",
-        "Task.url\tMorgan\tC:\\Personal\\Task.url\tHKCU\\Run"
-    ))
-    .unwrap();
+    let report = windows_startup(rows).unwrap();
     let saved = serde_json::to_string(&report).unwrap();
     service
         .0
@@ -35,6 +23,25 @@ fn folder(language: Language) -> Harness {
         .unwrap();
     h.frame();
     h.click("inventory-filter-2");
+    h
+}
+
+fn folder(language: Language) -> Harness {
+    let h = listing(
+        language,
+        concat!(
+            "Calendar.UrL\t\tC:\\Shared\\Calendar.UrL\tCommon Startup\n",
+            "Portal.website\tMorgan\t\"C:\\My files\\portal.WEBSITE\"\tStartup\n",
+            "Reader.AppRef-MS\tMorgan\tC:\\My files\\Reader.AppRef-MS\tStartup\n",
+            "Music.LNK\tMorgan\tC:\\My files\\Music.LNK\tStartup\n",
+            "Notes.exe\tMorgan\tC:\\My files\\Notes.exe\tStartup\n",
+            "Archive.url.disabled\tMorgan\tC:\\My files\\Archive.url.disabled\tStartup\n",
+            "Viewer.lnk\tMorgan\tC:\\Apps\\Viewer.exe\tUser Startup\n",
+            "Report.url\tMorgan\tbrowser.exe C:\\Docs\\Report.url\tStartup\n",
+            "Work.url\tMorgan\t\"C:\\Apps\\Browser.exe\" \"C:\\Docs\\Work.url\"\tStartup\n",
+            "Task.url\tMorgan\tC:\\Personal\\Task.url\tHKCU\\Run"
+        ),
+    );
     assert!(h.label_text("inventory-count").starts_with("9 "));
     h
 }
@@ -101,4 +108,103 @@ fn startup_folder_links_keep_scope_and_never_treat_arguments_as_files() {
             }
         }
     }
+}
+
+#[test]
+fn startup_folder_scripts_are_searchable_by_format_without_opening_the_file() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _time = clock::scoped_virtual(None);
+    let rows = concat!(
+        "Audit report.VbS\t\tC:\\Shared\\Audit report.VbS\tCommon Startup\n",
+        "Daily.Js\tMorgan\t\"C:\\My files\\Daily.JS\"\tStartup\n",
+        "Jobs.wSf\tMorgan\t\\\\Server\\Team folder\\Jobs.wSf\tUser Startup\n",
+        "Old.js.bak\tMorgan\tC:\\Personal\\Old.js.bak\tStartup\n",
+        "Viewer.lnk\tMorgan\tC:\\Apps\\Viewer.vbs\tStartup\n",
+        "Tools.vbs\tMorgan\tC:\\Apps\\Host.JS Docs\\Tools.vbs\tStartup\n",
+        "Backup.js\tMorgan\tC:\\Personal\\Backup.js\tHKCU\\Run"
+    );
+    for (lang, query, note) in [
+        (
+            Language::English,
+            "Windows script",
+            "Windows script in the Startup folder. Its enabled state is unknown.",
+        ),
+        (
+            Language::Spanish,
+            "Script de Windows",
+            "Script de Windows en la carpeta Inicio. Se desconoce si está habilitado.",
+        ),
+    ] {
+        let mut h = listing(lang, rows);
+        for (term, expected) in [
+            (query, "3 "),
+            ("VBScript", "1 "),
+            ("JScript", "1 "),
+            ("WSF", "1 "),
+        ] {
+            h.click("inventory-search");
+            h.app.on_text_input(term);
+            h.frame();
+            let count = h.label_text("inventory-count");
+            assert!(count.starts_with(expected), "{term} {count}");
+            service_click(&mut h, agg_gui::MouseButton::Left, 55.);
+            clock::advance(std::time::Duration::from_millis(300));
+            h.frame();
+            assert_eq!(h.label_text("inventory-note"), note);
+            assert_eq!(h.property("inventory-note", "ellipsis_active"), "false");
+            assert!(h.visible("startup-read-only") && !h.visible("startup-toggle"));
+            assert!(h.label_text("startup-selection").starts_with(match term {
+                "JScript" => "Daily.Js",
+                "WSF" => "Jobs.wSf",
+                _ => "Audit report.VbS",
+            }));
+            if term == query {
+                if let Some(prefix) = std::env::var_os("TASKMANAGER_SCRIPT_PREVIEW") {
+                    let mut fb = agg_gui::Framebuffer::new(800, 600);
+                    h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+                    std::fs::write(
+                        format!("{}-{lang:?}.png", prefix.to_string_lossy()),
+                        agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 800, 600)
+                            .unwrap(),
+                    )
+                    .unwrap();
+                }
+            }
+            h.click("inventory-search");
+            for _ in term.chars() {
+                h.app
+                    .on_key_down(agg_gui::Key::Backspace, Default::default());
+            }
+            h.frame();
+        }
+    }
+}
+
+#[test]
+fn long_folder_selection_keeps_the_extension_and_scope_at_minimum_width() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _time = clock::scoped_virtual(None);
+    let file = "Customer support workstation configuration and network drive inventory.VBS";
+    let mut h = listing(
+        Language::Spanish,
+        &format!("{file}\t\tC:\\Shared\\{file}\tCommon Startup"),
+    );
+    service_click(&mut h, agg_gui::MouseButton::Left, 55.);
+    clock::advance(std::time::Duration::from_millis(300));
+    h.frame();
+    let label = agg_gui::widget::find_widget_by_id(h.app.root(), "startup-selection")
+        .unwrap()
+        .as_any()
+        .unwrap()
+        .downcast_ref::<agg_gui::Label>()
+        .unwrap();
+    let shown = label.shown_text();
+    assert!(
+        shown.starts_with("Customer") && shown.ends_with(".VBS   ·   Compartido"),
+        "{shown}"
+    );
+    assert_eq!(
+        h.tooltip("startup-selection").unwrap(),
+        format!("{file}   ·   Compartido")
+    );
 }

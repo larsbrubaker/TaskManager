@@ -62,6 +62,7 @@ enum Registration {
     Shortcut,
     Executable,
     Batch,
+    Script(&'static str),
     Once,
     Policy,
 }
@@ -81,7 +82,7 @@ fn direct_path<'a>(name: &str, command: &'a str) -> Option<&'a str> {
                 word.strip_suffix(' ')
                     .and_then(|s| s.rsplit_once('.'))
                     .is_some_and(|(_, ext)| {
-                        ["exe", "com", "cmd", "bat"]
+                        ["exe", "com", "cmd", "bat", "vbs", "js", "wsf"]
                             .iter()
                             .any(|suffix| ext.eq_ignore_ascii_case(suffix))
                     })
@@ -117,6 +118,9 @@ fn direct_file(name: &str, command: &str) -> Option<Registration> {
         ("exe", Registration::Executable),
         ("bat", Registration::Batch),
         ("cmd", Registration::Batch),
+        ("vbs", Registration::Script("VBScript")),
+        ("js", Registration::Script("JScript")),
+        ("wsf", Registration::Script("WSF")),
     ]
     .into_iter()
     .find_map(|(suffix, kind)| ext.eq_ignore_ascii_case(suffix).then_some(kind))
@@ -146,7 +150,10 @@ fn registration(report: &Report, i: usize) -> Option<Registration> {
 
 pub(super) fn search(report: &Report, i: usize, language: Language, query: &str) -> bool {
     let matches = |label| language.text(label).to_lowercase().contains(query);
-    matches(status(report, i)) || source(report, i).is_some_and(|s| matches(s.label()))
+    matches(status(report, i))
+        || source(report, i).is_some_and(|s| matches(s.label()))
+        || (matches("Windows script")
+            && matches!(registration(report, i), Some(Registration::Script(_))))
 }
 
 pub(super) fn status(report: &Report, i: usize) -> &'static str {
@@ -156,6 +163,7 @@ pub(super) fn status(report: &Report, i: usize) -> &'static str {
         Some(Registration::Shortcut) => return "Shortcut",
         Some(Registration::Executable) => return "Executable",
         Some(Registration::Batch) => return "Batch file",
+        Some(Registration::Script(format)) => return format,
         Some(Registration::Once) => return "Run once",
         Some(Registration::Policy) => return "Policy",
         None => {}
@@ -271,6 +279,9 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
                     Some(Registration::Batch) => {
                         "Batch file in the Startup folder. Its enabled state is unknown."
                     }
+                    Some(Registration::Script(_)) => {
+                        "Windows script in the Startup folder. Its enabled state is unknown."
+                    }
                     Some(Registration::Once) => "Registered to run once at sign-in.",
                     Some(Registration::Policy) => "Windows policy lists this program for sign-in.",
                     None => "Startup declared by this app. Check its status in Windows Settings.",
@@ -335,14 +346,17 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
     }
     // Windows entries can share a registry location but differ by account or command.
     let reveal = split::detail_lines(b, r.join("\0"), b.startup.confirm.get());
-    let mut bar = row().with_v_anchor(VAnchor::STRETCH).add_flex(
-        reveal(
-            line(&title, 16., false)
-                .with_v_anchor(VAnchor::CENTER)
-                .with_name("startup-selection"),
-        ),
-        1.,
-    );
+    let file =
+        source(&d.report, i) == Some(StartupSource::Folder) && direct_path(&r[0], &r[2]).is_some();
+    let mut heading = line(&title, 16., false)
+        .with_v_anchor(VAnchor::CENTER)
+        .with_name("startup-selection");
+    if file {
+        heading = heading.with_ellipsis_mode(agg_gui::EllipsisMode::PathMiddle);
+    }
+    let mut bar = row()
+        .with_v_anchor(VAnchor::STRETCH)
+        .add_flex(reveal(heading), 1.);
     if actions.is_empty() && b.pending.borrow().is_none() {
         bar = bar.add(Box::new(
             label(f, f.tr("Read only"), 13.)
@@ -359,7 +373,7 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
         true,
     )
     .with_name("startup-detail");
-    if source(&d.report, i) == Some(StartupSource::Folder) && direct_path(&r[0], &r[2]).is_some() {
+    if file {
         detail = detail.with_ellipsis_mode(agg_gui::EllipsisMode::PathMiddle);
     }
     body = body.add(fixed(33., Box::new(bar))).add(reveal(detail));
@@ -429,6 +443,7 @@ pub(super) fn paint(
             (Some(Registration::ClickOnce), _) => (fa::CUBE, Channel::Gpu),
             (Some(Registration::Shortcut), _) => (fa::FILES_O, Channel::Memory),
             (Some(Registration::Executable), _) => (fa::DESKTOP, Channel::Cpu),
+            (Some(Registration::Script(_)), _) => (fa::CODE, Channel::Network),
             (Some(Registration::Batch), _) => (fa::CODE, Channel::Energy),
             (Some(Registration::Once), _) => (fa::CLOCK_O, Channel::Cpu),
             (Some(Registration::Policy), _) => (fa::SHIELD, Channel::Gpu),
@@ -503,6 +518,9 @@ mod tests {
             "Archive.url.disabled",
             "Launch team portal.website",
             "Resumen diario.UrL",
+            "Informe de actividad del equipo.WsF",
+            "Inventory for the current week.VbS",
+            "Update calendar reminders.Js",
         ] {
             let path = format!(r"\\Server\Shared Folder\Startup\{file}");
             let quoted = format!("\"{path}\"");

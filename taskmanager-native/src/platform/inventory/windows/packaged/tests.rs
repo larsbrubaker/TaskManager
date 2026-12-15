@@ -197,7 +197,7 @@ foreach ($folder in [Environment+SpecialFolder]::Startup,[Environment+SpecialFol
     $path = [Environment]::GetFolderPath($folder)
     if (!$path) { continue }
     foreach ($file in [IO.Directory]::EnumerateFiles($path)) {
-        if ([IO.Path]::GetExtension($file) -notin '.exe','.lnk','.bat','.cmd','.appref-ms','.url','.website') { continue }
+        if ([IO.Path]::GetExtension($file) -notin '.exe','.lnk','.bat','.cmd','.appref-ms','.url','.website','.js','.wsf','.vbs') { continue }
         if ([IO.File]::GetAttributes($file) -band ([IO.FileAttributes]::Hidden -bor [IO.FileAttributes]::System)) { continue }
         $file
     }
@@ -507,6 +507,32 @@ function Get-AppxPackage {}
         }
     }
     assert_eq!(report.startup_sources.unwrap(), [StartupSource::Folder; 8]);
+    assert!(report.startup.is_empty() && report.incomplete_startup_sources.is_empty());
+
+    // No file contents exist. Keep direct Windows Script Host files
+    // even when one folder has already been represented by the provider.
+    let hosts = mocks.replace(
+        "if (!$File) { throw 'Files only' }",
+        r#"
+    if ($LiteralPath -ne 'CommonStartup') { throw 'Duplicate enumeration' }
+    foreach ($name in 'Daily check.VbS','Launch.Js','Update.WsF','Old.vbs.bak','helper.js.txt','old.wsf.disabled','readme.txt') {
+        [pscustomobject]@{Name=$name;FullName="C:\Shared\$name";Extension=[IO.Path]::GetExtension($name)}
+    }
+"#,
+    );
+    let report = read(&hosts);
+    assert_eq!(report.rows.len(), 5);
+    assert_eq!(report.rows[0][2], "Desk.exe");
+    for (row, name) in
+        report.rows[1..]
+            .iter()
+            .zip(["Daily check.VbS", "Launch.Js", "Update.WsF", "Reader.LNK"])
+    {
+        assert_eq!(row[0], name);
+        assert_eq!(row[2], format!(r"C:\Shared\{name}"));
+        assert_eq!(row[3], "Common Startup");
+    }
+    assert_eq!(report.startup_sources.unwrap(), [StartupSource::Folder; 5]);
     assert!(report.startup.is_empty() && report.incomplete_startup_sources.is_empty());
 
     let partial = read(

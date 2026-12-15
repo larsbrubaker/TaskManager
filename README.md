@@ -264,7 +264,10 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   folder and Other, choose **Windows Settings**. Registration alone does not
   establish whether a program is enabled. When Windows omits a whole
   Startup folder from its desktop report, Task Manager lists shortcuts,
-  executables, batch files, web links and ClickOnce files in that folder.
+  executables, batch files, web links, ClickOnce files and Windows scripts
+  in that folder. Search for **Windows script** to see all three formats
+  or **VBScript**, **JScript** or **WSF** for one format. The file extension
+  identifies the format. It does not establish whether Windows runs the file.
   It reads file names and paths without following links. Select a row to
   see the full path and whether the folder is personal or shared.
   The **MSIX / AppX** filter lists
