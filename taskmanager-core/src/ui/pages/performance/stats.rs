@@ -75,6 +75,16 @@ pub(super) fn grid(
                 fonts.tr(value),
                 fonts.tr("Completed requests since the disk counters reset")
             )),
+            "MTU" => Some(format!(
+                "{} · {}",
+                value,
+                fonts.tr("Maximum transmission unit configured for this interface")
+            )),
+            "Avg packet in" | "Avg packet out" => Some(format!(
+                "{} · {}",
+                fonts.tr(value),
+                fonts.tr("Average bytes per packet during this sample")
+            )),
             "Receive drops" | "Send drops" => Some(format!(
                 "{} · {}",
                 fonts.tr(value),

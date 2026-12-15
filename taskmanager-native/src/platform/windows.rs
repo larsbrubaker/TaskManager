@@ -524,7 +524,7 @@ pub fn machine_extras(info: &mut MachineInfo) {
 }
 
 /// Resolve the same alias as sysinfo, including renamed adapters.
-fn interface_row(
+pub(super) fn interface_row(
     name: &str,
 ) -> Option<windows_sys::Win32::NetworkManagement::IpHelper::MIB_IF_ROW2> {
     use windows_sys::Win32::NetworkManagement::IpHelper::{

@@ -109,6 +109,7 @@ pub fn net_infos(networks: &Networks) -> Vec<NetInfo> {
                 ipv6,
                 link_speed_bps: Reading::Unavailable,
                 tx_link_speed_bps: None,
+                mtu_bytes: u32::try_from(data.mtu()).ok(),
             }
         })
         .collect();

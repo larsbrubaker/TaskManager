@@ -231,6 +231,8 @@ fn packet_plot_preserves_gaps_and_cumulative_errors_in_replay() {
     assert!(h.visible("network-throughput-plot"));
     assert!(!h.visible("network-packets-plot"));
     assert!(!h.visible("stat-Receive errors"));
+    assert!(!h.visible("stat-Avg packet in"));
+    assert!(!h.visible("stat-MTU"));
     sample(
         2,
         Some(PacketSample {
@@ -241,6 +243,8 @@ fn packet_plot_preserves_gaps_and_cumulative_errors_in_replay() {
         }),
     );
     h.frame();
+    assert_eq!(h.label_text("stat-Avg packet in"), "1 000 B");
+    assert_eq!(h.label_text("stat-Avg packet out"), "Unavailable");
     assert_eq!(h.label_text("stat-Packets in/s"), "1.5");
     assert_eq!(h.label_text("stat-Packets out/s"), "0.0");
     assert_eq!(h.label_text("stat-Packets received"), "123 456");
@@ -263,6 +267,8 @@ fn packet_plot_preserves_gaps_and_cumulative_errors_in_replay() {
     assert_eq!(h.label_text("stat-Send errors"), "Unavailable");
     assert_eq!(h.label_text("stat-Packets in/s"), "Unavailable");
     h.click("status-play");
+    assert_eq!(h.label_text("stat-Avg packet in"), "1 000 B");
+    assert_eq!(h.label_text("stat-Avg packet out"), "Unavailable");
     assert_eq!(h.label_text("stat-Packets in/s"), "1.5");
     assert_eq!(h.label_text("stat-Packets sent"), "234");
     assert_eq!(h.label_text("stat-Receive drops"), "12 345");
@@ -270,6 +276,7 @@ fn packet_plot_preserves_gaps_and_cumulative_errors_in_replay() {
     clock::advance(Duration::from_secs(1));
     state.tick_recorder();
     h.frame();
+    assert_eq!(h.label_text("stat-Avg packet in"), "Unavailable");
     assert_eq!(h.label_text("stat-Packets out/s"), "Unavailable");
     let data = state.telemetry().unwrap();
     let received = data

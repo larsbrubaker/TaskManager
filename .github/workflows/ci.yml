@@ -58,7 +58,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends rpm flatpak dbus-daemon xvfb xauth weston libxkbcommon-x11-0
+          sudo apt-get install -y --no-install-recommends iproute2 rpm flatpak dbus-daemon xvfb xauth weston libxkbcommon-x11-0
 
       - name: cargo test
         env:
@@ -71,6 +71,11 @@ jobs:
           TASKMANAGER_CHECK_FLATPAK: "1"
           TASKMANAGER_CHECK_RPM: "1"
         run: cargo test --workspace
+
+      - name: Check interface MTU and packet sizes in Performance (read only)
+        env:
+          TASKMANAGER_CHECK_MTU: "1"
+        run: cargo test -p taskmanager-native --bin taskmanager live_interface_mtu_and_packet_sizes -- --nocapture
 
       - name: Compare Performance with Linux diskstats (read only)
         if: runner.os == 'Linux'

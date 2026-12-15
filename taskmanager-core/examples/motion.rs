@@ -336,7 +336,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "page-lists" => -21.,
                 "cache" => -26.,
                 "free-pages" => -225.,
-                "drops" => -3.,
+                "drops" => -5.,
                 "compressor" => -12.,
                 _ => -10.,
             },

@@ -100,6 +100,7 @@ fn export_menu_saves_both_formats_with_repeated_fields_and_reports_errors() {
         let saved = v.borrow();
         assert_eq!(saved[0].0, "txt");
         assert!(saved[0].1.contains("Computer name\tdemo-macbook"));
+        assert!(saved[0].1.contains("MTU\t1 500 B"));
         assert_eq!(saved[1].0, "json");
         let tabs: serde_json::Value = serde_json::from_str(&saved[1].1).unwrap();
         let network = tabs
@@ -108,6 +109,10 @@ fn export_menu_saves_both_formats_with_repeated_fields_and_reports_errors() {
             .iter()
             .find(|s| s["title"] == "Network")
             .unwrap();
+        assert!(network["items"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!(["MTU", "1 500 B"])));
         assert!(
             network["items"]
                 .as_array()

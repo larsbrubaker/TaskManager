@@ -34,6 +34,15 @@ fn readings_reflow_in_place() {
         h.frame();
         preview(&mut h, card);
         if card == "network" {
+            assert_eq!(h.label_text("stat-MTU"), "1 500 B");
+            assert_eq!(
+                h.tooltip("stat-MTU").as_deref(),
+                Some("1 500 B · Maximum transmission unit configured for this interface")
+            );
+            for name in ["stat-Avg packet in", "stat-Avg packet out"] {
+                assert!(h.label_text(name).ends_with(" B"));
+                assert!(h.rect(name).width >= 96.);
+            }
             assert_eq!(h.label_text("stat-Receive drops"), "0");
             assert_eq!(h.label_text("stat-Send drops"), "0");
             assert!(h.rect("link-send-rate").width >= 78.);
@@ -230,7 +239,16 @@ fn network_packet_pairs_stay_together_and_leave_room_for_both_plots() {
             let r = h.rect(plot);
             assert!(r.height >= 76., "{plot} {r:?}");
         }
+        assert!(h
+            .tooltip("stat-Avg packet in")
+            .unwrap()
+            .contains("Promedio de bytes por paquete"));
+        assert!(h
+            .tooltip("stat-MTU")
+            .unwrap()
+            .contains("Unidad máxima de transmisión"));
         for [a, b] in [
+            ["Avg packet in", "Avg packet out"],
             ["Packets received", "Packets sent"],
             ["Receive errors", "Send errors"],
             ["Receive drops", "Send drops"],

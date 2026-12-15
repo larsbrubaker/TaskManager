@@ -463,6 +463,9 @@ fn refine_network(net: &mut NetInfo) {
     } else if net.kind == NetKind::Other {
         net.kind = NetKind::Ethernet;
     }
+    net.mtu_bytes = fs::read_to_string(dir.join("mtu"))
+        .ok()
+        .and_then(|s| s.trim().parse().ok());
     net.link_speed_bps = fs::read_to_string(dir.join("speed"))
         .ok()
         .as_deref()

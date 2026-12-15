@@ -121,6 +121,9 @@ fn sections(m: &MachineInfo, fonts: &Fonts) -> Vec<Section> {
     for n in &m.networks {
         networks.add("Interface", format!("{}  ({})", n.name, n.id));
         networks.read("Hardware address", &n.mac);
+        if let Some(mtu) = n.mtu() {
+            networks.add("MTU", crate::format::packet_bytes(mtu.into()));
+        }
         for address in &n.ipv4 {
             networks.add("IPv4", address);
         }

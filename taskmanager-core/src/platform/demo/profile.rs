@@ -167,6 +167,11 @@ fn network_info(seed: u64) -> Vec<NetInfo> {
                 ipv6,
                 link_speed_bps: link,
                 tx_link_speed_bps: None,
+                mtu_bytes: match role {
+                    NetRole::Primary => Some(1500),
+                    NetRole::Loopback => Some(16384),
+                    _ => None,
+                },
             }
         })
         .collect()

@@ -218,7 +218,23 @@ fn symmetric_capacity_distinguishes_idle_missing_and_small_transfers() {
     })
     .unwrap();
     assert!(legacy.get("tx_link_speed_bps").is_none());
+    assert!(legacy.get("mtu_bytes").is_none());
     let interface: NetInfo = serde_json::from_value(legacy).unwrap();
+    assert_eq!(interface.mtu(), None);
+    for (raw, expected) in [
+        (0, None),
+        (u32::MAX, None),
+        (9000, Some(9000)),
+        (65536, Some(65536)),
+    ] {
+        let mut adapter = interface.clone();
+        adapter.mtu_bytes = Some(raw);
+        let saved = serde_json::to_string(&adapter).unwrap();
+        assert_eq!(
+            serde_json::from_str::<NetInfo>(&saved).unwrap().mtu(),
+            expected
+        );
+    }
     assert_eq!(
         interface.link_speeds(),
         Some((2_500_000_000, 2_500_000_000))

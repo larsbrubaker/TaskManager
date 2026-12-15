@@ -1,22 +1,9 @@
 //! Per-direction request sizes use bytes and completions from the same interval.
-use super::{display, Device};
+use super::{display, mean_bytes, Device};
 use crate::{
     format::{format_bytes, format_count},
     telemetry::DiskSample,
-    Reading,
 };
-
-fn mean_bytes(bytes: Reading<f64>, operations: Reading<f64>) -> Reading<u64> {
-    bytes.and_then(|bytes| {
-        operations.and_then(|ops| {
-            if !bytes.is_finite() || bytes < 0. || !ops.is_finite() || ops <= 0. {
-                return Reading::Unavailable;
-            }
-            let mean = (bytes / ops).round();
-            (mean < u64::MAX as f64).then_some(mean as u64).into()
-        })
-    })
-}
 
 pub(super) fn operations(device: &mut Device, disk: &DiskSample) {
     if let Some([read, write]) = disk.iops {
@@ -45,7 +32,7 @@ pub(super) fn operations(device: &mut Device, disk: &DiskSample) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use Reading::*;
+    use crate::Reading::*;
 
     #[test]
     fn reject_broken_rates_and_preserve_missing_directions() {

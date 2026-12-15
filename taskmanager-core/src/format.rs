@@ -24,6 +24,11 @@ pub fn format_count(value: u64) -> String {
     digits
 }
 
+/// Keep interface limits and packet averages in the same whole-byte units.
+pub(crate) fn packet_bytes(value: u64) -> String {
+    format!("{} B", format_count(value))
+}
+
 /// Size units above bytes, each 1024× the previous.
 const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
 

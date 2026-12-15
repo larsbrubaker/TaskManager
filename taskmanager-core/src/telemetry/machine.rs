@@ -288,9 +288,16 @@ pub struct NetInfo {
     /// Distinct send speed on asymmetric links. Older traces use one speed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tx_link_speed_bps: Option<u64>,
+    /// Configured interface MTU in bytes at inventory refresh. Absent in older traces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mtu_bytes: Option<u32>,
 }
 
 impl NetInfo {
+    pub fn mtu(&self) -> Option<u32> {
+        self.mtu_bytes.filter(|&n| n != 0 && n != u32::MAX)
+    }
+
     pub fn link_speeds(&self) -> Option<(u64, u64)> {
         let rx = self.link_speed_bps.into_value()?;
         let tx = self.tx_link_speed_bps.unwrap_or(rx);

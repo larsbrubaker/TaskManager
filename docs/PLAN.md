@@ -573,7 +573,7 @@ line, then the graph area and a StatGrid. Readings, link meters, GPU engines and
   details…" button.
 - **Network**: throughput graph with adaptive scale; receive/send, totals, interface,
   connection type, hardware address, IPv4/IPv6; "Connection details…" (opens
-  Connections). Receive and send drops are separate from errors. macOS uses interface MIB counters, Linux reads /proc/net/dev with a sysfs fallback and Windows uses GetIfEntry2. Set TASKMANAGER_CHECK_DROPS=1 to check both totals in Performance. Verified on 22 macOS interfaces and three Ubuntu 24.04 ARM interfaces. The Linux sysfs fallback also passed with nonzero drops.
+  Connections). Receive and send drops are separate from errors. Average packet sizes use byte and packet rates from the same sample, with idle directions unavailable. Performance and System Info show the configured interface MTU in bytes when known. Older traces omit it. TASKMANAGER_CHECK_MTU=1 checks the live Performance readings against ifconfig, ip link or GetIfEntry2. macOS uses interface MIB counters, Linux reads /proc/net/dev with a sysfs fallback and Windows uses GetIfEntry2. Set TASKMANAGER_CHECK_DROPS=1 to check both totals in Performance. Verified on 22 macOS interfaces and three Ubuntu 24.04 ARM interfaces. The Linux sysfs fallback also passed with nonzero drops.
 - **Energy**: power consumption graph; three status chips (Thermal state, Power mode,
   Power source); "Processes with the highest estimated energy demand" as name + bar +
   score rows, with a footnote on how the score is estimated.

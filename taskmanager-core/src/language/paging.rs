@@ -1,6 +1,14 @@
 //! Spanish captions for memory activity and per-sample counters.
 pub(super) fn spanish(original: &str) -> &str {
     match original {
+        "Avg packet in" => "Media al recibir",
+        "Avg packet out" => "Media al enviar",
+        "Average bytes per packet during this sample" => {
+            "Promedio de bytes por paquete durante esta muestra"
+        }
+        "Maximum transmission unit configured for this interface" => {
+            "Unidad máxima de transmisión configurada para esta interfaz"
+        }
         "In flight" => "En curso",
         "Read latency" => "Latencia de lectura",
         "Write latency" => "Latencia de escritura",

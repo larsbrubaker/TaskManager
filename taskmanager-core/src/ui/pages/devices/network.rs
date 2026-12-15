@@ -1,7 +1,7 @@
 //! Interface identity and cumulative totals below the two transfer plots.
-use super::{count, display, size, Device};
+use super::{count, display, mean_bytes, size, Device};
 use crate::{
-    format::format_count,
+    format::{format_count, packet_bytes},
     telemetry::{NetInfo, NetKind, NetSample},
 };
 
@@ -34,6 +34,13 @@ pub(super) fn stats(
         .is_some()
     {
         let packets = net.and_then(|n| n.packets).unwrap_or_default();
+        let [rx, tx] = net.map(|s| [s.rx_bps, s.tx_bps]).unwrap_or_default();
+        for ((name, rate), count) in [("Avg packet in", rx), ("Avg packet out", tx)]
+            .into_iter()
+            .zip(packets.per_second)
+        {
+            d.stat(name, display(mean_bytes(rate, count), packet_bytes));
+        }
         for (values, labels) in [
             (packets.totals, ["Packets received", "Packets sent"]),
             (packets.errors, ["Receive errors", "Send errors"]),
@@ -45,6 +52,9 @@ pub(super) fn stats(
         }
     }
     d.stat("Hardware address", count(n.mac.as_ref()));
+    if let Some(mtu) = n.mtu() {
+        d.stat("MTU", packet_bytes(mtu.into()));
+    }
     if !n.ipv4.is_empty() {
         d.stat("IPv4", n.ipv4.join(", "));
     }
