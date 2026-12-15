@@ -1,6 +1,29 @@
-# Keep desktop entries even when one current-user manifest cannot be read.
-Get-CimInstance Win32_StartupCommand | ForEach-Object {
-    WriteRow $_.Name $_.User $_.Command $_.Location
+# A failed CIM enumeration can still have streamed valid registrations.
+# Don't mix raw files with CIM entries from the same Startup folder.
+$seenFolders = @{}
+try {
+    Get-CimInstance Win32_StartupCommand | ForEach-Object {
+        WriteRow $_.Name $_.User $_.Command $_.Location
+        if ($_.Location -in 'Startup','User Startup') { $seenFolders['Startup'] = $true }
+        if ($_.Location -eq 'Common Startup') { $seenFolders['CommonStartup'] = $true }
+    }
+} catch {
+    'TM-DESKTOP-PARTIAL'
+    foreach ($scope in 'Startup','CommonStartup') {
+        if ($seenFolders[$scope]) { continue }
+        try {
+            $path = [Environment]::GetFolderPath($scope)
+            if (!$path) { continue }
+            $user = if ($scope -eq 'Startup') { [Environment]::UserName } else { '' }
+            $location = if ($scope -eq 'Startup') { 'Startup' } else { 'Common Startup' }
+            # List the file itself. Never resolve shortcuts or infer enabled state.
+            Get-ChildItem -LiteralPath $path -File | ForEach-Object {
+                if ($_.Extension -in '.lnk','.exe') {
+                    WriteRow $_.Name $user $_.FullName $location
+                }
+            }
+        } catch { continue }
+    }
 }
 'TM-PACKAGES'
 $partial = $false

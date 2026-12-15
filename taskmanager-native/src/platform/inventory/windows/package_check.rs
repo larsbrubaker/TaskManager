@@ -51,6 +51,13 @@ fn check(apps: &Report, startup: &Report, reference: &str) {
             )
         })
         .count();
+    for source in [
+        StartupSource::Registry,
+        StartupSource::Folder,
+        StartupSource::Other,
+    ] {
+        assert!(!startup.startup_incomplete(source), "Desktop query failed");
+    }
     assert_eq!(commands, desktop, "Wrong number of desktop startup entries");
     let mut tasks = BTreeSet::new();
     for (row, source) in startup.rows.iter().zip(sources) {

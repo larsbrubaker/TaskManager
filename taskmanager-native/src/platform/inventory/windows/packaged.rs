@@ -5,12 +5,16 @@ use taskmanager_core::platform::{inventory::StartupSource, parse::reports::windo
 
 pub(super) const PARTIAL: &str = "Some packaged startup entries could not be read.";
 
+pub(super) const DESKTOP_PARTIAL: &str = "Desktop startup list incomplete. Refresh to retry.";
+
 pub(super) fn parse(text: &str) -> Result<Report, String> {
     let mut lines = text.trim_start_matches('\u{feff}').lines();
     let mut desktop = String::new();
+    let mut desktop_partial = false;
     loop {
         match lines.next() {
             Some("TM-PACKAGES") => break,
+            Some("TM-DESKTOP-PARTIAL") => desktop_partial = true,
             Some(line) => {
                 desktop.push_str(line);
                 desktop.push('\n');
@@ -19,6 +23,14 @@ pub(super) fn parse(text: &str) -> Result<Report, String> {
         }
     }
     let mut report = windows_startup(&desktop)?;
+    if desktop_partial {
+        report.incomplete_startup_sources.extend([
+            StartupSource::Registry,
+            StartupSource::Folder,
+            StartupSource::Other,
+        ]);
+        report.note = DESKTOP_PARTIAL.into();
+    }
     let mut partial = match lines.next_back() {
         Some("TM-END") => false,
         Some("TM-PARTIAL") => true,
@@ -26,7 +38,9 @@ pub(super) fn parse(text: &str) -> Result<Report, String> {
             report
                 .incomplete_startup_sources
                 .push(StartupSource::PackagedApp);
-            report.note = PARTIAL.into();
+            if !desktop_partial {
+                report.note = PARTIAL.into();
+            }
             return Ok(report);
         }
     };
@@ -68,7 +82,9 @@ pub(super) fn parse(text: &str) -> Result<Report, String> {
         report
             .incomplete_startup_sources
             .push(StartupSource::PackagedApp);
-        report.note = PARTIAL.into();
+        if !desktop_partial {
+            report.note = PARTIAL.into();
+        }
     }
     Ok(report)
 }

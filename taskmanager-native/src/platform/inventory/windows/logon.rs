@@ -62,13 +62,18 @@ fn merge(mut report: Report, text: &str) -> Result<Report, String> {
         report
             .incomplete_startup_sources
             .push(StartupSource::LogonTask);
-        report.note = if report.startup_incomplete(StartupSource::PackagedApp) {
+        report.note = if report.startup_incomplete(StartupSource::Registry) {
+            super::packaged::DESKTOP_PARTIAL
+        } else if report.startup_incomplete(StartupSource::PackagedApp) {
             "Some logon tasks and packaged startup entries could not be read."
         } else {
             "Some logon tasks could not be read."
         }
         .into();
-    } else if !report.startup.is_empty() && !report.startup_incomplete(StartupSource::PackagedApp) {
+    } else if !report.startup.is_empty()
+        && report.incomplete_startup_sources.is_empty()
+        && !report.startup_incomplete(StartupSource::PackagedApp)
+    {
         report.note = "Manage logon tasks here and other entries in Windows Settings.".into();
     }
     Ok(report)
@@ -161,7 +166,9 @@ fn combine(mut desktop: Report, tasks: Result<String, String>) -> Report {
             desktop
                 .incomplete_startup_sources
                 .push(StartupSource::LogonTask);
-            desktop.note = if desktop.startup_incomplete(StartupSource::PackagedApp) {
+            desktop.note = if desktop.startup_incomplete(StartupSource::Registry) {
+                super::packaged::DESKTOP_PARTIAL
+            } else if desktop.startup_incomplete(StartupSource::PackagedApp) {
                 "Logon tasks unavailable. Some packaged startup entries could not be read."
             } else {
                 UNAVAILABLE

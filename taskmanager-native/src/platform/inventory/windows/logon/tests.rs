@@ -137,3 +137,25 @@ fn run_fixture(fixture: &str) -> Option<Report> {
     );
     Some(merge(Report::default(), &String::from_utf8(out.stdout).unwrap()).unwrap())
 }
+
+#[test]
+fn desktop_failure_survives_successful_and_incomplete_task_reads() {
+    use StartupSource::*;
+    let line = format!("{PATH}\tPC\\Morgan\tSync.exe\t1\t{}\n", "ab".repeat(32));
+    for end in ["TM-END", "TM-PARTIAL"] {
+        let input = format!("TM-DESKTOP-PARTIAL\nTM-PACKAGES\n{end}");
+        let desktop = super::super::packaged::parse(&input).unwrap();
+        let report = combine(desktop.clone(), Ok(format!("{line}{end}")));
+        assert!(report.startup[PATH].editable);
+        assert_eq!(report.note, super::super::packaged::DESKTOP_PARTIAL);
+        let unavailable = combine(desktop, Err("denied".into()));
+        assert_eq!(unavailable.note, super::super::packaged::DESKTOP_PARTIAL);
+        for source in [Registry, Folder, Other] {
+            assert!(report.startup_incomplete(source));
+            assert!(unavailable.startup_incomplete(source));
+        }
+        assert!(unavailable.startup_incomplete(LogonTask));
+        assert_eq!(report.startup_incomplete(PackagedApp), end == "TM-PARTIAL");
+        assert_eq!(report.startup_incomplete(LogonTask), end == "TM-PARTIAL");
+    }
+}

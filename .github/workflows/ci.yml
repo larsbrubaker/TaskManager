@@ -77,7 +77,7 @@ jobs:
         env:
           TASKMANAGER_CHECK_STARTUP: "1"
           TASKMANAGER_CHECK_APPX: "1"
-        run: cargo test -p taskmanager-native -- live_startup_filters_match_host_definitions live_windows_package_inventory --nocapture --test-threads=1
+        run: cargo test -p taskmanager-native -- live_startup_filters_match_host_definitions live_windows_package_inventory live_desktop_failure_matches_readable_windows_startup_files --nocapture --test-threads=1
 
       - name: Check animation frame reconstruction and timing
         run: |

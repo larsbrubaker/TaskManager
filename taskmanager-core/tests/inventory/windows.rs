@@ -707,3 +707,63 @@ fn recovery_frames_fade_in_exact_shares_and_cancel_when_the_total_is_lost() {
         }
     }
 }
+
+#[test]
+fn desktop_failure_keeps_folder_results_and_verified_zeroes_in_both_languages() {
+    use taskmanager_core::{
+        language::Language,
+        platform::{inventory::StartupSource::*, parse::reports::windows_startup},
+    };
+    let _time = clock::scoped_virtual(None);
+    for lang in [Language::English, Language::Spanish] {
+        ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+        let state = AppState::new();
+        state.start_demo();
+        state.edit_settings(|s| s.language = lang);
+        let service = Arc::new(Delayed::default());
+        state.set_services(service.clone());
+        state.set_page(Page::StartupApps);
+        let mut h = Harness::with_state(state);
+        h.size = Size::new(800., 600.);
+        let mut report = windows_startup("Notes.lnk\t\tC:\\Shared\\Notes.lnk\tCommon Startup\nReader.exe\tMorgan\tC:\\Apps\\Reader.exe\tStartup").unwrap();
+        report.incomplete_startup_sources = vec![Registry, Folder, Other];
+        report.note = "Desktop startup list incomplete. Refresh to retry.".into();
+        service
+            .0
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap()
+            .send(Ok(report))
+            .unwrap();
+        h.frame();
+        h.click("inventory-filter-2");
+        clock::advance(std::time::Duration::from_secs(1));
+        h.frame();
+        assert_eq!(h.label_text("Startup folder"), "2+");
+        for source in [Registry, Other] {
+            assert_eq!(h.label_text(source.label()), "—");
+        }
+        for source in [LogonTask, PackagedApp] {
+            assert_eq!(h.label_text(source.label()), "0");
+        }
+        assert!(!h.visible("startup-toggle") && !h.visible("inventory-share-2"));
+        if let Some(prefix) = std::env::var_os("TASKMANAGER_DESKTOP_PREVIEW") {
+            let mut fb = agg_gui::Framebuffer::new(800, 600);
+            h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+            std::fs::write(
+                format!("{}-{lang:?}.png", prefix.to_string_lossy()),
+                agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 800, 600).unwrap(),
+            )
+            .unwrap();
+        }
+        assert_eq!(h.property("inventory-note", "ellipsis_active"), "false");
+        assert!(h
+            .label_text("inventory-note")
+            .contains(if lang == Language::Spanish {
+                "incompleta"
+            } else {
+                "incomplete"
+            }));
+    }
+}
