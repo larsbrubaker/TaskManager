@@ -132,23 +132,16 @@ fn ram_and_composition_come_from_the_same_vm_reply() {
 fn free_and_speculative_bytes_match_mach() {
     let mut memory = MemoryExtras::new();
     let page = sysctl_u64("hw.pagesize").unwrap();
-    let counts = |memory: &MemoryExtras| {
-        let stats = vm_statistics(memory.host.port()).unwrap();
-        [stats.free_count, stats.speculative_count].map(u64::from)
-    };
+    // Free and speculative counts can fall and rise again between
+    // reads. Even identical surrounding replies do not identify the one
+    // we converted. Check both fields on every live sample instead.
     for _ in 0..30 {
-        let before = counts(&memory);
         let mut ram = MemorySample::default();
-        memory.fill(&mut ram).unwrap();
-        let after = counts(&memory);
-        if before == after {
-            let [inclusive, speculative] = before;
-            let pool = ram.free_pages.unwrap();
-            eprintln!("Mach counts {before:?}, page size {page}, {pool:?}");
-            assert_eq!(pool.speculative, Reading::Value(speculative * page));
-            assert_eq!(pool.free, Reading::Value((inclusive - speculative) * page));
-            return;
-        }
+        let stats = memory.sample_vm(&mut ram).unwrap();
+        let inclusive = u64::from(stats.free_count);
+        let speculative = u64::from(stats.speculative_count);
+        let pool = ram.free_pages.unwrap();
+        assert_eq!(pool.speculative, Reading::Value(speculative * page));
+        assert_eq!(pool.free, Reading::Value((inclusive - speculative) * page));
     }
-    panic!("no stable Mach free count");
 }

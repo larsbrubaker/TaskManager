@@ -368,6 +368,10 @@ impl MemoryExtras {
 
     /// Fill wired, compressed, cached, app, page ins/outs and pressure into `memory`.
     pub fn fill(&mut self, memory: &mut MemorySample) -> Result<(), String> {
+        self.sample_vm(memory).map(|_| ())
+    }
+
+    fn sample_vm(&mut self, memory: &mut MemorySample) -> Result<libc::vm_statistics64, String> {
         memory.committed = Reading::Unsupported;
         if let Some(level) = sysctl_u64("kern.memorystatus_vm_pressure_level") {
             memory.pressure_level = match level {
@@ -466,7 +470,7 @@ impl MemoryExtras {
             self.compression
                 .sample([Some(stats.compressions), Some(stats.decompressions)]),
         );
-        Ok(())
+        Ok(stats)
     }
 }
 
