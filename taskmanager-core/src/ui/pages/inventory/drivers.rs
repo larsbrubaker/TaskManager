@@ -71,10 +71,10 @@ impl Control {
         b.change();
     }
 
-    fn tick(&self) -> u64 {
+    fn tick(&self, frame: &motion::Frame) -> u64 {
         let mut slide = self.slide.borrow_mut();
         if let Some(t) = slide.as_mut() {
-            self.progress.set(t.tick().round() as u64);
+            self.progress.set(frame.tick(t).round() as u64);
             if !t.is_animating() {
                 slide.take();
             }
@@ -287,7 +287,7 @@ fn link_list(b: &Rc<Browser>, d: &Listing, f: &Fonts, indices: &[u32]) -> View {
     let (key, browser, fonts) = (b.clone(), b.clone(), f.clone());
     Box::new(
         Rebuilder::new(
-            move || key.drivers.tick(),
+            move || key.drivers.tick(&key.schedule.layout),
             move || {
                 let progress = browser.drivers.progress.get() as f64 / 1000.;
                 let height = (22. * links.len().min(5) as f64 * progress).round();

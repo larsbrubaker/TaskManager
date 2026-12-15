@@ -30,9 +30,12 @@ impl Control {
         self.fills.borrow_mut().clear();
     }
     fn fill(&self, i: usize) -> f64 {
+        self.sample(i, Transition::tick)
+    }
+    fn sample(&self, i: usize, tick: impl FnOnce(&mut Transition) -> f64) -> f64 {
         let mut fills = self.fills.borrow_mut();
         if let Some(slide) = fills.get_mut(&i) {
-            let value = slide.tick();
+            let value = tick(slide);
             if !slide.is_animating() {
                 fills.remove(&i);
             }
@@ -72,9 +75,9 @@ impl Control {
         )));
         b.change();
     }
-    fn tick(&self) -> u64 {
+    fn tick(&self, frame: &motion::Frame) -> u64 {
         if let Some(slide) = self.slide.borrow_mut().as_mut() {
-            self.height.set(slide.tick());
+            self.height.set(frame.tick(slide));
         }
         // A rounded pixel can reach full height while the drawer is still opening.
         // Reserve the final rebuild (and confirmation) for the exact endpoint.
@@ -195,7 +198,7 @@ pub(super) fn build(b: Rc<Browser>, f: &Fonts, toolbar: View) -> View {
     .with_h_anchor(HAnchor::STRETCH);
     let (key, detail, fonts) = (b.clone(), b.clone(), f.clone());
     let details = Rebuilder::new(
-        move || (key.version.get() << 8) | key.apps.tick(),
+        move || (key.version.get() << 8) | key.apps.tick(&key.schedule.layout),
         move || details(&detail, &fonts),
     )
     .with_h_anchor(HAnchor::STRETCH)
@@ -322,7 +325,7 @@ fn table(b: &Rc<Browser>, f: &Fonts) -> View {
             let v = cell.visuals;
             ctx.set_font(cell.font.clone());
             if cell.col == 0 {
-                let fill = paint.apps.fill(i);
+                let fill = paint.apps.sample(i, |t| paint.schedule.paint.tick(t));
                 ctx.begin_path();
                 ctx.rounded_rect(r.x + 7., r.y + 12., 18., 18., 5.);
                 ctx.set_fill_color(v.text_dim.with_alpha(0.18).lerp(v.accent, fill as f32));

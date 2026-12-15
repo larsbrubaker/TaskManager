@@ -115,7 +115,7 @@ pub(super) fn paint(
             .is_some_and(|s| s.revision.is_some())
         && !Action::available(&row[1]).is_empty()
     {
-        let t = b.switches.position(i, running);
+        let t = b.switches.position(i, running, &b.schedule.paint);
         paint_switch(ctx, &mut rect, t, cell.visuals);
     }
     draw_text(

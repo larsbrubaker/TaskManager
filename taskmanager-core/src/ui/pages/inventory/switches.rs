@@ -80,10 +80,10 @@ impl Switches {
             }
         }
     }
-    pub fn position(&self, i: usize, on: bool) -> f64 {
+    pub fn position(&self, i: usize, on: bool, frame: &motion::Frame) -> f64 {
         self.0
             .borrow_mut()
             .get_mut(&i)
-            .map_or(f64::from(on), Transition::tick)
+            .map_or(f64::from(on), |t| frame.tick(t))
     }
 }

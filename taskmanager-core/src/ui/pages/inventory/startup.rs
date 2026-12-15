@@ -234,7 +234,7 @@ pub(super) fn paint(
         return draw_text(ctx, rect, text, false, v.text_dim);
     };
     if !d.stale && item.editable && !b.state.replaying() {
-        let t = b.switches.position(i, item.enabled);
+        let t = b.switches.position(i, item.enabled, &b.schedule.paint);
         super::paint_switch(ctx, &mut rect, t, v);
     }
     draw_text(

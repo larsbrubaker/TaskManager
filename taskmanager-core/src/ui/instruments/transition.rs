@@ -133,6 +133,12 @@ impl Transition {
             ..Self::new(from, 1., mode)
         }
     }
+    /// Settle a mounted control immediately when reduced motion takes effect.
+    pub fn finish(&mut self) -> f64 {
+        self.active = false;
+        self.next = None;
+        self.to
+    }
     pub fn is_animating(&self) -> bool {
         self.active
     }

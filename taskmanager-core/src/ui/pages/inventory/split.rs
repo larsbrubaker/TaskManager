@@ -32,11 +32,11 @@ impl FilterReveal {
         self.motion.borrow_mut().take();
         self.changed.borrow_mut().clear();
     }
-    pub fn poll(&self, mode: crate::settings::Motion) {
+    pub fn poll(&self, mode: crate::settings::Motion, frame: &motion::Frame) {
         let mut motion = self.motion.borrow_mut();
         if let Some(fade) = motion.as_mut() {
             if mode != crate::settings::Motion::Off {
-                self.opacity.set(fade.tick() as f32);
+                self.opacity.set(frame.tick(fade) as f32);
                 if fade.is_animating() {
                     return;
                 }
@@ -98,12 +98,12 @@ impl Selection {
         self.position.set(None);
         self.slide.borrow_mut().take();
     }
-    pub fn poll(&self) {
+    pub fn poll(&self, frame: &motion::Frame) {
         // Sample the moving row once per layout so every clipped cell paints
         // the same pill, even if a frame deadline falls halfway through paint.
         let mut motion = self.slide.borrow_mut();
         if let Some(slide) = motion.as_mut() {
-            let pos = slide.tick();
+            let pos = frame.tick(slide);
             self.position.set(slide.is_animating().then_some(pos));
             if !slide.is_animating() {
                 motion.take();
@@ -120,6 +120,7 @@ pub(super) fn detail_lines(
 ) -> impl Fn(agg_gui::Label) -> View {
     let fade = reveal_clock(b, key);
     let state = b.state.clone();
+    let schedule = b.schedule.clone();
     if confirm {
         fade.replace(Transition::navigation(1., 1., b.state.settings().motion));
     }
@@ -128,6 +129,7 @@ pub(super) fn detail_lines(
         // itself measures a bare label at its intrinsic width.
         let line = row().add_flex(Box::new(label), 1.);
         let clock = fade.clone();
+        let schedule = schedule.clone();
         let state = state.clone();
         Box::new(
             agg_gui::widgets::Opacity::from_fn(
@@ -138,7 +140,7 @@ pub(super) fn detail_lines(
                     {
                         *fade = Transition::navigation(1., 1., crate::settings::Motion::Off);
                     }
-                    fade.tick()
+                    schedule.paint.tick(&mut fade)
                 },
                 Box::new(line),
             )
@@ -150,9 +152,13 @@ pub(super) fn detail_lines(
 
 pub(super) fn reveal(b: &Browser, key: String, body: View) -> View {
     let fade = reveal_clock(b, key);
+    let schedule = b.schedule.clone();
     Box::new(
-        agg_gui::widgets::Opacity::from_fn(move || fade.borrow_mut().tick(), body)
-            .with_h_anchor(HAnchor::STRETCH),
+        agg_gui::widgets::Opacity::from_fn(
+            move || schedule.paint.tick(&mut fade.borrow_mut()),
+            body,
+        )
+        .with_h_anchor(HAnchor::STRETCH),
     )
 }
 

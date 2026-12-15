@@ -370,3 +370,184 @@ fn floating_settings_keeps_the_earliest_of_two_independent_meter_deadlines() {
     h.frame();
     assert_eq!(window(&h), None);
 }
+
+fn inventory_frames(h: &mut Harness, mode: Motion) {
+    // Ask the page directly, without borrowing a timer from the host,
+    // telemetry, the sidebar, or a different app window.
+    let page = |h: &Harness| {
+        find_panel(h.app.root(), "PageReveal")
+            .unwrap()
+            .next_draw_deadline()
+    };
+    let start = clock::now();
+    let mut frames = 0;
+    while let Some(next) = page(h) {
+        assert!(
+            next > clock::now(),
+            "{:?} stale wake {frames}",
+            h.state.page()
+        );
+        assert!(!find_panel(h.app.root(), "PageReveal").unwrap().needs_draw());
+        clock::advance(next - clock::now());
+        assert!(find_panel(h.app.root(), "PageReveal").unwrap().needs_draw());
+        h.frame();
+        frames += 1;
+        assert!(frames <= 26);
+    }
+    assert_eq!(
+        frames,
+        (0.21 * f64::from(mode.fps())).ceil() as usize,
+        "{:?} {mode:?}",
+        h.state.page()
+    );
+    assert_eq!(
+        clock::since(start),
+        Duration::from_millis(if mode == Motion::Off { 0 } else { 210 })
+    );
+}
+
+#[test]
+fn inventory_app_review_drawer_schedules_open_and_close_until_settled() {
+    let _time = clock::scoped_virtual(None);
+    for mode in [Motion::Fps30, Motion::Fps60, Motion::Fps120, Motion::Off] {
+        ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+        let state = AppState::new();
+        state.start_demo();
+        state.edit_settings(|s| s.motion = mode);
+        state.set_page(Page::InstalledApps);
+        let mut h = Harness::with_state(state);
+        clock::advance(Duration::from_secs(1));
+        h.frame();
+        h.click("app-review");
+        inventory_frames(&mut h, mode);
+        assert!(h.visible("app-confirm"));
+        h.click("app-cancel");
+        inventory_frames(&mut h, mode);
+        assert!(h.visible("app-review"));
+    }
+}
+
+#[test]
+fn inventory_selection_schedules_row_and_detail_fades() {
+    use agg_gui::{Modifiers, MouseButton, Size};
+    let _time = clock::scoped_virtual(None);
+    for page in [Page::StartupApps, Page::Services] {
+        ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+        let state = AppState::new();
+        state.start_demo();
+        state.edit_settings(|s| s.motion = Motion::Fps60);
+        state.set_page(page);
+        let mut h = Harness::with_state(state);
+        h.size = Size::new(1100., 700.);
+        h.frame();
+        let r = h.rect("inventory-search");
+        for dy in [0., 31.] {
+            clock::advance(Duration::from_secs(1));
+            h.frame();
+            let (x, y) = (r.x + 180., 700. - r.y + 158. + dy);
+            h.app.on_mouse_move(x, y);
+            h.app
+                .on_mouse_down(x, y, MouseButton::Left, Modifiers::default());
+            h.app
+                .on_mouse_up(x, y, MouseButton::Left, Modifiers::default());
+            h.frame();
+        }
+        inventory_frames(&mut h, Motion::Fps60);
+    }
+}
+
+#[test]
+fn inventory_merges_mark_and_drawer_wakes_and_forgets_filtered_marks() {
+    use agg_gui::{Modifiers, MouseButton, Size};
+    let _time = clock::scoped_virtual(None);
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let state = AppState::new();
+    state.start_demo();
+    state.edit_settings(|s| s.motion = Motion::Fps60);
+    state.set_page(Page::InstalledApps);
+    let mut h = Harness::with_state(state);
+    h.size = Size::new(1100., 700.);
+    clock::advance(Duration::from_secs(1));
+    h.frame();
+    let wake = |h: &Harness| {
+        find_panel(h.app.root(), "InventoryPanel")
+            .unwrap()
+            .next_draw_deadline()
+    };
+    let mark = |h: &mut Harness| {
+        h.app.on_mouse_move(280., 178.);
+        h.app
+            .on_mouse_down(280., 178., MouseButton::Left, Modifiers::default());
+        h.app
+            .on_mouse_up(280., 178., MouseButton::Left, Modifiers::default());
+        h.app.on_mouse_move(0., 0.);
+        h.frame();
+    };
+    let step = Duration::from_secs_f64(1. / 60.);
+    let start = clock::now();
+    mark(&mut h);
+    assert!(h.visible("app-marked"));
+    assert_eq!(wake(&h), Some(start + step));
+    clock::advance(Duration::from_millis(8));
+    let open = clock::now();
+    h.click("app-review");
+    assert_eq!(wake(&h), Some(start + step));
+    clock::advance(start + step - clock::now());
+    h.frame();
+    assert_eq!(wake(&h), Some(open + step));
+    clock::advance(Duration::from_millis(250));
+    h.frame();
+    assert_eq!(wake(&h), None);
+    mark(&mut h);
+    assert!(wake(&h).is_some());
+    h.click("inventory-search");
+    h.app.on_text_input("no matching app");
+    h.frame();
+    assert_eq!(h.label_text("inventory-count"), "0 of 4 shown");
+    // The focused text field may still have a caret blink scheduled.
+    assert!(wake(&h).is_none_or(|t| t > clock::now() + Duration::from_millis(210)));
+}
+
+#[test]
+fn inventory_driver_links_stop_after_the_last_drawer_frame() {
+    let _time = clock::scoped_virtual(None);
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let state = AppState::new();
+    state.start_demo();
+    state.edit_settings(|s| s.motion = Motion::Fps60);
+    state.set_page(Page::Drivers);
+    let mut h = Harness::with_state(state);
+    clock::advance(Duration::from_secs(1));
+    h.frame();
+    for open in [true, false] {
+        h.click("driver-linked-toggle");
+        inventory_frames(&mut h, Motion::Fps60);
+        assert_eq!(h.visible("driver-link-3"), open);
+    }
+}
+
+#[test]
+fn inventory_switching_motion_off_settles_an_opening_review_in_place() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _time = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_demo();
+    state.edit_settings(|s| s.motion = Motion::Fps60);
+    state.set_page(Page::InstalledApps);
+    let mut h = Harness::with_state(state);
+    h.mark("inventory-search");
+    h.click("app-review");
+    clock::advance(Duration::from_millis(45));
+    h.frame();
+    assert!(!h.visible("app-confirm"));
+    h.state.edit_settings(|s| s.motion = Motion::Off);
+    h.frame();
+    assert!(h.visible("app-confirm"));
+    assert!(h.is_marked("inventory-search"));
+    assert!(find_panel(h.app.root(), "InventoryPanel")
+        .unwrap()
+        .next_draw_deadline()
+        .is_none());
+    h.click("app-cancel");
+    assert!(h.visible("app-review"));
+}

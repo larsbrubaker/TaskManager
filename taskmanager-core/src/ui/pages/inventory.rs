@@ -4,6 +4,7 @@ mod connections;
 mod disk;
 mod drivers;
 mod host;
+mod motion;
 mod services;
 mod sessions;
 mod split;
@@ -202,6 +203,7 @@ impl Listing {
 }
 type Pending = Receiver<Result<Report, String>>;
 struct Browser {
+    schedule: Rc<motion::Schedule>,
     view: Rc<crate::state::Browse>,
     state: AppState,
     request: Cell<Request>,
@@ -308,8 +310,9 @@ impl Browser {
     fn poll(&self) -> u64 {
         self.drivers.poll(self);
         host::poll(self);
-        self.selection.poll();
-        self.reveal.poll(self.state.settings().motion);
+        self.selection.poll(&self.schedule.layout);
+        self.reveal
+            .poll(self.state.settings().motion, &self.schedule.layout);
         if self.state.replaying() {
             let request = self.request.get();
             let report = self.state.recorded_report(request);
@@ -461,6 +464,7 @@ fn listing(state: &AppState, request: Request) -> Rc<Browser> {
     let sort = view.sort.get();
     let filter = view.filter(false);
     Rc::new(Browser {
+        schedule: Rc::default(),
         state: state.clone(),
         request: Cell::new(request),
         pending: RefCell::default(),
@@ -509,6 +513,11 @@ fn browser(state: &AppState, fonts: &Fonts) -> View {
     }
     let b = listing(state, request);
     b.load(request);
+    motion::wrap(b.clone(), content(b, state, fonts, request))
+}
+
+fn content(b: Rc<Browser>, state: &AppState, fonts: &Fonts, request: Request) -> View {
+    use Request::*;
     let search = b.clone();
     let mut toolbar = row().with_v_anchor(VAnchor::STRETCH).add_flex(
         Box::new(
@@ -570,9 +579,12 @@ fn browser(state: &AppState, fonts: &Fonts) -> View {
         return apps::build(b, fonts, Box::new(toolbar));
     }
     let (key, summary, f) = (b.clone(), b.clone(), fonts.clone());
-    let stats = Rebuilder::new(move || key.poll(), move || visuals::overview(&summary, &f))
-        .with_h_anchor(HAnchor::STRETCH)
-        .with_v_anchor(VAnchor::STRETCH);
+    let stats = Rebuilder::new(
+        revision_of(move || (key.poll(), key.state.settings().motion)),
+        move || visuals::overview(&summary, &f),
+    )
+    .with_h_anchor(HAnchor::STRETCH)
+    .with_v_anchor(VAnchor::STRETCH);
     if matches!(request, Drivers | Connections) {
         return split::build(b, fonts, Box::new(toolbar), Box::new(stats));
     }

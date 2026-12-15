@@ -199,7 +199,7 @@ pub(super) fn overview(b: &Rc<Browser>, f: &Fonts) -> View {
                     fade.take();
                 }
                 if let Some(motion) = fade.as_mut() {
-                    let value = motion.tick();
+                    let value = owner.schedule.paint.tick(motion);
                     if motion.is_animating() {
                         return value;
                     }
