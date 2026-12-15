@@ -282,6 +282,10 @@ impl DemoMachine {
             write_bps: reading(rates, load.disk_write_bps),
             active_pct: reading(rates, load.disk_active_pct),
             response_ms: reading(rates, load.disk_response_ms),
+            // Approximate concurrent requests in the simulated workload.
+            in_flight: Some(
+                ((iops[0] + iops[1]) * f64::from(load.disk_response_ms) / 1000.).round() as u64,
+            ),
             iops: Some(iops.map(|rate| reading(rates, rate))),
             operations: Some(self.disk_operations.map(|n| Reading::Value(n as u64))),
             total_read: Reading::Value(self.disk_read_total as u64),

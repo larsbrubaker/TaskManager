@@ -512,6 +512,7 @@ fn response_time_chart_survives_idle_periods_and_replay_without_inventing_activi
         snapshot.disks.push(DiskSample {
             id: "disk0".into(),
             response_ms: ms,
+            in_flight: (generation == 1).then_some(7),
             active_pct: Reading::Unsupported,
             ..Default::default()
         });
@@ -522,11 +523,13 @@ fn response_time_chart_survives_idle_periods_and_replay_without_inventing_activi
     h.size = Size::new(1100., 700.);
     h.frame();
     assert_eq!(h.label_text("disk-response"), "0.12 ms");
+    assert_eq!(h.label_text("disk-in-flight"), "7");
     assert!(!h.visible("disk-activity"));
     h.click("status-record");
     sample(2, Reading::Unavailable);
     h.frame();
     assert_eq!(h.label_text("disk-response"), "Unavailable");
+    assert_eq!(h.label_text("disk-in-flight"), "Unavailable");
     assert_eq!(
         state
             .telemetry()
@@ -540,10 +543,12 @@ fn response_time_chart_survives_idle_periods_and_replay_without_inventing_activi
     h.click("status-stop");
     h.click("status-play");
     assert_eq!(h.label_text("disk-response"), "0.12 ms");
+    assert_eq!(h.label_text("disk-in-flight"), "7");
     clock::advance(Duration::from_secs(1));
     state.tick_recorder();
     h.frame();
     assert_eq!(h.label_text("disk-response"), "Unavailable");
+    assert_eq!(h.label_text("disk-in-flight"), "Unavailable");
 }
 
 #[test]

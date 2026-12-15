@@ -324,6 +324,7 @@ fn linux_disk_reaches_performance() {
     let preview = std::env::var_os("TASKMANAGER_DISK_PREVIEW");
     let mut previous = None;
     let mut last_busy = 0.;
+    let mut last_pending = None;
     let mut requests = [Reading::Unavailable; 2];
     let mut timed = 0;
     // Optional bounded test traffic for an otherwise idle disposable VM.
@@ -356,6 +357,7 @@ fn linux_disk_reaches_performance() {
         let after = totals();
         let sample = snapshot.disk(&id).unwrap();
         assert!(sample.in_flight.is_some());
+        last_pending = sample.in_flight;
         requests = sample.operations.unwrap();
         for (i, total) in [sample.total_read, sample.total_written]
             .into_iter()
@@ -384,6 +386,11 @@ fn linux_disk_reaches_performance() {
     std::thread::sleep(Duration::from_millis(380));
     app.layout(Size::new(1100., 700.));
     app.paint(&mut GfxCtx::new(&mut fb));
+    let pending = find_widget_by_id(app.root(), "disk-in-flight")
+        .and_then(|w| w.as_any())
+        .and_then(|a| a.downcast_ref::<Label>())
+        .unwrap();
+    assert_eq!(pending.text_str(), last_pending.unwrap().to_string());
     let label = find_widget_by_id(app.root(), "disk-activity")
         .and_then(|w| w.as_any())
         .and_then(|a| a.downcast_ref::<Label>())

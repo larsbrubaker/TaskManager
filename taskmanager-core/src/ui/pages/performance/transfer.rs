@@ -177,7 +177,8 @@ pub(super) fn charts(
         body = body.add(keys).add(fixed(85. + share, plot));
     }
     if lower_row {
-        let mut lower = WeightedWrapRow::new(238., 126. + share, 16.);
+        let minimum = if timing.len() == 3 { 166. } else { 238. };
+        let mut lower = WeightedWrapRow::new(minimum, 126. + share, 16.);
         for plot in timing {
             lower.push(
                 chart(
@@ -213,6 +214,8 @@ pub(in crate::ui::pages) fn disk_timing(
     };
     let active = visible(Id::DiskActive(id.into()));
     let response = visible(Id::DiskResponse(id.into()));
+    let pending = visible(Id::DiskInFlight(id.into()));
+    let compact = active.is_some() && response.is_some() && pending.is_some();
     let graph = |channel| {
         TraceGraph::new(channel)
             .styled(style)
@@ -238,7 +241,7 @@ pub(in crate::ui::pages) fn disk_timing(
         let ch = Channel::Network;
         plots.push(DevicePlot {
             channel: ch,
-            title: "Response time",
+            title: if compact { "Latency" } else { "Response time" },
             name: "disk-response-plot",
             reading: latency(h.latest().unwrap_or_default()),
             graph: graph(ch)
@@ -246,6 +249,24 @@ pub(in crate::ui::pages) fn disk_timing(
                 .with_scale(ch, Some(h), previous, current)
                 .inspect(f, &data.timeline, Some(h))
                 .link_cursor(cursor, 3, Some(Box::new(latency)), None),
+        });
+    }
+    if let Some(h) = pending {
+        // At least four requests keep the integer axis ticks distinct.
+        let previous = ceiling(h.previous_window(style.columns(), style.regions()).0).max(4.);
+        let current = ceiling(style.visible(h)).max(4.);
+        let ch = Channel::Memory;
+        let count = |value: Reading<f32>| display(value, |n| format!("{n:.0}"));
+        plots.push(DevicePlot {
+            channel: ch,
+            title: "In flight",
+            name: "disk-in-flight-plot",
+            reading: count(h.latest().unwrap_or_default()),
+            graph: graph(ch)
+                .count_axes(f, previous, current)
+                .with_scale(ch, Some(h), previous, current)
+                .inspect(f, &data.timeline, Some(h))
+                .link_cursor(cursor, 4, Some(Box::new(count)), None),
         });
     }
     plots

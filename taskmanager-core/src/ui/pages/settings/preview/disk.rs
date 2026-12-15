@@ -10,11 +10,13 @@ pub(super) struct Sources {
 
 fn observed(data: &TelemetryState) -> impl Iterator<Item = &SeriesId> {
     data.history().ids().filter(|key| {
-        matches!(key, SeriesId::DiskActive(_) | SeriesId::DiskResponse(_))
-            && data
-                .history()
-                .get(key)
-                .is_some_and(|h| h.values().rev().any(f32::is_finite))
+        matches!(
+            key,
+            SeriesId::DiskActive(_) | SeriesId::DiskResponse(_) | SeriesId::DiskInFlight(_)
+        ) && data
+            .history()
+            .get(key)
+            .is_some_and(|h| h.values().rev().any(f32::is_finite))
     })
 }
 
@@ -30,7 +32,9 @@ impl Sources {
         for d in &drives {
             entries.push((format!("overview:{}", d.id), d.name.clone()));
             if measured.iter().any(|series| match series {
-                SeriesId::DiskActive(key) | SeriesId::DiskResponse(key) => key == &d.id,
+                SeriesId::DiskActive(key)
+                | SeriesId::DiskResponse(key)
+                | SeriesId::DiskInFlight(key) => key == &d.id,
                 _ => false,
             }) {
                 entries.push((format!("timing:{}", d.id), d.name.clone()));
@@ -54,7 +58,14 @@ impl Sources {
             if self.measured.contains(&SeriesId::DiskResponse(id.into())) {
                 titles.push(f.tr("Response time"));
             }
-            titles.join(" / ")
+            if self.measured.contains(&SeriesId::DiskInFlight(id.into())) {
+                titles.push(f.tr("In flight"));
+            }
+            if titles.len() == 3 {
+                f.tr("Disk timing").into()
+            } else {
+                titles.join(" / ")
+            }
         } else {
             format!("{} / {}", f.tr("Read"), f.tr("Write"))
         };

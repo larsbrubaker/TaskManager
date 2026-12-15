@@ -126,6 +126,8 @@ fn chart_captions_fit_with_live_values_and_return_to_pairs_on_resize() {
                         full_label(&h, id);
                     }
                     if first == "disk-activity" {
+                        full_label(&h, "disk-in-flight-caption");
+                        full_label(&h, "disk-in-flight");
                         for id in [
                             "stat-Read",
                             "stat-Write",

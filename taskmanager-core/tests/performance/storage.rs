@@ -147,6 +147,7 @@ fn transfer_graphs_grow_together_and_restore_their_original_size_without_a_tick(
                 "disk-iops-plot",
                 "disk-activity-plot",
                 "disk-response-plot",
+                "disk-in-flight-plot",
             ][..],
         ),
         (

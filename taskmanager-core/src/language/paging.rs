@@ -1,6 +1,9 @@
 //! Spanish captions for memory activity and per-sample counters.
 pub(super) fn spanish(original: &str) -> &str {
     match original {
+        "In flight" => "En curso",
+        "Latency" => "Latencia",
+        "Disk timing" => "Actividad del disco",
         "Read requests" => "Lecturas",
         "Write requests" => "Escrituras",
         "Completed requests since the disk counters reset" => {

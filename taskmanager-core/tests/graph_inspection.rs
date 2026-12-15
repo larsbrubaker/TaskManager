@@ -184,6 +184,7 @@ fn disk_cursor_tracks_operations_bytes_activity_and_latency_in_both_directions()
             "disk-iops-plot",
             "disk-activity-plot",
             "disk-response-plot",
+            "disk-in-flight-plot",
         ],
     );
 }
@@ -573,11 +574,27 @@ fn network_cursor_tracks_bytes_and_packets_in_both_directions() {
 
 #[test]
 fn settings_disk_timing_fades_in_place_and_links_percent_to_milliseconds() {
+    disk_preview(
+        taskmanager_core::language::Language::English,
+        "TASKMANAGER_DISK_PREVIEW",
+    );
+}
+
+#[test]
+fn compact_spanish_disk_preview_keeps_all_three_labels() {
+    disk_preview(
+        taskmanager_core::language::Language::Spanish,
+        "TASKMANAGER_DISK_SPANISH",
+    );
+}
+
+fn disk_preview(language: taskmanager_core::language::Language, preview: &str) {
     use agg_gui::{Key, Modifiers};
     let _time = clock::scoped_virtual(None);
     ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
     let state = AppState::new();
     state.start_interactive_demo();
+    state.edit_settings(|p| p.language = language);
     state.set_page(Page::Settings);
     let mut h = Harness::with_state(state.clone());
     h.size = Size::new(1100., 700.);
@@ -608,16 +625,37 @@ fn settings_disk_timing_fades_in_place_and_links_percent_to_milliseconds() {
     h.frame();
     assert_linked(
         &mut h,
-        ["settings-disk-activity-plot", "settings-disk-response-plot"],
+        [
+            "settings-disk-activity-plot",
+            "settings-disk-response-plot",
+            "settings-disk-in-flight-plot",
+        ],
     );
     h.size = Size::new(800., 600.);
     h.frame();
     h.click("pref-compress");
     h.frame();
-    assert!(h
-        .label_text("settings-preview-range")
-        .contains("compressed"));
-    if let Some(path) = std::env::var_os("TASKMANAGER_DISK_PREVIEW") {
+    assert!(h.label_text("settings-preview-range").contains(
+        if language == taskmanager_core::language::Language::English {
+            "compressed"
+        } else {
+            "comprimid"
+        }
+    ));
+    for id in [
+        "settings-disk-activity",
+        "settings-disk-response",
+        "settings-disk-in-flight",
+    ] {
+        let label = agg_gui::widget::find_widget_by_id(h.app.root(), id)
+            .unwrap()
+            .as_any()
+            .unwrap()
+            .downcast_ref::<agg_gui::Label>()
+            .unwrap();
+        assert_eq!(label.shown_text(), label.text_str(), "{id}");
+    }
+    if let Some(path) = std::env::var_os(preview) {
         let mut fb = agg_gui::Framebuffer::new(800, 600);
         h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
         std::fs::write(
