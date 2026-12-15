@@ -321,43 +321,8 @@ fn floating_language_change_keeps_window_and_recording_open() {
     assert_eq!(h.label_text("flight-mode"), "GRABANDO");
 }
 
-#[test]
-fn section_navigation_is_interruptible_and_keeps_controls_mounted() {
-    let _time = clock::scoped_virtual(None);
-    let mut h = settings();
-    h.mark("pref-smooth");
-    let start = h.rect("pref-smooth").y;
-    let bar = h.rect("jump-window");
-    h.click("jump-window");
-    clock::advance(Duration::from_millis(65));
-    h.frame();
-    let mid = h.rect("pref-smooth").y;
-    assert!(mid > start + 40.);
-    h.click("jump-appearance");
-    clock::advance(Duration::from_millis(50));
-    h.frame();
-    let returning = h.rect("pref-smooth").y;
-    assert!(returning > start && returning < mid);
-    clock::advance(Duration::from_millis(500));
-    h.frame();
-    assert_eq!(h.rect("pref-smooth").y, start);
-    assert_eq!(h.rect("jump-window"), bar);
-    assert!(h.is_marked("pref-smooth"));
-    h.click("jump-graphs");
-    clock::advance(Duration::from_millis(400));
-    h.frame();
-    assert!(h.rect("settings-preview-range").y < bar.y);
-    assert!(h.rect("pref-span").y > 36.);
-    h.click("jump-appearance");
-    clock::advance(Duration::from_millis(50));
-    h.frame();
-    h.app.on_mouse_wheel(580., 440., -160.);
-    h.frame();
-    let wheel = h.rect("pref-smooth").y;
-    clock::advance(Duration::from_millis(500));
-    h.frame();
-    assert!(h.rect("pref-smooth").y >= wheel - 1.);
-}
+#[path = "settings/navigation.rs"]
+mod navigation;
 
 #[test]
 fn motion_off_jumps_immediately_and_only_shows_available_groups() {

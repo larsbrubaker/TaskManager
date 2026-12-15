@@ -184,7 +184,8 @@ struct Position {
     active: usize,
     position: f64,
     scroll_start: f64,
-    clipped_at: f64,
+    rebased_at: f64,
+    progress: f64,
     position_start: f64,
     slide: Option<Transition>,
 }
@@ -194,7 +195,8 @@ impl Position {
     fn select(&mut self, index: usize, distance: f64, mode: Motion) {
         self.active = index;
         self.scroll_start = self.offset.get();
-        self.clipped_at = 0.;
+        self.rebased_at = 0.;
+        self.progress = 0.;
         self.position_start = self.position;
         for h in &mut self.highlights {
             h.start = h.level;
@@ -216,7 +218,8 @@ impl Position {
                 .collect();
         }
         let current = self.offset.get();
-        let resized = self.limit != limit;
+        let previous_limit = self.limit;
+        let resized = previous_limit != limit;
         self.limit = limit;
         if self.active >= stops.len() {
             self.select(0, 0., mode);
@@ -251,15 +254,23 @@ impl Position {
             let mix = |start: f64, end: f64| start * (1. - t) + end * t;
             if self.pinned {
                 let target = stops[self.active].top.min(limit);
-                // Rebase only if a resize clips the current frame. Otherwise
-                // the viewport follows the underline even as its target moves.
-                let progress = (t - self.clipped_at) / (1. - self.clipped_at);
+                // A large change to the destination must not replay the elapsed
+                // part of the slide at the new scale. Anchor the remaining ease
+                // to the last painted pixel. Single-pixel adjustments can track
+                // the underline directly without accumulating rounding errors.
+                let old_target = stops[self.active].top.min(previous_limit);
+                if (target - old_target).abs() > 1. {
+                    self.scroll_start = current.min(limit);
+                    self.rebased_at = self.progress;
+                }
+                let progress = (t - self.rebased_at) / (1. - self.rebased_at);
                 let offset = self.scroll_start + (target - self.scroll_start) * progress;
                 if offset > limit {
                     self.scroll_start = limit;
-                    self.clipped_at = t;
+                    self.rebased_at = t;
                 }
                 self.offset.set(offset.round().min(limit));
+                self.progress = t;
             }
             self.position = mix(self.position_start, self.active as f64);
             for (i, h) in self.highlights.iter_mut().enumerate() {
