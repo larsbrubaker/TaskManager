@@ -72,7 +72,13 @@ pub(super) fn event_rate(n: f64) -> String {
 /// Measure localized captions against the actual space beside controls.
 /// Keep the alternate label mounted off-tree so resizing allocates nothing.
 pub(super) fn caption(full: View, short: View) -> View {
+    caption_with_reserve(full, short, 0.)
+}
+
+/// Reserve room for fluctuating values so the prefix stays stable between samples.
+pub(super) fn caption_with_reserve(full: View, short: View, reserve: f64) -> View {
     Box::new(Caption {
+        reserve,
         bounds: Rect::default(),
         active: vec![full],
         spare: short,
@@ -80,6 +86,7 @@ pub(super) fn caption(full: View, short: View) -> View {
     })
 }
 struct Caption {
+    reserve: f64,
     bounds: Rect,
     active: Vec<View>,
     spare: View,
@@ -114,17 +121,25 @@ impl Widget for Caption {
             &mut self.active[0]
         };
         let natural = full.layout(agg_gui::Size::new(f64::MAX, size.height));
-        let compact = natural.width > size.width;
+        // A fitted column measured without a width still needs its final
+        // allocation so both readouts can use the entire cell.
+        let stretch = self.reserve > 0.;
+        let compact = natural.width.max(self.reserve) + f64::from(stretch) > size.width;
         if compact != self.compact {
             std::mem::swap(&mut self.active[0], &mut self.spare);
             self.compact = compact;
         }
-        let shown = if compact {
+        let shown = if compact || stretch {
             self.active[0].layout(size)
         } else {
             natural
         };
-        self.active[0].set_bounds(Rect::new(0., 0., shown.width, shown.height));
+        self.active[0].set_bounds(Rect::new(
+            0.,
+            0.,
+            if stretch { size.width } else { shown.width },
+            shown.height,
+        ));
         agg_gui::Size::new(size.width, shown.height)
     }
     fn paint(&mut self, _: &mut dyn DrawCtx) {}

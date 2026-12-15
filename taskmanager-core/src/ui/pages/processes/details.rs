@@ -190,7 +190,7 @@ pub(super) fn build(b: &Rc<Browser>, fonts: &Fonts) -> View {
             .with_ellipsis_mode(elide)
             .with_name("process-path"),
     ));
-    let mut grid = row().with_v_anchor(VAnchor::STRETCH);
+    let mut grid = row().with_gap(6.).with_v_anchor(VAnchor::STRETCH);
     let stats = [
         (
             "Identity",
@@ -223,41 +223,6 @@ pub(super) fn build(b: &Rc<Browser>, fonts: &Fonts) -> View {
                 .tr(&display(p.cpu_time, properties::cpu_duration))
                 .to_owned(),
         ),
-        (
-            "Memory",
-            fonts.tr(&display(p.memory, format_bytes)).to_owned(),
-            format!(
-                "{}  {}",
-                fonts.tr("Peak"),
-                fonts.tr(&display(p.peak_memory, format_bytes))
-            ),
-        ),
-        (
-            "Disk I/O",
-            format!(
-                "{}  {}",
-                fonts.tr("Read"),
-                fonts.tr(&display(p.disk_read_bps, format_rate))
-            ),
-            format!(
-                "{}  {}",
-                fonts.tr("Write"),
-                fonts.tr(&display(p.disk_write_bps, format_rate))
-            ),
-        ),
-        (
-            "Network",
-            format!(
-                "{}  {}",
-                fonts.tr("In"),
-                fonts.tr(&display(p.net_rx_bps, format_rate))
-            ),
-            format!(
-                "{}  {}",
-                fonts.tr("Out"),
-                fonts.tr(&display(p.net_tx_bps, format_rate))
-            ),
-        ),
     ];
     let style = b.state.settings();
     for (name, a, c) in stats {
@@ -265,9 +230,13 @@ pub(super) fn build(b: &Rc<Browser>, fonts: &Fonts) -> View {
             .with_gap(3.)
             .add(Box::new(label(fonts, fonts.tr(name), 12.).with_dim(true)));
         for (index, value) in [a, c].into_iter().enumerate() {
-            let mut text = readout(fonts, style, &value, 12.)
-                .with_h_anchor(HAnchor::STRETCH)
-                .with_ellipsis_if_clipped(true);
+            let mut text = if name == "Identity" && index == 1 {
+                label(fonts, &value, 12.).with_name("process-status")
+            } else {
+                readout(fonts, style, &value, 12.)
+            }
+            .with_h_anchor(HAnchor::STRETCH)
+            .with_ellipsis_if_clipped(true);
             let mut hint = value;
             if name == "Processor" && index == 1 {
                 text = text.with_name("process-cpu-time");
@@ -284,6 +253,107 @@ pub(super) fn build(b: &Rc<Browser>, fonts: &Fonts) -> View {
             }
             stack = stack.add(Box::new(text.with_tooltip(hint)));
         }
+        grid = grid.add_flex(Box::new(stack), 1.);
+    }
+    // Choose one format per column so both directions stay aligned. Keep
+    // the full wording on hover even when the labels switch on resize.
+    let compact = |value: &str| {
+        if value == fonts.tr("Unavailable") {
+            fonts.tr("N/A").to_owned()
+        } else {
+            value.replace("/sec", "/s")
+        }
+    };
+    let peak = fonts.tr(&display(p.peak_memory, format_bytes)).to_owned();
+    let memory = fonts.tr(&display(p.memory, format_bytes)).to_owned();
+    let rate = |id, name, short: char, reading| {
+        let value = fonts.tr(&display(reading, format_rate)).to_owned();
+        (
+            id,
+            format!("{}  {value}", fonts.tr(name)),
+            format!("{short} {}", compact(&value)),
+        )
+    };
+    let spanish = fonts.language == crate::language::Language::Spanish;
+    for (name, widest, lines) in [
+        (
+            "Memory",
+            format!("{}  1023.9 MB", fonts.tr("Peak")),
+            [
+                ("process-memory", memory.clone(), compact(&memory)),
+                (
+                    "process-peak",
+                    format!("{}  {peak}", fonts.tr("Peak")),
+                    format!("{} {}", fonts.tr("Max"), compact(&peak).replace(' ', "")),
+                ),
+            ],
+        ),
+        (
+            "Disk I/O",
+            format!("{}  88.8 MB/sec", fonts.tr("Write")),
+            [
+                rate(
+                    "process-disk-read",
+                    "Read",
+                    if spanish { 'L' } else { 'R' },
+                    p.disk_read_bps,
+                ),
+                rate(
+                    "process-disk-write",
+                    "Write",
+                    if spanish { 'E' } else { 'W' },
+                    p.disk_write_bps,
+                ),
+            ],
+        ),
+        (
+            "Network",
+            format!("{}  88.8 MB/sec", fonts.tr("Out")),
+            [
+                rate(
+                    "process-net-in",
+                    "In",
+                    crate::fonts::fa::ARROW_DOWN,
+                    p.net_rx_bps,
+                ),
+                rate(
+                    "process-net-out",
+                    "Out",
+                    crate::fonts::fa::ARROW_UP,
+                    p.net_tx_bps,
+                ),
+            ],
+        ),
+    ] {
+        let pair = |short: bool| -> View {
+            let mut stack = FlexColumn::new()
+                .with_h_anchor(HAnchor::STRETCH)
+                .with_fit_width(true)
+                .with_gap(3.);
+            for (id, full, small) in &lines {
+                stack = stack.add(Box::new(
+                    readout(
+                        fonts,
+                        style,
+                        if short { small } else { full },
+                        if short { 11. } else { 12. },
+                    )
+                    .with_h_anchor(HAnchor::STRETCH)
+                    .with_name(*id)
+                    .with_tooltip(full)
+                    .with_ellipsis_if_clipped(true),
+                ));
+            }
+            Box::new(stack)
+        };
+        let stack = column()
+            .with_gap(3.)
+            .add(Box::new(label(fonts, fonts.tr(name), 12.).with_dim(true)))
+            .add(ranking::caption_with_reserve(
+                pair(false),
+                pair(true),
+                agg_gui::measure_text_metrics(&fonts.display(style), &widest, 12.).width,
+            ));
         grid = grid.add_flex(Box::new(stack), 1.);
     }
     body = body.add(performance::fixed(68., Box::new(grid)));

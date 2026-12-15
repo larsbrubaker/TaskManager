@@ -46,6 +46,15 @@ fn properties_show_user_and_kernel_time_only_when_reported() {
     h.click("process-properties");
     assert!(!h.visible("property-user-time"));
     assert_eq!(h.label_text("process-cpu-time"), "5 s");
+    for width in [800., 980., 1100.] {
+        h.size.width = width;
+        h.frame();
+        assert_eq!(
+            h.property("property-start", "ellipsis_active"),
+            "false",
+            "{width}"
+        );
+    }
     let height = h.rect("process-table").height;
     json["cpu_split"] =
         serde_json::json!({"user":Duration::from_millis(5000),"kernel":Duration::from_millis(112)});
@@ -328,4 +337,152 @@ fn task_messages_reverse_together_and_preserve_recorded_gaps() {
     state.edit_settings(|p| p.motion = Motion::Off);
     h.click("property-read-toggle");
     assert_eq!(h.tooltip("property-written").as_deref(), Some("0 B"));
+}
+
+#[test]
+fn compact_process_readings_fit_and_recover_full_labels_on_resize() {
+    use taskmanager_core::language::Language;
+    let _clock = clock::scoped_virtual(None);
+    for lang in [Language::Spanish, Language::English] {
+        for font in [DisplayFont::NotoSans, DisplayFont::CascadiaCode] {
+            ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+            let state = AppState::new();
+            state.start_interactive_demo();
+            state.edit_settings(|s| {
+                s.language = lang;
+                s.display_font = font;
+                s.motion = Motion::Off;
+            });
+            let mut h = Harness::with_state(state);
+            h.click("top-process-0");
+            h.click("process-properties");
+            let ids = [
+                "property-start",
+                "process-peak",
+                "process-disk-read",
+                "process-disk-write",
+                "process-net-in",
+                "process-net-out",
+            ];
+            let mut tips = vec![];
+            for width in [1340., 800., 980., 1100., 1340.] {
+                h.size = Size::new(width, 600.);
+                h.frame();
+                for id in ids.into_iter().chain(["process-status"]) {
+                    assert_eq!(
+                        h.property(id, "ellipsis_active"),
+                        "false",
+                        "{width} {font:?} {lang:?} {id}: {}",
+                        h.label_text(id)
+                    );
+                }
+                let current: Vec<_> = ids.iter().map(|id| h.tooltip(id).unwrap()).collect();
+                if tips.is_empty() {
+                    tips = current.clone();
+                }
+                assert_eq!(current, tips);
+                assert!(tips[0].ends_with(" UTC"));
+                if width == 1340. {
+                    for (id, tip) in ids.iter().zip(&tips) {
+                        assert_eq!(&h.label_text(id), tip);
+                    }
+                }
+                if width == 800. {
+                    assert!(h.label_text("property-start").contains(&tips[0][..19]));
+                    for (id, tip) in ids[2..].iter().zip(&tips[2..]) {
+                        let number = tip.split_whitespace().nth(1).unwrap();
+                        assert!(h.label_text(id).contains(number), "{id}");
+                    }
+                    if let Some(prefix) = std::env::var_os("TASKMANAGER_COMPACT_DETAILS") {
+                        let mut fb = agg_gui::Framebuffer::new(800, 600);
+                        h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+                        std::fs::write(
+                            format!("{}-{lang:?}-{font:?}.png", prefix.to_string_lossy()),
+                            agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 800, 600)
+                                .unwrap(),
+                        )
+                        .unwrap();
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn compact_process_rates_keep_directions_stable_as_load_changes() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let key = ProcessKey::new(17, 22);
+    let state = AppState::new();
+    state.start_native(Default::default());
+    state.edit_settings(|s| {
+        s.motion = Motion::Off;
+        s.display_font = DisplayFont::CascadiaCode;
+    });
+    let push = |rate, generation| {
+        let mut p = ProcessRow::new(key, "Monitor");
+        p.peak_memory = Value(1023 * 1024 * 1024);
+        p.disk_read_bps = rate;
+        p.disk_write_bps = rate;
+        p.net_rx_bps = rate;
+        p.net_tx_bps = rate;
+        let mut snapshot = Snapshot::new(clock::now());
+        snapshot.generation = generation;
+        snapshot.processes = Value(ProcessTable::new(vec![p]));
+        state.ingest(snapshot.into());
+    };
+    push(Value(0.), 1);
+    state.show_process(key);
+    let mut h = Harness::with_state(state.clone());
+    h.size = Size::new(800., 600.);
+    h.frame();
+    let ids = [
+        "process-disk-read",
+        "process-disk-write",
+        "process-net-in",
+        "process-net-out",
+    ];
+    let directions = |h: &Harness| {
+        ids.map(|id| {
+            h.label_text(id)
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .to_owned()
+        })
+    };
+    let first = directions(&h);
+    assert_ne!(first[0], first[1]);
+    assert_ne!(first[2], first[3]);
+    for (i, rate) in [
+        Value(12.3 * 1024. * 1024.),
+        taskmanager_core::Reading::Unavailable,
+        taskmanager_core::Reading::Unsupported,
+        Value(0.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        push(rate, 2 + i as u64);
+        h.frame();
+        assert_eq!(directions(&h), first);
+        for id in ids.into_iter().chain(["process-peak"]) {
+            assert_eq!(
+                h.property(id, "ellipsis_active"),
+                "false",
+                "{id}: {}",
+                h.label_text(id)
+            );
+        }
+        if i == 1 {
+            assert!(h
+                .tooltip("process-disk-write")
+                .unwrap()
+                .ends_with("Unavailable"));
+        }
+        if i == 2 {
+            assert!(h.label_text("process-net-in").ends_with('—'));
+        }
+    }
 }

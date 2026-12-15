@@ -391,7 +391,10 @@ pub(super) fn append(
                 exact
             };
             // Keep headings short enough for six cells in a compact panel.
+            let short_start =
+                b.properties.compact.get() && *id == "start" && value.ends_with(" UTC");
             let caption = match *id {
+                "start" if short_start => "Started (UTC)",
                 "messages-sent" => "Msgs sent",
                 "messages-received" => "Msgs in",
                 "unix-calls" => "Unix calls",
@@ -495,12 +498,21 @@ pub(super) fn append(
             }
             let cell: View = Box::new(
                 column().with_gap(1.).add(Box::new(heading)).add(Box::new(
-                    readout(f, style, value, 13.)
-                        .with_color(ink)
-                        .with_name(format!("property-{id}"))
-                        .with_tooltip(exact.as_deref().unwrap_or(value))
-                        .with_ellipsis_if_clipped(true)
-                        .with_h_anchor(HAnchor::STRETCH),
+                    readout(
+                        f,
+                        style,
+                        if short_start {
+                            value.trim_end_matches(" UTC")
+                        } else {
+                            value
+                        },
+                        if short_start { 12. } else { 13. },
+                    )
+                    .with_color(ink)
+                    .with_name(format!("property-{id}"))
+                    .with_tooltip(exact.as_deref().unwrap_or(value))
+                    .with_ellipsis_if_clipped(true)
+                    .with_h_anchor(HAnchor::STRETCH),
                 )),
             );
             let cell = match (p.fault_detail, *id) {
@@ -511,14 +523,18 @@ pub(super) fn append(
                 _ if io_pair => pair_toggle(b, f, id, cell, |b| &b.messages),
                 _ => cell,
             };
-            line = line.add_flex(
-                cell,
-                if columns == 5 && matches!(*id, "start" | "uptime") {
-                    1.55
-                } else {
-                    1.
-                },
-            );
+            // Keep both rows aligned, including recordings without CPU splits.
+            let weight = if matches!(*id, "start" | "uptime") {
+                match (columns, b.properties.compact.get()) {
+                    (5, true) => 1.8,
+                    (5, false) => 1.55,
+                    (_, true) => 1.35,
+                    (_, false) => 1.2,
+                }
+            } else {
+                1.
+            };
+            line = line.add_flex(cell, weight);
         }
         let browser = b.clone();
         let fade = agg_gui::widgets::Opacity::from_fn(
