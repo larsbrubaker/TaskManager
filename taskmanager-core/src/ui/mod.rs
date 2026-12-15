@@ -42,6 +42,7 @@ pub fn build_root(state: &AppState, fonts: &Fonts) -> Box<dyn Widget> {
     let (key, row_state, row_fonts) = (state.clone(), state.clone(), fonts.clone());
     let settings = pages::settings::Navigation::default();
     let navigation = chrome::sidebar::Navigation::new(state);
+    let playback = page_reveal::Playback::default();
     let row = Rebuilder::new(
         move || key.appearance_version(),
         move || {
@@ -50,6 +51,7 @@ pub fn build_root(state: &AppState, fonts: &Fonts) -> Box<dyn Widget> {
                 &row_fonts.localized(&row_state),
                 settings.clone(),
                 navigation.clone(),
+                &playback,
             )
         },
     )
@@ -70,6 +72,7 @@ fn window_row(
     fonts: &Fonts,
     settings: pages::settings::Navigation,
     navigation: chrome::sidebar::Navigation,
+    playback: &page_reveal::Playback,
 ) -> Box<dyn Widget> {
     let sidebar = navigation.build(state, fonts);
     let content = FlexColumn::new()
@@ -83,7 +86,7 @@ fn window_row(
             chrome::title_row::build,
         ))
         .add_flex(
-            page_reveal::wrap(
+            playback.wrap(
                 state,
                 versioned(
                     state,

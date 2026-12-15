@@ -88,30 +88,31 @@ fn settings_button_keeps_its_footer_insets() {
     }
 }
 
+fn settings_tabs(h: &mut Harness, elapsed: u64) -> Vec<u8> {
+    clock::advance(Duration::from_millis(elapsed));
+    h.app.layout(h.size);
+    let mut fb = Framebuffer::new(h.size.width as u32, h.size.height as u32);
+    h.app.paint(&mut GfxCtx::new(&mut fb));
+    let data = fb.pixels_flipped();
+    let w = h.size.width as usize;
+    (58..96)
+        .flat_map(|y| &data[(w * y + 300) * 4..(w * y + 1040) * 4])
+        .copied()
+        .collect::<Vec<_>>()
+}
+
 // Compare the same fixed region of Settings over time. Input must be
 // live on the first frame, before the entrance finishes.
 #[test]
 fn page_content_eases_in_at_the_selected_rate_without_moving_controls() {
     let _time = clock::scoped_virtual(None);
     let mut h = sidebar(Motion::Fps30, false);
-    let render = |h: &mut Harness, elapsed: u64| {
-        clock::advance(Duration::from_millis(elapsed));
-        h.app.layout(h.size);
-        let mut fb = Framebuffer::new(h.size.width as u32, h.size.height as u32);
-        h.app.paint(&mut GfxCtx::new(&mut fb));
-        let data = fb.pixels_flipped();
-        let w = h.size.width as usize;
-        (58..96)
-            .flat_map(|y| &data[(w * y + 300) * 4..(w * y + 1040) * 4])
-            .copied()
-            .collect::<Vec<_>>()
-    };
     h.state.open_settings();
-    let first = render(&mut h, 0);
+    let first = settings_tabs(&mut h, 0);
     let target = h.rect("jump-graphs");
-    assert_eq!(render(&mut h, 20), first);
-    let mid = render(&mut h, 60);
-    let end = render(&mut h, 140);
+    assert_eq!(settings_tabs(&mut h, 20), first);
+    let mid = settings_tabs(&mut h, 60);
+    let end = settings_tabs(&mut h, 140);
     let distance = |frame: &[u8]| {
         frame
             .iter()
@@ -121,12 +122,12 @@ fn page_content_eases_in_at_the_selected_rate_without_moving_controls() {
     };
     assert!(distance(&first) > distance(&mid) && distance(&mid) > 0);
     assert_eq!(target, h.rect("jump-graphs"));
-    assert_eq!(render(&mut h, 400), end);
+    assert_eq!(settings_tabs(&mut h, 400), end);
     h.state.edit_settings(|p| p.motion = Motion::Off);
     h.state.set_page(Page::Summary);
     h.frame();
     h.state.open_settings();
-    assert_eq!(render(&mut h, 0), end);
+    assert_eq!(settings_tabs(&mut h, 0), end);
 }
 
 #[test]
@@ -241,4 +242,141 @@ fn appearance_rebuilds_keep_navigation_and_settings_fades_in_flight() {
         assert_ne!(initial[i], fading[i]);
         assert_ne!(fading[i], settled[i]);
     }
+}
+
+#[test]
+fn page_fade_keeps_its_exact_frame_across_appearance_changes() {
+    let _time = clock::scoped_virtual(None);
+    let mut h = sidebar(Motion::Fps60, false);
+    h.state.open_settings();
+    settings_tabs(&mut h, 0);
+    let mid = settings_tabs(&mut h, 55);
+    h.state.toggle_theme();
+    let dark = settings_tabs(&mut h, 0);
+    assert!(dark != mid);
+    h.state.toggle_theme();
+    assert!(
+        settings_tabs(&mut h, 0) == mid,
+        "theme change interrupted the fade"
+    );
+    h.state
+        .edit_settings(|p| p.language = taskmanager_core::language::Language::Spanish);
+    let localized = settings_tabs(&mut h, 0);
+    assert!(localized != mid);
+    h.state
+        .edit_settings(|p| p.language = taskmanager_core::language::Language::English);
+    assert!(
+        settings_tabs(&mut h, 0) == mid,
+        "language change interrupted the fade"
+    );
+    assert!(settings_tabs(&mut h, 155) != mid);
+    assert!(h.app.next_draw_deadline().is_none());
+}
+
+#[test]
+fn late_first_paint_keeps_navigation_on_the_page_clock() {
+    let _time = clock::scoped_virtual(None);
+    let mut h = sidebar(Motion::Fps60, false);
+    travel(&mut h, 700., 0);
+    h.state.set_page(Page::Benchmarks);
+    let mid = travel(&mut h, 700., 100);
+    assert!(mid > 0. && mid < 1., "highlight at {mid}");
+    assert!((travel(&mut h, 700., 110) - 1.).abs() < 0.003);
+    assert!(h.app.next_draw_deadline().is_none());
+}
+
+#[test]
+fn late_first_paint_keeps_inline_settings_in_sync() {
+    let _time = clock::scoped_virtual(None);
+    let mut h = sidebar(Motion::Fps30, false);
+    let initial = colors(&mut h, 0);
+    h.state.open_settings();
+    let mid = colors(&mut h, 100);
+    assert!(mid[0] < initial[0] && mid[1] > initial[1]);
+    let end = colors(&mut h, 110);
+    assert!(end[0] < mid[0] && end[1] > mid[1]);
+    assert!(h.app.next_draw_deadline().is_none());
+    h.state.set_page(Page::Summary);
+    assert_eq!(colors(&mut h, 250), initial);
+    assert!(h.app.next_draw_deadline().is_none());
+}
+
+#[test]
+fn navigation_after_a_paint_pause_gets_a_fresh_reveal() {
+    let _time = clock::scoped_virtual(None);
+    let mut h = sidebar(Motion::Fps60, false);
+    h.state.set_sidebar_visible(false);
+    h.frame();
+    clock::advance(Duration::from_secs(1));
+    h.frame();
+    h.state.set_page(Page::Benchmarks);
+    h.frame();
+    clock::advance(Duration::from_secs(1));
+    h.state.open_settings();
+    let first = settings_tabs(&mut h, 0);
+    let end = settings_tabs(&mut h, 210);
+    assert!(first != end, "a previous fade consumed the new page change");
+    assert!(h.app.next_draw_deadline().is_none());
+}
+
+#[test]
+fn interacting_with_rebuilt_settings_restores_full_contrast_immediately() {
+    let _time = clock::scoped_virtual(None);
+    let mut h = sidebar(Motion::Fps60, false);
+    h.state.open_settings();
+    settings_tabs(&mut h, 0);
+    h.state.toggle_theme();
+    let fading = settings_tabs(&mut h, 35);
+    h.click("jump-appearance");
+    h.app.on_mouse_move(0., 0.);
+    let active = settings_tabs(&mut h, 0);
+    assert!(active != fading);
+    assert!(active == settings_tabs(&mut h, 220));
+    h.state.set_page(Page::Summary);
+    h.frame();
+    clock::advance(Duration::from_millis(250));
+    h.frame();
+    h.state.open_settings();
+    assert!(settings_tabs(&mut h, 0) != active);
+    h.state.edit_settings(|s| s.motion = Motion::Off);
+    assert!(settings_tabs(&mut h, 0) == active);
+    assert!(h.app.next_draw_deadline().is_none());
+}
+
+#[test]
+fn navigation_wakes_on_its_new_cadence_and_sleeps_when_cancelled() {
+    let _time = clock::scoped_virtual(None);
+    let mut h = sidebar(Motion::Fps120, false);
+    h.state.open_settings();
+    h.frame();
+    let start = clock::now();
+    clock::advance(Duration::from_millis(4));
+    h.state.edit_settings(|s| s.motion = Motion::Fps30);
+    h.frame();
+    let next = clock::now() + Duration::from_secs_f64(1. / 30.);
+    assert_eq!(h.app.next_draw_deadline(), Some(next));
+    clock::advance(start + Duration::from_millis(10) - clock::now());
+    assert!(!h.app.wants_draw());
+    clock::advance(next - clock::now());
+    assert!(h.app.wants_draw());
+    h.frame();
+    h.state.edit_settings(|s| s.motion = Motion::Off);
+    h.frame();
+    assert!(h.app.next_draw_deadline().is_none());
+}
+
+#[test]
+fn closing_sidebar_cancels_its_outdated_frame_when_motion_stops() {
+    let _time = clock::scoped_virtual(None);
+    let mut h = sidebar(Motion::Fps60, false);
+    h.state.set_sidebar_visible(false);
+    h.frame();
+    let next = h.app.next_draw_deadline().unwrap();
+    clock::advance(next - clock::now());
+    assert!(h.app.wants_draw());
+    h.frame();
+    h.state.edit_settings(|s| s.motion = Motion::Off);
+    h.frame();
+    assert!(!h.visible(taskmanager_core::ui::chrome::SIDEBAR_ID));
+    assert!(h.app.next_draw_deadline().is_none());
 }

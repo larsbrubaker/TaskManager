@@ -108,6 +108,12 @@ impl Transition {
         slide.duration = (slide.duration * (to - from).abs().sqrt()).max(0.1);
         slide
     }
+    pub fn drawer_at(from: f64, to: f64, mode: Motion, start: Instant) -> Self {
+        Self {
+            start,
+            ..Self::drawer(from, to, mode)
+        }
+    }
     pub fn share_reveal(start: Instant, mode: Motion) -> Self {
         Self {
             start,
@@ -141,6 +147,11 @@ impl Transition {
         self.next = None;
         self.to
     }
+    /// A paused window may still hold an unticked transition when the
+    /// next input arrives. Compare the event time, not the next paint.
+    pub fn ended_by(&self, event: Instant) -> bool {
+        event.saturating_duration_since(self.start).as_secs_f64() >= self.duration
+    }
     pub fn is_animating(&self) -> bool {
         self.active
     }
@@ -151,17 +162,31 @@ impl Transition {
     }
     /// Start the new frame grid here, keeping the original easing curve and
     /// end time. Rounding to a slower grid from time zero would move backwards.
-    pub fn tick_with_motion(&mut self, mode: Motion) -> f64 {
+    fn set_motion(&mut self, mode: Motion) {
         if mode == Motion::Off {
-            return self.finish();
+            self.finish();
+            return;
         }
         if self.active && self.fps != mode.fps() {
             self.cadence_start = clock::since(self.start).as_secs_f64();
             self.fps = mode.fps();
         }
+    }
+    pub fn tick_with_motion(&mut self, mode: Motion) -> f64 {
+        self.set_motion(mode);
         self.tick()
     }
+    /// Widgets that report their own deadline and draw demand can withdraw
+    /// a frame by dropping the transition or changing its rate. Don't leave
+    /// a duplicate wake in the global scheduler.
+    pub fn tick_for_widget(&mut self, mode: Motion) -> f64 {
+        self.set_motion(mode);
+        self.advance(false)
+    }
     pub fn tick(&mut self) -> f64 {
+        self.advance(true)
+    }
+    fn advance(&mut self, schedule: bool) -> f64 {
         self.next = None;
         if !self.active {
             return self.to;
@@ -177,7 +202,9 @@ impl Transition {
         let frame = ((elapsed - origin) * rate + 1e-6).floor();
         let next = (origin + (frame + 1.) / rate).min(duration);
         self.next = Some(self.start + Duration::from_secs_f64(next));
-        animation::request_draw_after(Duration::from_secs_f64((next - elapsed).max(0.)));
+        if schedule {
+            animation::request_draw_after(Duration::from_secs_f64((next - elapsed).max(0.)));
+        }
         let t = ((origin + frame / rate) / duration).min(1.);
         match self.curve {
             Curve::Smooth => self.from + (self.to - self.from) * t * t * (3. - 2. * t),

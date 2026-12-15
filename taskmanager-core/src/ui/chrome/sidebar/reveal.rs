@@ -26,7 +26,7 @@ impl Slide {
         self.target = Some(shown);
         self.width = match self.progress.as_mut() {
             Some(slide) => {
-                let value = slide.tick_with_motion(mode);
+                let value = slide.tick_for_widget(mode);
                 if !slide.is_animating() {
                     self.progress = None;
                 }
@@ -57,6 +57,17 @@ struct Viewport {
     slide: Reveal,
     children: Vec<Box<dyn Widget>>,
     bounds: Rect,
+}
+
+impl Viewport {
+    fn deadline(&self) -> Option<web_time::Instant> {
+        self.slide
+            .0
+            .borrow()
+            .progress
+            .as_ref()
+            .and_then(Transition::deadline)
+    }
 }
 
 impl Widget for Viewport {
@@ -106,19 +117,16 @@ impl Widget for Viewport {
         }
         Size::new(width, available.height)
     }
+    fn needs_draw(&self) -> bool {
+        self.is_visible()
+            && (self.deadline().is_some_and(|t| agg_gui::clock::now() >= t)
+                || self.children[0].needs_draw())
+    }
     fn next_draw_deadline(&self) -> Option<web_time::Instant> {
         if !self.is_visible() {
             return None;
         }
-        earliest_frame(
-            self.slide
-                .0
-                .borrow()
-                .progress
-                .as_ref()
-                .and_then(Transition::deadline),
-            &self.children,
-        )
+        earliest_frame(self.deadline(), &self.children)
     }
     fn paint(&mut self, _: &mut dyn DrawCtx) {}
     fn on_event(&mut self, _: &Event) -> EventResult {

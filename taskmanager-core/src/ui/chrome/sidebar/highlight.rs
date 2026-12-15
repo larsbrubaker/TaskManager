@@ -28,18 +28,23 @@ impl Highlight {
         }
     }
 
-    fn advance(&mut self, selected: bool, motion: Motion) -> f64 {
+    fn advance(&mut self, selected: bool, motion: Motion, start: Option<web_time::Instant>) -> f64 {
         let to = if selected { 1. } else { 0. };
         if motion == Motion::Off {
             self.fade = None;
         } else if self.selected != selected {
-            self.fade = Some(Transition::drawer(self.opacity, to, motion));
+            self.fade = Some(Transition::drawer_at(
+                self.opacity,
+                to,
+                motion,
+                start.unwrap_or_else(agg_gui::clock::now),
+            ));
         }
         self.selected = selected;
         self.opacity = self
             .fade
             .as_mut()
-            .map_or(to, |fade| fade.tick_with_motion(motion));
+            .map_or(to, |fade| fade.tick_for_widget(motion));
         if self.fade.as_ref().is_some_and(|fade| !fade.is_animating()) {
             self.fade = None;
         }
@@ -144,17 +149,17 @@ impl Selection {
             .filter_map(|slot| slot.as_ref()?.deadline())
             .min()
     }
-    fn move_to(&mut self, target: Position, mode: Motion) {
+    fn move_to(&mut self, target: Position, mode: Motion, start: web_time::Instant) {
         if self.target.is_none() || mode == Motion::Off {
             self.slide = None;
             self.position = target;
         } else if self.target != Some(target) {
             self.origin = self.position;
-            self.slide = Some(Transition::navigation(0., 1., mode));
+            self.slide = Some(Transition::share_reveal(start, mode));
         }
         self.target = Some(target);
         if let Some(slide) = self.slide.as_mut() {
-            self.position = self.origin.towards(target, slide.tick_with_motion(mode));
+            self.position = self.origin.towards(target, slide.tick_for_widget(mode));
             if !slide.is_animating() {
                 self.position = target;
                 self.slide = None;
@@ -214,9 +219,13 @@ impl Widget for Rows {
         let mode = self.state.settings().motion;
         let active = inline || self.state.settings_window().get();
         let mut selection = self.selection.borrow_mut();
-        let footer = selection.footer.advance(active, mode);
+        let start = self.state.page_changed_at();
+        // A floating Settings window can open or close without changing pages.
+        let row_selected = !inline;
+        let footer_start = (selection.row.selected != row_selected).then_some(start);
+        let footer = selection.footer.advance(active, mode, footer_start);
         selection.footer_opacity.set(footer);
-        let opacity = selection.row.advance(!inline, mode);
+        let opacity = selection.row.advance(row_selected, mode, Some(start));
         if opacity == 0. {
             selection.target = None;
             selection.slide = None;
@@ -232,7 +241,7 @@ impl Widget for Rows {
         let Some(target) = Position::for_page(selection.last_page) else {
             return;
         };
-        selection.move_to(target, mode);
+        selection.move_to(target, mode, start);
         let y = r.y + (target.offset(r.height) - selection.position.offset(r.height));
         let fill = selection_fill(&ctx.visuals());
         ctx.set_fill_color(fill.with_alpha(fill.a * opacity as f32));
@@ -260,23 +269,26 @@ mod tests {
         let state = AppState::new();
         let mut rows = Selection::new(&state);
         let pos = |page| Position::for_page(page).expect("sidebar row");
-        rows.move_to(pos(Page::Benchmarks), state.settings().motion);
+        let move_to = |rows: &mut Selection, page| {
+            rows.move_to(pos(page), state.settings().motion, clock::now());
+        };
+        move_to(&mut rows, Page::Benchmarks);
         assert!(rows.deadline().is_none());
-        rows.move_to(pos(Page::Summary), state.settings().motion);
+        move_to(&mut rows, Page::Summary);
         clock::advance(Duration::from_millis(80));
-        rows.move_to(pos(Page::Summary), state.settings().motion);
+        move_to(&mut rows, Page::Summary);
         let mid = rows.position;
         assert!(mid.row > 0. && mid.row < pos(Page::Benchmarks).row);
         assert!(mid.divider > 0. && mid.divider < DIVIDER_HEIGHT);
-        rows.move_to(pos(Page::Connections), state.settings().motion);
+        move_to(&mut rows, Page::Connections);
         assert_eq!(rows.position, mid);
         clock::advance(Duration::from_millis(220));
-        rows.move_to(pos(Page::Connections), state.settings().motion);
+        move_to(&mut rows, Page::Connections);
         assert_eq!(rows.position, pos(Page::Connections));
         assert!(rows.deadline().is_none());
-        rows.move_to(pos(Page::Performance), state.settings().motion);
+        move_to(&mut rows, Page::Performance);
         state.edit_settings(|p| p.motion = Motion::Off);
-        rows.move_to(pos(Page::Performance), state.settings().motion);
+        move_to(&mut rows, Page::Performance);
         assert_eq!(rows.position, pos(Page::Performance));
         assert!(rows.deadline().is_none());
     }
