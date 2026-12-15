@@ -7,6 +7,7 @@ mod storage;
 use super::{display, percent};
 use crate::format::{format_bytes, format_rate, format_temperature, format_uptime};
 use crate::settings::Settings;
+use crate::telemetry::series::mean_bytes;
 use crate::telemetry::{MemorySample, PressureLevel, SensorKind};
 use crate::theme::Channel;
 use crate::ui::instruments::TraceGraph;
@@ -271,18 +272,6 @@ pub fn previous_power(data: &TelemetryState, style: Settings) -> Reading<f32> {
 fn count<T: std::fmt::Display>(r: Reading<T>) -> String {
     display(r, |n| n.to_string())
 }
-fn mean_bytes(bytes: Reading<f64>, operations: Reading<f64>) -> Reading<u64> {
-    bytes.and_then(|bytes| {
-        operations.and_then(|ops| {
-            if !bytes.is_finite() || bytes < 0. || !ops.is_finite() || ops <= 0. {
-                return Reading::Unavailable;
-            }
-            let mean = (bytes / ops).round();
-            (mean < u64::MAX as f64).then_some(mean as u64).into()
-        })
-    })
-}
-
 fn size(r: Reading<u64>) -> String {
     display(r, format_bytes)
 }

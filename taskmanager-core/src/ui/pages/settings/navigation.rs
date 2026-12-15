@@ -378,7 +378,7 @@ impl Widget for Panel {
         self.controls.sync();
         self.navigation
             .preview()
-            .advance(&self.controls.state, size.width);
+            .advance(&self.controls.state, size.width, || menu_open(self));
         self.navigation.0.borrow_mut().advance(
             &self.stops,
             self.request.take(),

@@ -163,7 +163,7 @@ pub(super) fn charts(
         ) as View
     };
     let mut timing = disk_timing(data, f, style, id, cursor);
-    let mut split = disk_latency(data, f, style, id, cursor);
+    let mut split = paired(data, f, style, Pair::Latency(id), cursor);
     // Drives without busy and queue counters have room beside the mean.
     if timing.len() <= 1 {
         timing.append(&mut split);
@@ -279,17 +279,53 @@ pub(in crate::ui::pages) fn disk_timing(
 
 /// Compare both directions on the same scale, including while it animates.
 /// Never substitute an idle direction's missing latency with a zero.
-pub(in crate::ui::pages) fn disk_latency(
+pub(in crate::ui::pages) enum Pair<'a> {
+    Latency(&'a str),
+    Requests(&'a str),
+    Packets(&'a str),
+}
+
+pub(in crate::ui::pages) fn paired(
     data: &TelemetryState,
     f: &Fonts,
     style: Settings,
-    id: &str,
+    pair: Pair<'_>,
     cursor: &LinkedCursor,
 ) -> Vec<DevicePlot> {
-    let ids = [
-        Id::DiskReadLatency(id.into()),
-        Id::DiskWriteLatency(id.into()),
-    ];
+    let format: fn(Reading<f32>) -> String = match pair {
+        Pair::Latency(_) => latency,
+        Pair::Requests(_) => request_size,
+        Pair::Packets(_) => packet_size,
+    };
+    let (ids, channel, captions) = match pair {
+        Pair::Latency(id) => (
+            [
+                Id::DiskReadLatency(id.into()),
+                Id::DiskWriteLatency(id.into()),
+            ],
+            Channel::Disk,
+            [
+                ("Read latency", "disk-read-latency-plot"),
+                ("Write latency", "disk-write-latency-plot"),
+            ],
+        ),
+        Pair::Requests(id) => (
+            [Id::DiskReadSize(id.into()), Id::DiskWriteSize(id.into())],
+            Channel::Disk,
+            [
+                ("Avg read size", "disk-read-size-plot"),
+                ("Avg write size", "disk-write-size-plot"),
+            ],
+        ),
+        Pair::Packets(id) => (
+            [Id::NetRxSize(id.into()), Id::NetTxSize(id.into())],
+            Channel::Network,
+            [
+                ("Avg packet in", "packet-in-size-plot"),
+                ("Avg packet out", "packet-out-size-plot"),
+            ],
+        ),
+    };
     let [Some(read), Some(write)] = ids.each_ref().map(|key| data.history().get(key)) else {
         return Vec::new();
     };
@@ -299,51 +335,59 @@ pub(in crate::ui::pages) fn disk_latency(
     {
         return Vec::new();
     }
+    let latency = matches!(pair, Pair::Latency(_));
     let limit = |prior| {
-        ceiling(
-            [read, write]
-                .into_iter()
-                .flat_map(|h| {
-                    if prior {
-                        h.previous_window(style.columns(), style.regions()).0
-                    } else {
-                        style.visible(h)
-                    }
-                })
-                .collect(),
-        )
+        let values = [read, write].into_iter().flat_map(|h| {
+            if prior {
+                h.previous_window(style.columns(), style.regions()).0
+            } else {
+                style.visible(h)
+            }
+        });
+        if latency {
+            ceiling(values.collect())
+        } else {
+            // Round byte axes to powers of two so 4 KB requests sit
+            // on a familiar scale even when the other direction is idle.
+            let peak = values.filter_map(Reading::into_value).fold(1f32, f32::max);
+            f64::from(peak).log2().ceil().exp2()
+        }
     };
     let (old, new) = (limit(true), limit(false));
-    [
-        (
-            read,
-            Channel::Disk,
-            "Read latency",
-            "disk-read-latency-plot",
-        ),
-        (
-            write,
-            Channel::Thermals,
-            "Write latency",
-            "disk-write-latency-plot",
-        ),
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(i, (h, channel, title, name))| DevicePlot {
-        title,
-        name,
-        channel,
-        reading: latency(h.latest().unwrap_or_default()),
-        graph: TraceGraph::new(channel)
-            .styled(style)
-            .sampled(data.sampled_at)
-            .response_axes(f, old, new)
-            .with_scale(channel, Some(h), old, new)
-            .inspect(f, &data.timeline, Some(h))
-            .link_cursor(cursor, 5 + i, Some(Box::new(latency)), None),
-    })
-    .collect()
+    [read, write]
+        .into_iter()
+        .zip([channel, Channel::Thermals])
+        .zip(captions)
+        .enumerate()
+        .map(|(i, ((h, channel), (title, name)))| {
+            let graph = TraceGraph::new(channel)
+                .styled(style)
+                .sampled(data.sampled_at);
+            let graph = if latency {
+                graph.response_axes(f, old, new)
+            } else {
+                graph.byte_axes(f, old, new)
+            };
+            DevicePlot {
+                title,
+                name,
+                channel,
+                reading: format(h.latest().unwrap_or_default()),
+                graph: graph
+                    .with_scale(channel, Some(h), old, new)
+                    .inspect(f, &data.timeline, Some(h))
+                    .link_cursor(cursor, 5 + i, Some(Box::new(format)), None),
+            }
+        })
+        .collect()
+}
+
+fn request_size(value: Reading<f32>) -> String {
+    display(value, |n| crate::format::format_bytes(n.round() as u64))
+}
+
+fn packet_size(value: Reading<f32>) -> String {
+    display(value, |n| crate::format::packet_bytes(n.round() as u64))
 }
 
 fn latency(value: Reading<f32>) -> String {

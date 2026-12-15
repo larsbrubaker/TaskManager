@@ -704,6 +704,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 // Stay on one plot for each sweep so the pointer never crosses a gutter.
                 let plot = match control {
+                    _ if expected == "settings-disk-read-size" => "settings-disk-read-size-plot",
+                    _ if expected == "settings-packet-in-size" => "settings-packet-in-size-plot",
                     _ if engine => "settings-gpu-engine-plot",
                     "preview-network" => "settings-network-packets-plot",
                     "preview-disk" => "settings-byte-plot",
@@ -714,7 +716,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     _ => "settings-preview-graph",
                 };
                 let r = agg_gui::widget::find_widget_screen_rect(app.root(), plot)
-                    .ok_or("missing preview")?;
+                    .ok_or_else(|| format!("missing preview plot {plot}"))?;
                 let t = (frame - 14) as f64 / (last - 14) as f64;
                 let fraction = 0.22 + 0.54 * t * t * (3. - 2. * t);
                 app.on_mouse_move(r.x + r.width * fraction, 700. - r.y - r.height * 0.5);

@@ -2,11 +2,12 @@
 mod common;
 #[path = "settings/neural.rs"]
 mod neural;
+#[path = "settings/sizes.rs"]
+mod sizes;
 use agg_gui::{clock, ui_thread, Size};
 use common::Harness;
 use std::time::Duration;
 use taskmanager_core::{settings::Motion, AppState, Page};
-
 #[test]
 fn hovering_a_sample_changes_the_plot_only_and_tracks_new_samples() {
     let _time = clock::scoped_virtual(None);
@@ -82,7 +83,6 @@ fn hovering_a_sample_changes_the_plot_only_and_tracks_new_samples() {
         assert_eq!(h.rect("settings-preview-graph"), current);
     }
 }
-
 #[test]
 fn summary_inspection_preserves_click_through_and_clears_on_window_exit() {
     let _time = clock::scoped_virtual(None);

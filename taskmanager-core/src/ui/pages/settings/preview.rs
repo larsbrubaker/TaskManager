@@ -41,26 +41,8 @@ const CHOICES: [(Plot, &str, &str, char); 8] = [
         fa::THERMOMETER_HALF,
     ),
 ];
-fn available(state: &AppState, inventory: &picker::Inventory) -> [bool; CHOICES.len()] {
-    let Some(data) = state.telemetry() else {
-        return CHOICES.map(|(plot, ..)| plot == Plot::Cpu);
-    };
-    let m = data.machine();
-    let memory = data.latest().is_some_and(|s| s.memory.used.is_value())
-        || m.memory.total.is_value()
-        || data
-            .history()
-            .get(&SeriesId::MemoryUsed)
-            .is_some_and(|h| h.values().next().is_some());
-    CHOICES.map(|(plot, ..)| match plot {
-        Plot::Cpu => true,
-        Plot::Energy | Plot::Thermals | Plot::Npu => !inventory.entries(plot).is_empty(),
-        Plot::Memory => memory,
-        Plot::Disk => !m.disks.is_empty(),
-        Plot::Network => !m.networks.is_empty(),
-        Plot::Gpu => !m.gpus.is_empty(),
-    })
-}
+use performance::transfer::{paired, Pair};
+use picker::available;
 
 #[derive(Clone, Default)]
 pub(super) struct Preview(Rc<RefCell<Mix>>);
@@ -147,14 +129,14 @@ impl Preview {
         self.0.borrow().fade.as_ref().and_then(Transition::deadline)
     }
 
-    pub(super) fn advance(&self, s: &AppState, width: f64) {
+    pub(super) fn advance(&self, s: &AppState, width: f64, menu_open: impl FnOnce() -> bool) {
         let mut mix = self.0.borrow_mut();
         if mix.compact != (width < 680.) {
             mix.compact = width < 680.;
             mix.revision = mix.revision.wrapping_add(1);
         }
         if let Some(data) = s.telemetry() {
-            mix.refresh(&data);
+            mix.refresh(&data, menu_open);
         }
         let choices = available(s, &mix.inventory);
         mix.advance(choices, s.settings().motion);
@@ -270,11 +252,11 @@ impl Preview {
                 let chosen = mix.shown_id.as_deref().and_then(|id| {
                     all.iter().find(|d| match (&d.id, plot) {
                         (SeriesId::GpuUtil(key), Plot::Gpu)
+                        | (SeriesId::NetRx(key), Plot::Network)
                         | (SeriesId::DiskRead(key), Plot::Disk) => id
                             .split_once(':')
                             .is_some_and(|(_, adapter)| adapter == key),
-                        (SeriesId::NpuActive(key), Plot::Npu)
-                        | (SeriesId::NetRx(key), Plot::Network) => id == key,
+                        (SeriesId::NpuActive(key), Plot::Npu) => id == key,
                         _ => false,
                     })
                 });
@@ -321,9 +303,11 @@ fn panel(
     let extended = prefs.compress || prefs.spacing.pixels().is_some();
     let npu = device.is_some_and(|d| matches!(d.id, SeriesId::NpuActive(_)));
     let gpu = device.is_some_and(|d| matches!(d.id, SeriesId::GpuUtil(_)));
-    let disk_view = disk::view(preview.0.borrow().shown_id.as_deref());
-    let timing =
-        matches!(device.map(|d| &d.id), Some(SeriesId::DiskRead(_))) && disk_view.is_some();
+    let transfer_view = disk::view(preview.0.borrow().shown_id.as_deref());
+    let detail = matches!(
+        device.map(|d| &d.id),
+        Some(SeriesId::DiskRead(_) | SeriesId::NetRx(_))
+    ) && transfer_view.is_some();
     let demand = {
         let mix = preview.0.borrow();
         (mix.shown == Plot::Cpu && mix.inventory.cpu.is_demand(mix.shown_id.as_deref()))
@@ -353,7 +337,7 @@ fn panel(
             })
             .flatten()
     };
-    let separate = if timing || comparison == Some(Comparison::Commit) {
+    let separate = if detail || comparison == Some(Comparison::Commit) {
         true
     } else if gpu
         || demand.is_some()
@@ -431,12 +415,16 @@ fn panel(
         );
     }
     if let Some(d) = device {
-        if gpu || timing {
+        if gpu || detail {
             let mut plots = row().with_gap(10.).with_v_anchor(VAnchor::STRETCH);
             let charts = match &d.id {
-                SeriesId::DiskRead(id) if disk_view == Some(disk::ViewKind::Latency) => {
-                    performance::transfer::disk_latency(data, f, prefs, id, cursor)
+                SeriesId::DiskRead(id) if transfer_view == Some(disk::ViewKind::Latency) => {
+                    paired(data, f, prefs, Pair::Latency(id), cursor)
                 }
+                SeriesId::DiskRead(id) if transfer_view == Some(disk::ViewKind::Size) => {
+                    paired(data, f, prefs, Pair::Requests(id), cursor)
+                }
+                SeriesId::NetRx(id) => paired(data, f, prefs, Pair::Packets(id), cursor),
                 SeriesId::DiskRead(id) => {
                     performance::transfer::disk_timing(data, f, prefs, id, cursor)
                 }
@@ -451,7 +439,7 @@ fn panel(
                 ),
                 _ => Vec::new(),
             };
-            if timing {
+            if detail {
                 plots = plots.with_name("settings-preview-graph");
             }
             // Keep both units visible in a narrow three-chart GPU preview.
@@ -475,7 +463,7 @@ fn panel(
                     .with_ellipsis_if_clipped(true)
                     .with_tooltip(format!(
                         "{} · {caption}",
-                        if timing { &d.name } else { &d.subtitle }
+                        if detail { &d.name } else { &d.subtitle }
                     ));
                 let range = (index == 0 && !separate).then(history);
                 let header = gpu::heading(

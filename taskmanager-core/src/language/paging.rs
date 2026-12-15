@@ -1,6 +1,9 @@
 //! Spanish captions for memory activity and per-sample counters.
 pub(super) fn spanish(original: &str) -> &str {
     match original {
+        "Average request size" => "Tamaño medio de E/S",
+        "Packet size" => "Paquetes",
+        "Average packet size" => "Tamaño medio de paquete",
         "Avg packet in" => "Media al recibir",
         "Avg packet out" => "Media al enviar",
         "Average bytes per packet during this sample" => {

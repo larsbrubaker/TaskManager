@@ -16,12 +16,23 @@ pub(super) struct Inventory {
     gpus: gpu::Sources,
     disks: disk::Sources,
     networks: Entries,
+    packet_sizes: Vec<SeriesId>,
     power: Entries,
     thermal: Entries,
     has_total: bool,
     generation: Option<u64>,
     versions: [u64; CHOICES.len()],
 }
+fn packet_sizes(data: &TelemetryState) -> impl Iterator<Item = &SeriesId> {
+    data.history().ids().filter(|id| {
+        matches!(id, SeriesId::NetRxSize(_) | SeriesId::NetTxSize(_))
+            && data
+                .history()
+                .get(id)
+                .is_some_and(|h| h.values().rev().any(f32::is_finite))
+    })
+}
+
 impl Inventory {
     pub(super) fn entries(&self, plot: Plot) -> &[(String, String)] {
         match plot {
@@ -37,10 +48,15 @@ impl Inventory {
     }
     // Do no sorting or allocation on the animation path. Even a new
     // machine snapshot needn't dismiss the menu if its options still match.
-    fn update(&mut self, data: &TelemetryState) -> bool {
+    fn update(&mut self, data: &TelemetryState, menu_open: impl FnOnce() -> bool) -> bool {
         let m = data.machine();
         let same = self.machine.as_ptr() == Arc::as_ptr(m);
         if same && self.generation == Some(data.generation()) {
+            return false;
+        }
+        // A newly measured metric can add an option mid-keystroke. Leave
+        // the open menu mounted and retry on close, unless devices changed.
+        if same && menu_open() {
             return false;
         }
         self.generation = Some(data.generation());
@@ -66,6 +82,7 @@ impl Inventory {
             && self.cpu.matches(data)
             && self.gpus.matches(data)
             && self.disks.matches(data)
+            && self.packet_sizes.iter().eq(packet_sizes(data))
         {
             return false;
         }
@@ -73,11 +90,20 @@ impl Inventory {
         self.machine = Arc::downgrade(m);
         let cpu = cpu::Sources::new(data);
         let (power, thermal) = sensors::entries(m, total);
-        let networks = m
-            .ordered_networks()
-            .into_iter()
-            .map(|n| (n.id.clone(), n.name.clone()))
+        self.packet_sizes = packet_sizes(data).cloned().collect();
+        // Keep the adapter order stable when the first packets arrive.
+        let adapters = m.ordered_networks();
+        let mut networks = adapters
+            .iter()
+            .map(|n| (format!("overview:{}", n.id), n.name.clone()))
             .collect::<Entries>();
+        for n in adapters {
+            if self.packet_sizes.iter().any(
+                |key| matches!(key, SeriesId::NetRxSize(id)|SeriesId::NetTxSize(id) if id == &n.id),
+            ) {
+                networks.push((format!("size:{}", n.id), n.name.clone()));
+            }
+        }
         let disks = disk::Sources::new(data);
         let gpus = gpu::Sources::new(data);
         let npus = neural
@@ -171,8 +197,8 @@ impl Mix {
             .map(|(_, name)| if name.is_empty() { id } else { name.as_str() })
     }
 
-    pub(super) fn refresh(&mut self, data: &TelemetryState) {
-        if !self.inventory.update(data) {
+    pub(super) fn refresh(&mut self, data: &TelemetryState, menu_open: impl FnOnce() -> bool) {
+        if !self.inventory.update(data, menu_open) {
             return;
         }
         self.revision = self.revision.wrapping_add(1);
@@ -183,7 +209,7 @@ impl Mix {
                 .is_some_and(|key| !self.inventory.entries(plot).iter().any(|(id, _)| id == key))
             {
                 // Losing a counter should keep the same drive or adapter.
-                *choice = if matches!(plot, Plot::Gpu | Plot::Disk) {
+                *choice = if matches!(plot, Plot::Gpu | Plot::Disk | Plot::Network) {
                     choice
                         .as_deref()
                         .and_then(|key| key.split_once(':'))
@@ -257,16 +283,47 @@ pub(super) fn build(s: &AppState, f: &Fonts, preview: &Preview) -> Option<View> 
                     None => f.tr(name).to_owned(),
                 };
             }
-            if id == name || name.is_empty() {
-                id.clone()
+            let (metric, id) = if plot == Plot::Network {
+                id.split_once(':').unwrap_or(("", id.as_str()))
+            } else {
+                ("", id.as_str())
+            };
+            let adapter = if id == name || name.is_empty() {
+                id.to_owned()
             } else {
                 format!("{name} · {id}")
+            };
+            if metric == "size" {
+                format!("{} · {adapter}", f.tr("Average packet size"))
+            } else {
+                adapter
             }
         })
         .collect::<Vec<_>>();
+    // Put the adapter in the compact caption too. Full identifiers stay
+    // available in the item tooltip even on the narrowest Settings page.
+    let mut captions = labels.clone();
+    if plot == Plot::Network && mix.compact {
+        for ((key, name), caption) in entries.iter().zip(&mut captions) {
+            if let Some(id) = key.strip_prefix("size:") {
+                let adapter = if name.is_empty()
+                    || entries
+                        .iter()
+                        .filter(|(k, n)| k.starts_with("size:") && n == name)
+                        .count()
+                        > 1
+                {
+                    id
+                } else {
+                    name
+                };
+                *caption = format!("{} · {adapter}", f.tr("Packet size"));
+            }
+        }
+    }
     let state = s.clone();
     let target = preview.clone();
-    let menu = ComboBox::new(labels.clone(), selected, f.ui.clone())
+    let menu = ComboBox::new(captions, selected, f.ui.clone())
         .with_item_tooltips(labels)
         .with_font_size(12.)
         .with_h_anchor(HAnchor::STRETCH)
@@ -287,4 +344,25 @@ pub(super) fn build(s: &AppState, f: &Fonts, preview: &Preview) -> Option<View> 
             agg_gui::animation::request_draw();
         });
     Some(Box::new(menu))
+}
+
+pub(super) fn available(state: &AppState, inventory: &Inventory) -> [bool; CHOICES.len()] {
+    let Some(data) = state.telemetry() else {
+        return CHOICES.map(|(plot, ..)| plot == Plot::Cpu);
+    };
+    let m = data.machine();
+    let memory = data.latest().is_some_and(|s| s.memory.used.is_value())
+        || m.memory.total.is_value()
+        || data
+            .history()
+            .get(&SeriesId::MemoryUsed)
+            .is_some_and(|h| h.values().next().is_some());
+    CHOICES.map(|(plot, ..)| match plot {
+        Plot::Cpu => true,
+        Plot::Energy | Plot::Thermals | Plot::Npu => !inventory.entries(plot).is_empty(),
+        Plot::Memory => memory,
+        Plot::Disk => !m.disks.is_empty(),
+        Plot::Network => !m.networks.is_empty(),
+        Plot::Gpu => !m.gpus.is_empty(),
+    })
 }

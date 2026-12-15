@@ -73,6 +73,9 @@ pub enum SeriesId {
     /// Completed operations per second, independently of request size.
     DiskReadIops(String),
     DiskWriteIops(String),
+    /// Average bytes per completed request in this sample.
+    DiskReadSize(String),
+    DiskWriteSize(String),
     /// Bytes per second.
     NetRx(String),
     /// Bytes per second.
@@ -80,6 +83,9 @@ pub enum SeriesId {
     /// Packets per second, independent of the byte rate.
     NetRxPackets(String),
     NetTxPackets(String),
+    /// Average bytes per packet in this sample.
+    NetRxSize(String),
+    NetTxSize(String),
     /// Percent.
     GpuUtil(String),
     /// Bytes in use. Separate dedicated and unified accounting across provider changes.
@@ -143,6 +149,19 @@ impl MemorySample {
         .into_iter()
         .flatten()
     }
+}
+
+/// Divide before history compression. Idle intervals have no mean.
+pub(crate) fn mean_bytes(bytes: Reading<f64>, operations: Reading<f64>) -> Reading<u64> {
+    bytes.and_then(|bytes| {
+        operations.and_then(|ops| {
+            if !bytes.is_finite() || bytes < 0. || !ops.is_finite() || ops <= 0. {
+                return Reading::Unavailable;
+            }
+            let mean = (bytes / ops).round();
+            (mean < u64::MAX as f64).then_some(mean as u64).into()
+        })
+    })
 }
 
 /// Every series a snapshot carries, with this sample's reading, in a stable order.
@@ -249,6 +268,14 @@ pub fn snapshot_series(s: &Snapshot) -> Vec<(SeriesId, Reading<f32>)> {
         out.push((SeriesId::DiskRead(d.id.clone()), f64_to_f32(d.read_bps)));
         out.push((SeriesId::DiskWrite(d.id.clone()), f64_to_f32(d.write_bps)));
         if let Some([reads, writes]) = d.iops {
+            out.push((
+                SeriesId::DiskReadSize(d.id.clone()),
+                mean_bytes(d.read_bps, reads).map(|v| v as f32),
+            ));
+            out.push((
+                SeriesId::DiskWriteSize(d.id.clone()),
+                mean_bytes(d.write_bps, writes).map(|v| v as f32),
+            ));
             out.push((SeriesId::DiskReadIops(d.id.clone()), f64_to_f32(reads)));
             out.push((SeriesId::DiskWriteIops(d.id.clone()), f64_to_f32(writes)));
         }
@@ -258,6 +285,14 @@ pub fn snapshot_series(s: &Snapshot) -> Vec<(SeriesId, Reading<f32>)> {
         out.push((SeriesId::NetTx(n.id.clone()), f64_to_f32(n.tx_bps)));
         if let Some(packets) = n.packets {
             let [rx, tx] = packets.per_second;
+            out.push((
+                SeriesId::NetRxSize(n.id.clone()),
+                mean_bytes(n.rx_bps, rx).map(|v| v as f32),
+            ));
+            out.push((
+                SeriesId::NetTxSize(n.id.clone()),
+                mean_bytes(n.tx_bps, tx).map(|v| v as f32),
+            ));
             out.push((SeriesId::NetRxPackets(n.id.clone()), f64_to_f32(rx)));
             out.push((SeriesId::NetTxPackets(n.id.clone()), f64_to_f32(tx)));
         }
@@ -432,6 +467,55 @@ mod tests {
             .get(id)
             .map(|h| h.iter().collect())
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn transfer_sizes_keep_fractional_rates_and_leave_independent_gaps() {
+        use crate::telemetry::{NetSample, PacketSample};
+        use Reading::{Unavailable, Value};
+        let mut s = snap(0., &[("d", 1024.)]);
+        let mut store = HistoryStore::new(10);
+        s.networks.push(NetSample {
+            id: "n".into(),
+            rx_bps: Value(375.),
+            tx_bps: Value(0.),
+            ..Default::default()
+        });
+        store.record(&s);
+        let read = SeriesId::DiskReadSize("d".into());
+        let rx = SeriesId::NetRxSize("n".into());
+        assert!(store.get(&read).is_none() && store.get(&rx).is_none());
+        for rate in [0.25, 0., -1., f64::NAN, 2.] {
+            s.disks[0].iops = Some([Value(rate), Value(1.)]);
+            s.networks[0].packets = Some(PacketSample {
+                per_second: [Value(rate), Value(1.)],
+                ..Default::default()
+            });
+            store.record(&s);
+        }
+        assert_eq!(
+            all(&store, &read),
+            [
+                Unavailable,
+                Value(4096.),
+                Unavailable,
+                Unavailable,
+                Unavailable,
+                Value(512.)
+            ]
+        );
+        assert_eq!(
+            all(&store, &rx),
+            [
+                Unavailable,
+                Value(1500.),
+                Unavailable,
+                Unavailable,
+                Unavailable,
+                Value(188.)
+            ]
+        );
+        assert_eq!(all(&store, &SeriesId::NetTxSize("n".into()))[1], Value(0.));
     }
 
     #[test]

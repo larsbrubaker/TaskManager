@@ -12,11 +12,13 @@ pub(super) struct Sources {
 pub(super) enum ViewKind {
     Timing,
     Latency,
+    Size,
 }
 
 pub(super) fn view(key: Option<&str>) -> Option<ViewKind> {
     match key?.split_once(':')?.0 {
         "timing" => Some(ViewKind::Timing),
+        "size" => Some(ViewKind::Size),
         "latency" => Some(ViewKind::Latency),
         _ => None,
     }
@@ -29,6 +31,8 @@ fn observed(data: &TelemetryState) -> impl Iterator<Item = &SeriesId> {
             SeriesId::DiskActive(_)
                 | SeriesId::DiskResponse(_)
                 | SeriesId::DiskInFlight(_)
+                | SeriesId::DiskReadSize(_)
+                | SeriesId::DiskWriteSize(_)
                 | SeriesId::DiskReadLatency(_)
                 | SeriesId::DiskWriteLatency(_)
         ) && data
@@ -60,6 +64,9 @@ impl Sources {
             if measured.iter().any(|key| matches!(key, SeriesId::DiskReadLatency(id) | SeriesId::DiskWriteLatency(id) if id == &d.id)) {
                 entries.push((format!("latency:{}", d.id), d.name.clone()));
             }
+            if measured.iter().any(|key| matches!(key, SeriesId::DiskReadSize(id) | SeriesId::DiskWriteSize(id) if id == &d.id)) {
+                entries.push((format!("size:{}", d.id), d.name.clone()));
+            }
         }
         Self {
             entries,
@@ -71,7 +78,9 @@ impl Sources {
         let Some((view, id)) = key.split_once(':') else {
             return name.into();
         };
-        let metric = if view == "latency" {
+        let metric = if view == "size" {
+            f.tr("Average request size").to_owned()
+        } else if view == "latency" {
             f.tr("Read / write latency").to_owned()
         } else if view == "timing" {
             let mut titles = Vec::new();

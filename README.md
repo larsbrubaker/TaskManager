@@ -482,8 +482,10 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   Scrolling manually interrupts a jump. In Graphs, switch the
   live preview between CPU activity, GPU activity and memory, NPU active time,
   RAM, disk activity, network traffic, Energy and Thermals. Under Disk,
-  switch from read and write rates to active time and response time when
-  available. Hover over either chart to compare the same sample across both.
+  switch from throughput to timing, latency or average request size.
+  Network also offers average packet size for adapters with packet counts.
+  Hover over either chart to compare both directions at the same instant.
+  Idle intervals leave a gap when no requests or packets were counted.
   Under Memory,
   choose Compressor to compare the original size of pages with the RAM
   they occupy after compression. Choose Commit charge to compare committed
@@ -595,7 +597,7 @@ to follow a selection between rows and watch the details update.
 Use `cargo run -p taskmanager-core --example motion -- --backing --animation`
 to watch the shared cursor across memory graphs in `target/motion/backing.png`.
 Use `cargo run -p taskmanager-core --example motion -- --preview --animation`
-to watch the 27-second Settings preview loop in `target/motion/preview.png`. The animation
+to watch the 31-second Settings preview loop in `target/motion/preview.png`. The animation
 stores changed rectangles and preserves every frame's duration. Run
 `cargo test -p taskmanager-core --example motion` to check decoded pixels and timing.
 Use `--benchmarks --animation` to run the three portable benchmarks and watch
