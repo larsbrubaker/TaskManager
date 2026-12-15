@@ -24,5 +24,32 @@ foreach ($pkg in $packages) {
         }
     }
 }
-$desktop = @(Get-CimInstance -ClassName Win32_StartupCommand).Count
+$commands = @(Get-CimInstance -ClassName Win32_StartupCommand)
+$desktop = $commands.Count
+# Independently count registrations absent from CIM using read-only .NET handles.
+if (!$fixture) {
+    $current = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $provided = @{}
+    foreach ($command in $commands) {
+        $location = $command.Location -replace '^HKLM\\','HKEY_LOCAL_MACHINE\' -replace '^HKCU\\','HKEY_CURRENT_USER\' -replace '^HKU\\','HKEY_USERS\'
+        $location = $location -replace "^HKEY_USERS\\$current\\",'HKEY_CURRENT_USER\'
+        $provided[$location + [char]0 + $command.Name] = $true
+    }
+    foreach ($base in [Microsoft.Win32.Registry]::CurrentUser,[Microsoft.Win32.Registry]::LocalMachine) {
+        foreach ($prefix in 'Software','Software\WOW6432Node') {
+            if ($base.Name -eq 'HKEY_CURRENT_USER' -and $prefix -ne 'Software') { continue }
+            foreach ($leaf in 'Run','RunOnce') {
+                $key = $base.OpenSubKey("$prefix\Microsoft\Windows\CurrentVersion\$leaf", $false)
+                if (!$key) { continue }
+                try {
+                    foreach ($name in $key.GetValueNames()) {
+                        if (!$name -or $provided[$key.Name + [char]0 + $name]) { continue }
+                        $value = $key.GetValue($name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                        if ($value -is [string] -and ![string]::IsNullOrWhiteSpace($value)) { $desktop++ }
+                    }
+                } finally { $key.Dispose() }
+            }
+        }
+    }
+}
 'counts' + [char]9 + $packages.Count + [char]9 + $missing + [char]9 + $desktop

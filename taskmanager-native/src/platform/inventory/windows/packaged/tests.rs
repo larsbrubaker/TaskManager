@@ -25,6 +25,7 @@ fn powershell_reads_packaged_startup_tasks_with_distinct_ids_and_partial_access(
         return;
     };
     let mocks = r#"
+function Get-Item {}
 function Get-CimInstance { [pscustomobject]@{Name='Desktop';User='Morgan';Command='Desk.exe';Location='Startup'} }
 function Get-StartApps { [pscustomobject]@{AppID='Mail_xyz!Main'; Name='Mail & Calendar'} }
 function Get-AppxPackage {
@@ -196,7 +197,10 @@ foreach ($folder in [Environment+SpecialFolder]::Startup,[Environment+SpecialFol
 'TM-REFERENCE-KEYS'
 foreach ($path in 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run',
                   'HKLM\Software\Microsoft\Windows\CurrentVersion\Run',
-                  'HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run') {
+                  'HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run',
+                  'HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce',
+                  'HKLM\Software\Microsoft\Windows\CurrentVersion\RunOnce',
+                  'HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\RunOnce') {
     $base = if ($path.StartsWith('HKCU')) { [Microsoft.Win32.Registry]::CurrentUser } else { [Microsoft.Win32.Registry]::LocalMachine }
     $referenceKey = $base.OpenSubKey($path.Substring(5), $false)
     if (!$referenceKey) { continue }
@@ -242,10 +246,10 @@ foreach ($path in 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run',
         .collect::<Vec<_>>();
     actual.sort_unstable();
     values.sort_unstable();
-    assert!(actual == values, "Run entries differ");
+    assert!(actual == values, "Run and RunOnce entries differ");
     assert!(report.startup_incomplete(StartupSource::Registry));
     eprintln!(
-        "Windows Registry fallback matched {} Run entries",
+        "Windows Registry fallback matched {} Run and RunOnce entries",
         actual.len()
     );
     assert!(report.startup_incomplete(StartupSource::Folder));
@@ -279,6 +283,7 @@ function Get-CimInstance {
     throw 'Interrupted'
 }
 function Get-Item($LiteralPath) {
+    if ($LiteralPath -like '*RunOnce') { return }
     if ($LiteralPath -like 'HKLM:*' -and $LiteralPath -notlike '*WOW6432Node*') { throw 'Denied' }
     $key = [pscustomobject]@{Machine=($LiteralPath -like 'HKLM:*')}
     $key | Add-Member ScriptMethod GetValueNames {
@@ -329,4 +334,63 @@ function Get-AppxPackage {}
         [StartupSource::Registry; 4]
     );
     assert!(report.startup.is_empty());
+}
+
+#[test]
+fn successful_desktop_query_still_recovers_run_and_run_once_by_scope() {
+    let Some(exe) = super::super::test_shell() else {
+        return;
+    };
+    let mocks = r#"
+function Get-CimInstance {
+    [pscustomobject]@{Name='SYNC';User='Morgan';Command='From provider';Location='HKEY_USERS\S-1-5-21-123\Software\Microsoft\Windows\CurrentVersion\RunOnce'}
+}
+function Get-Item($LiteralPath) {
+    if ($LiteralPath -like '*WOW6432Node*RunOnce') { throw 'Access denied' }
+    $key = [pscustomobject]@{}
+    $key | Add-Member ScriptMethod GetValueNames { 'Sync' }
+    $key | Add-Member ScriptMethod GetValue { '%LOCALAPPDATA%\Sync.exe' }
+    $key
+}
+function Get-StartApps {}
+function Get-AppxPackage {}
+"#;
+    let script = format!(
+        "{}\n{mocks}\n{}",
+        super::super::PRELUDE,
+        include_str!("../packaged.ps1").replace(
+            "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
+            "'S-1-5-21-123'"
+        )
+    );
+    let output = std::process::Command::new(exe)
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = parse(&String::from_utf8(output.stdout).unwrap()).unwrap();
+    assert_eq!(report.rows.len(), 5);
+    assert_eq!(report.rows[0][2], "From provider");
+    assert!(report.rows[1..]
+        .iter()
+        .all(|r| r[2] == r"%LOCALAPPDATA%\Sync.exe"));
+    assert_eq!(
+        report
+            .rows
+            .iter()
+            .filter(|r| r[3].ends_with("RunOnce"))
+            .count(),
+        2
+    );
+    assert_eq!(report.incomplete_startup_sources, [StartupSource::Registry]);
+    assert_eq!(report.note, DESKTOP_PARTIAL);
+    assert!(report.startup.is_empty());
+    assert_eq!(
+        report.startup_sources.unwrap(),
+        [StartupSource::Registry; 5]
+    );
 }

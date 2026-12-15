@@ -2,10 +2,11 @@
 # Don't mix raw files with CIM entries from the same Startup folder.
 $seenFolders = @{}
 $seenValues = @{}
+$desktopPartial = $false
 try {
     Get-CimInstance Win32_StartupCommand | ForEach-Object {
         WriteRow $_.Name $_.User $_.Command $_.Location
-        if ($_.Location -like '*\Run') {
+        if ($_.Location -match '\\Run(Once)?$') {
             $location = $_.Location -replace '^HKEY_CURRENT_USER\\','HKCU\' -replace '^HKEY_LOCAL_MACHINE\\','HKLM\' -replace '^HKEY_USERS\\','HKU\'
             $seenValues[$location + [char]0 + $_.Name] = $true
         }
@@ -14,11 +15,16 @@ try {
     }
 } catch {
     'TM-DESKTOP-PARTIAL'
-    # Read only fixed Run keys. Match by key and value name, since CIM
-    # may have expanded the command or used the current user's SID.
-    $sid = $null
-    try { $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value } catch {}
-    $run = 'Microsoft\Windows\CurrentVersion\Run'
+    $desktopPartial = $true
+}
+
+# A successful CIM query can omit individual registrations. Keep CIM's
+# display command when the same key and value name were already reported.
+$registryPartial = $false
+$sid = $null
+try { $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value } catch {}
+foreach ($kind in 'Run','RunOnce') {
+    $run = "Microsoft\Windows\CurrentVersion\$kind"
     foreach ($root in 'HKCU\Software','HKLM\Software','HKLM\Software\WOW6432Node') {
         $location = "$root\$run"
         $personal = $root -like 'HKCU\*'
@@ -26,6 +32,7 @@ try {
         $key = $null
         try {
             $key = Get-Item -LiteralPath ($location.Insert(4, ':'))
+            if (!$key) { continue }
             foreach ($name in $key.GetValueNames()) {
                 if (!$name -or $seenValues[$location + [char]0 + $name]) { continue }
                 if ($personal -and $sid -and $seenValues["HKU\$sid\Software\$run" + [char]0 + $name]) { continue }
@@ -34,11 +41,15 @@ try {
                     if ($command -is [string] -and $command.Trim()) {
                         WriteRow $name $user $command $location
                     }
-                } catch { continue }
+                } catch { $registryPartial = $true }
             }
-        } catch { continue }
-        finally { if ($key -is [IDisposable]) { $key.Dispose() } }
+        } catch {
+            if ($_.CategoryInfo.Category -ne 'ObjectNotFound') { $registryPartial = $true }
+        } finally { if ($key -is [IDisposable]) { $key.Dispose() } }
     }
+}
+if ($registryPartial -and !$desktopPartial) { 'TM-REGISTRY-PARTIAL' }
+if ($desktopPartial) {
     foreach ($scope in 'Startup','CommonStartup') {
         if ($seenFolders[$scope]) { continue }
         try {

@@ -109,6 +109,7 @@ fn live_windows_package_inventory() {
 fn package_reference_checks_identity_and_multiple_namespaces() {
     let Some(data) = reference(
         r#"
+$fixture = $true
 function Get-CimInstance { [pscustomobject]@{Name="Notes"} }
 function Get-StartApps { [pscustomobject]@{AppID='Studio.Editor_8wekyb3d8bbwe!Edit'} }
 function Get-AppxPackage {

@@ -11,9 +11,11 @@ pub(super) fn parse(text: &str) -> Result<Report, String> {
     let mut lines = text.trim_start_matches('\u{feff}').lines();
     let mut desktop = String::new();
     let mut desktop_partial = false;
+    let mut registry_partial = false;
     loop {
         match lines.next() {
             Some("TM-PACKAGES") => break,
+            Some("TM-REGISTRY-PARTIAL") => registry_partial = true,
             Some("TM-DESKTOP-PARTIAL") => desktop_partial = true,
             Some(line) => {
                 desktop.push_str(line);
@@ -30,6 +32,11 @@ pub(super) fn parse(text: &str) -> Result<Report, String> {
             StartupSource::Other,
         ]);
         report.note = DESKTOP_PARTIAL.into();
+    } else if registry_partial {
+        report
+            .incomplete_startup_sources
+            .push(StartupSource::Registry);
+        report.note = DESKTOP_PARTIAL.into();
     }
     let mut partial = match lines.next_back() {
         Some("TM-END") => false,
@@ -38,7 +45,7 @@ pub(super) fn parse(text: &str) -> Result<Report, String> {
             report
                 .incomplete_startup_sources
                 .push(StartupSource::PackagedApp);
-            if !desktop_partial {
+            if !desktop_partial && !registry_partial {
                 report.note = PARTIAL.into();
             }
             return Ok(report);
@@ -82,7 +89,7 @@ pub(super) fn parse(text: &str) -> Result<Report, String> {
         report
             .incomplete_startup_sources
             .push(StartupSource::PackagedApp);
-        if !desktop_partial {
+        if !desktop_partial && !registry_partial {
             report.note = PARTIAL.into();
         }
     }
