@@ -42,17 +42,17 @@ const PRELUDE: &str = r#"$ErrorActionPreference='Stop'
 function WriteRow($a,$b,$c,$d) { (($a,$b,$c,$d | ForEach-Object { [string]$_ -replace '[\r\n\t]', ' ' }) -join [char]9) }
 "#;
 
-fn desktop(request: Request) -> Result<Report, String> {
-    use Request::*;
-    let (query, note) = match request {
-        Services => (
-            r#"Get-CimInstance Win32_Service | ForEach-Object {
+const SERVICE_QUERY: &str = r#"Get-CimInstance Win32_Service | ForEach-Object {
     $row = WriteRow $_.DisplayName $_.State $_.ProcessId $_.Name
     $meta = WriteRow $_.Description $_.StartMode $_.AcceptStop $_.PathName
     $row + [char]9 + $meta
-}"#,
-            "Windows services",
-        ),
+}
+'TM-END'"#;
+
+fn desktop(request: Request) -> Result<Report, String> {
+    use Request::*;
+    let (query, note) = match request {
+        Services => (SERVICE_QUERY, "Windows services"),
         Startup => (include_str!("windows/packaged.ps1"), ""),
         Applications => (
             r#"Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*','HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName | ForEach-Object {
@@ -112,15 +112,17 @@ Get-NetUDPEndpoint | ForEach-Object {WriteRow "$($names[$_.OwningProcess]) · $(
     })
 }
 
-fn application_listing(text: &str, note: &str) -> Result<Report, String> {
-    // A failed PowerShell pipeline may leave complete-looking rows on stdout.
-    // Never infer uniqueness or successful removal from an interrupted scan.
-    let rows = text
-        .trim_start_matches('\u{feff}')
+// PowerShell can leave complete-looking rows on stdout after a pipeline fails.
+fn complete_listing<'a>(text: &'a str, error: &str) -> Result<&'a str, String> {
+    text.trim_start_matches('\u{feff}')
         .trim_end_matches(['\r', '\n'])
         .strip_suffix("TM-END")
         .filter(|s| s.is_empty() || s.ends_with('\n'))
-        .ok_or("Incomplete Windows application listing")?;
+        .ok_or_else(|| error.to_owned())
+}
+
+fn application_listing(text: &str, note: &str) -> Result<Report, String> {
+    let rows = complete_listing(text, "Incomplete Windows application listing")?;
     application_rows(rows, note)
 }
 
@@ -166,6 +168,8 @@ fn application_rows(text: &str, note: &str) -> Result<Report, String> {
 fn service_rows(text: &str, note: &str) -> Result<Report, String> {
     use sha2::{Digest, Sha256};
     use taskmanager_core::platform::{inventory::ServiceInfo, parse::reports::windows_service};
+    let text = complete_listing(text, "Incomplete Windows service listing")?;
+    let mut names = std::collections::HashSet::new();
     let mut report = Report {
         note: note.into(),
         ..Default::default()
@@ -174,6 +178,9 @@ fn service_rows(text: &str, note: &str) -> Result<Report, String> {
     let manager = super::scm::Manager::open().ok();
     for line in text.lines().filter(|s| !s.is_empty()) {
         let (row, meta) = windows_service(line).ok_or("Unrecognized Windows service listing")?;
+        if !names.insert(row[3].to_lowercase()) {
+            return Err("Duplicate Windows service name".into());
+        }
         #[cfg(windows)]
         let writable = manager.as_ref().is_some_and(|m| m.can_manage(&row));
         #[cfg(not(windows))]
@@ -213,6 +220,55 @@ fn test_shell() -> Option<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_service_scan_requires_a_complete_unambiguous_listing() {
+        let row = "Files\tRunning\t123\tFixtureSvc\tFile sync\tAuto\tFalse\tapp";
+        for bad in [
+            row.to_owned(),
+            format!("{row}TM-END"),
+            format!("{row}\n{}\nTM-END", row.to_lowercase()),
+        ] {
+            assert!(service_rows(&bad, "").is_err());
+        }
+        let report = service_rows(&format!("\u{feff}{row}\r\nTM-END\r\n"), "").unwrap();
+        assert_eq!(report.rows.len(), 1);
+        assert_eq!(report.services[0].description, "File sync");
+    }
+
+    #[test]
+    fn windows_service_scan_detects_a_pipeline_failure_after_one_row() {
+        let Some(shell) = test_shell() else { return };
+        for fail in [false, true] {
+            let tail = if fail { "throw 'fixture failure'" } else { "" };
+            let script = format!(
+                r#"{PRELUDE}
+function Get-CimInstance {{
+    [pscustomobject]@{{DisplayName='Files';State='Running';ProcessId=123;Name='FixtureSvc';Description="File`tsync";StartMode='Auto';AcceptStop=$false;PathName='app'}}
+    {tail}
+}}
+{SERVICE_QUERY}"#
+            );
+            let output = std::process::Command::new(&shell)
+                .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+                .output()
+                .unwrap();
+            let text = String::from_utf8(output.stdout).unwrap();
+            assert!(text.contains("FixtureSvc"));
+            let result = service_rows(&text, "");
+            if fail {
+                assert!(!output.status.success());
+                assert_eq!(
+                    result.err().as_deref(),
+                    Some("Incomplete Windows service listing")
+                );
+            } else {
+                assert!(output.status.success());
+                assert_eq!(result.unwrap().services[0].description, "File sync");
+            }
+        }
+    }
+
     #[cfg(windows)]
     #[test]
     fn installed_app_artwork_recovers_rgba_and_orientation_from_a_local_icon() {

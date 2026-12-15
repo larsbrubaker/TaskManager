@@ -1,4 +1,4 @@
-//! Follow a live Apple job through the read-only Services view and refresh.
+//! Follow a live job through the read-only Services view and refresh.
 //! This test never issues a service command or logs names from the listing.
 use super::{
     ui::{click, frame, text},
@@ -10,16 +10,21 @@ use agg_gui::{
 };
 use taskmanager_core::{build_app, install_theme_and_fonts, AppState, Page};
 
+#[cfg(target_os = "macos")]
+const NOTE: &str = "Jobs visible to the current launchd session";
+#[cfg(windows)]
+const NOTE: &str = "Windows services";
+
 fn wait(app: &mut App, fb: &mut Framebuffer) {
     let start = Instant::now();
     loop {
         frame(app, fb);
-        if text(app, "inventory-note") == "Jobs visible to the current launchd session" {
+        if text(app, "inventory-note") == NOTE {
             return;
         }
         assert!(
             start.elapsed() < Duration::from_secs(20),
-            "launchd report did not arrive"
+            "service report did not arrive"
         );
         sleep(Duration::from_millis(30));
     }
@@ -30,23 +35,7 @@ fn live_services_selection_survives_refresh() {
     if std::env::var_os("TASKMANAGER_CHECK_SERVICES").is_none() {
         return;
     }
-    let listing = Command::new("/bin/launchctl").arg("list").output().unwrap();
-    assert!(listing.status.success());
-    let text_rows = String::from_utf8(listing.stdout).unwrap();
-    let (job, pid) = [
-        "com.apple.Dock.agent",
-        "com.apple.Finder",
-        "com.apple.SystemUIServer.agent",
-    ]
-    .into_iter()
-    .find_map(|label| {
-        let mut matches = text_rows.lines().filter(|line| line.contains(label));
-        let mut fields = matches.next()?.split_whitespace();
-        let pid = fields.next()?.parse::<u32>().ok()?;
-        (fields.nth(1) == Some(label) && matches.next().is_none()).then_some((label, pid))
-    })
-    .expect("need a running Dock, Finder or SystemUIServer in the GUI session");
-
+    let (job, pid) = running_job();
     agg_gui::ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
     let (_, services) = native_platform();
     let state = AppState::new();
@@ -68,7 +57,11 @@ fn live_services_selection_survives_refresh() {
     frame(&mut app, &mut fb);
     let verify = |app: &App| {
         let title = text(app, "service-selection");
-        assert!(title.starts_with(job) && title.ends_with("Running"));
+        assert!(title.ends_with("Running"));
+        #[cfg(target_os = "macos")]
+        assert!(title.starts_with(job));
+        #[cfg(windows)]
+        assert!(text(app, "service-detail").starts_with(job));
         assert!(text(app, "service-detail").contains(&format!("PID {pid}   ·")));
         for id in [
             "service-start",
@@ -84,4 +77,51 @@ fn live_services_selection_survives_refresh() {
     wait(&mut app, &mut fb);
     verify(&app);
     agg_gui::ui_thread::unbind_current_thread();
+}
+
+#[cfg(target_os = "macos")]
+fn running_job() -> (&'static str, u32) {
+    let listing = Command::new("/bin/launchctl").arg("list").output().unwrap();
+    assert!(listing.status.success());
+    let text_rows = String::from_utf8(listing.stdout).unwrap();
+    [
+        "com.apple.Dock.agent",
+        "com.apple.Finder",
+        "com.apple.SystemUIServer.agent",
+    ]
+    .into_iter()
+    .find_map(|label| {
+        let mut matches = text_rows.lines().filter(|line| line.contains(label));
+        let mut fields = matches.next()?.split_whitespace();
+        let pid = fields.next()?.parse::<u32>().ok()?;
+        (fields.nth(1) == Some(label) && matches.next().is_none()).then_some((label, pid))
+    })
+    .expect("need a running Dock, Finder or SystemUIServer in the GUI session")
+}
+
+#[cfg(windows)]
+fn running_job() -> (&'static str, u32) {
+    // Compare the CIM report with the process hosting Remote Procedure Call.
+    // Its internal name is independent of the Windows display language.
+    let tool = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+        .join("System32")
+        .join("tasklist.exe");
+    let output = Command::new(tool)
+        .args(["/fi", "SERVICES eq RpcSs", "/fo", "csv", "/nh"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let rows = String::from_utf8_lossy(&output.stdout);
+    let mut matches = rows.lines().filter(|line| !line.is_empty());
+    let pid = matches
+        .next()
+        .unwrap()
+        .split(',')
+        .nth(1)
+        .unwrap()
+        .trim_matches('"')
+        .parse::<u32>()
+        .unwrap();
+    assert!(pid > 0 && matches.next().is_none());
+    ("RpcSs", pid)
 }

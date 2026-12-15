@@ -1,6 +1,9 @@
 //! Windows inventory and Settings handoff labels.
 pub(super) fn spanish(original: &str) -> &str {
     match original {
+        "Incomplete Windows service listing" => "Lista de servicios de Windows incompleta",
+        "Duplicate Windows service name" => "Nombre de servicio de Windows duplicado",
+        "Unrecognized Windows service listing" => "No se reconoce la lista de servicios de Windows",
         "Source / state" => "Origen / estado",
         "Tasks" => "Tareas",
         "Logon tasks" => "Tareas de inicio",

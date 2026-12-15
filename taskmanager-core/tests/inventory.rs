@@ -461,12 +461,21 @@ fn failed_refresh_suspends_live_actions_until_a_successful_retry() {
     use taskmanager_core::platform::inventory::{apps::Application, ServiceInfo};
     let _time = clock::scoped_virtual(None);
     ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
-    for (page, action, title) in [
-        (Page::Services, "service-restart", "service-selection"),
-        (Page::InstalledApps, "app-review", "app-name"),
+    for (page, action, title, spanish) in [
+        (
+            Page::Services,
+            "service-restart",
+            "service-selection",
+            false,
+        ),
+        (Page::Services, "service-restart", "service-selection", true),
+        (Page::InstalledApps, "app-review", "app-name", false),
     ] {
         let state = AppState::new();
         state.start_demo();
+        if spanish {
+            state.edit_settings(|s| s.language = taskmanager_core::language::Language::Spanish);
+        }
         let service = Arc::new(Delayed::default());
         state.set_services(service.clone());
         state.set_page(page);
@@ -507,8 +516,16 @@ fn failed_refresh_suspends_live_actions_until_a_successful_retry() {
         }
         assert!(h.visible(action), "{page:?}");
         h.click("inventory-refresh");
-        send(Err("Offline".into()));
+        let error = if spanish {
+            "Incomplete Windows service listing"
+        } else {
+            "Offline"
+        };
+        send(Err(error.into()));
         h.frame();
+        if spanish {
+            assert_eq!(h.label_text("inventory-note"), "Error al actualizar. Se muestran los resultados anteriores. · Lista de servicios de Windows incompleta");
+        }
         assert!(h.label_text(title).contains("Sync"));
         assert!(!h.visible(action));
         h.click("inventory-refresh");

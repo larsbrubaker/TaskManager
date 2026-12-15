@@ -385,8 +385,9 @@ impl Browser {
                         d.report.note = if d.stale {
                             let lang = self.state.settings().language;
                             format!(
-                                "{} · {note}",
-                                lang.text("Refresh failed. Showing previous results.")
+                                "{} · {}",
+                                lang.text("Refresh failed. Showing previous results."),
+                                lang.text(&note)
                             )
                         } else {
                             note

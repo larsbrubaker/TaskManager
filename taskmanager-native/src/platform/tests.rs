@@ -752,7 +752,7 @@ mod linux_desktop;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod load;
 mod process_faults;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod services;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod startup;

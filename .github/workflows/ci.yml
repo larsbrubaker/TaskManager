@@ -72,12 +72,13 @@ jobs:
           TASKMANAGER_CHECK_RPM: "1"
         run: cargo test --workspace
 
-      - name: Compare startup filters and packaged apps with Windows (read only)
+      - name: Compare services, startup filters and packaged apps with Windows (read only)
         if: runner.os == 'Windows'
         env:
+          TASKMANAGER_CHECK_SERVICES: "1"
           TASKMANAGER_CHECK_STARTUP: "1"
           TASKMANAGER_CHECK_APPX: "1"
-        run: cargo test -p taskmanager-native -- live_startup_filters_match_host_definitions live_windows_package_inventory live_desktop_failure_matches_readable_windows_startup_files --nocapture --test-threads=1
+        run: cargo test -p taskmanager-native -- live_services_selection_survives_refresh live_startup_filters_match_host_definitions live_windows_package_inventory live_desktop_failure_matches_readable_windows_startup_files --nocapture --test-threads=1
 
       - name: Check animation frame reconstruction and timing
         run: |

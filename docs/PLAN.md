@@ -247,7 +247,7 @@ macOS checks user LaunchAgent paths, launchd labels and PIDs. Linux distinguishe
 user and system units and only acts on eligible user jobs. Dead references to missing units are excluded. Set `TASKMANAGER_CHECK_SYSTEMD=1` to check system rows are read-only and compare journald with systemctl. Windows checks SCM
 access and queries the service state and PID again on its open handle. The worker
 checks a fresh report before sending a command and reads the result back.
-Refresh retains a unique service by manager and name through PID changes and clears confirmations. The read-only macOS search, PID and refresh check passed with `TASKMANAGER_CHECK_SERVICES=1 cargo test -p taskmanager-native live_services_selection`. Commands have been tested against simulated
+Refresh retains a unique service by manager and name through PID changes and clears confirmations. Windows rejects interrupted scans and duplicate service names. Windows CI compares the selected RPC service PID with tasklist before and after refresh. The equivalent read-only macOS check passed with `TASKMANAGER_CHECK_SERVICES=1 cargo test -p taskmanager-native live_services_selection`. Commands have been tested against simulated
 managers, including denial, timeout, stale identity and automatic relaunch cases.
 Windows and Linux platform modules have been cross-compiled.
 
