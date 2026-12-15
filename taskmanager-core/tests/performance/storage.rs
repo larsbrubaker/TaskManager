@@ -33,6 +33,13 @@ fn disk_request_sizes_follow_the_selected_sample_and_leave_idle_directions_empty
             read_bps: Value(6144.),
             write_bps: Value(0.),
             iops,
+            latency_ms: iops.map(|_| {
+                if generation == 2 {
+                    [Value(0.25), Unavailable]
+                } else {
+                    [Unavailable, Value(1.5)]
+                }
+            }),
             operations: iops.map(|_| [Value(generation * 5000), Unavailable]),
             errors: iops.map(|_| [Value(generation), Unavailable]),
             retries: iops.map(|_| [Value(0), Value(12345)]),
@@ -46,11 +53,14 @@ fn disk_request_sizes_follow_the_selected_sample_and_leave_idle_directions_empty
     assert!(!h.visible("stat-Avg read size"));
     assert!(!h.visible("stat-Read requests"));
     assert!(!h.visible("stat-Read errors"));
+    assert!(!h.visible("disk-read-latency-plot"));
     sample(2, Some([Value(1.5), Value(0.)]));
     h.frame();
     assert_eq!(h.label_text("stat-Avg read size"), "4.0 KB");
     assert_eq!(h.label_text("stat-Avg write size"), "Unavailable");
     assert_eq!(h.label_text("stat-Read errors"), "2");
+    assert_eq!(h.label_text("disk-read-latency"), "0.25 ms");
+    assert_eq!(h.label_text("disk-write-latency"), "Unavailable");
     assert_eq!(h.label_text("stat-Write errors"), "Unavailable");
     assert_eq!(h.label_text("stat-Read requests"), "10 000");
     assert_eq!(h.label_text("stat-Write requests"), "Unavailable");
@@ -67,6 +77,8 @@ fn disk_request_sizes_follow_the_selected_sample_and_leave_idle_directions_empty
     assert_eq!(h.label_text("stat-Avg write size"), "0 B");
     h.click("status-stop");
     h.click("status-play");
+    assert_eq!(h.label_text("disk-read-latency"), "0.25 ms");
+    assert_eq!(h.label_text("disk-write-latency"), "Unavailable");
     assert_eq!(h.label_text("stat-Read requests"), "10 000");
     assert_eq!(h.label_text("stat-Read errors"), "2");
     assert_eq!(h.label_text("stat-Avg read size"), "4.0 KB");
@@ -74,6 +86,8 @@ fn disk_request_sizes_follow_the_selected_sample_and_leave_idle_directions_empty
     state.tick_recorder();
     h.frame();
     assert_eq!(h.label_text("stat-Read requests"), "15 000");
+    assert_eq!(h.label_text("disk-read-latency"), "Unavailable");
+    assert_eq!(h.label_text("disk-write-latency"), "1.50 ms");
     assert_eq!(h.label_text("stat-Read errors"), "3");
     assert_eq!(h.label_text("stat-Avg read size"), "Unavailable");
 }
@@ -148,6 +162,8 @@ fn transfer_graphs_grow_together_and_restore_their_original_size_without_a_tick(
                 "disk-activity-plot",
                 "disk-response-plot",
                 "disk-in-flight-plot",
+                "disk-read-latency-plot",
+                "disk-write-latency-plot",
             ][..],
         ),
         (
@@ -264,4 +280,53 @@ fn packet_plot_preserves_gaps_and_cumulative_errors_in_replay() {
         received.iter().collect::<Vec<_>>(),
         [Value(1.5), Unavailable]
     );
+}
+
+#[test]
+fn disk_latency_captions_stay_visible_when_one_direction_is_idle() {
+    use taskmanager_core::{
+        language::Language,
+        telemetry::{DiskInfo, DiskSample},
+        MachineInfo,
+        Reading::*,
+        Snapshot,
+    };
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_native(
+        MachineInfo {
+            disks: vec![DiskInfo {
+                id: "disk0".into(),
+                name: "Drive".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+        .into(),
+    );
+    state.edit_settings(|s| s.language = Language::Spanish);
+    state.show_performance(SeriesId::DiskRead("disk0".into()));
+    let mut s = Snapshot::new(clock::now());
+    s.generation = 1;
+    s.disks.push(DiskSample {
+        id: "disk0".into(),
+        response_ms: Value(0.25),
+        latency_ms: Some([Value(0.25), Unavailable]),
+        ..Default::default()
+    });
+    state.ingest(s.into());
+    let mut h = Harness::with_state(state);
+    h.size = Size::new(1100., 700.);
+    h.frame();
+    for name in ["disk-response", "disk-read-latency", "disk-write-latency"] {
+        let id = format!("{name}-caption");
+        let caption = agg_gui::widget::find_widget_by_id(h.app.root(), &id)
+            .unwrap()
+            .as_any()
+            .unwrap()
+            .downcast_ref::<agg_gui::Label>()
+            .unwrap();
+        assert_eq!(caption.shown_text(), caption.text_str());
+    }
 }

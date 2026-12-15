@@ -319,13 +319,9 @@ fn panel(
     let compact = preview.0.borrow().compact;
     let extended = prefs.compress || prefs.spacing.pixels().is_some();
     let gpu = device.is_some_and(|d| matches!(d.id, SeriesId::GpuUtil(_)));
-    let timing = matches!(device.map(|d| &d.id), Some(SeriesId::DiskRead(_)))
-        && preview
-            .0
-            .borrow()
-            .shown_id
-            .as_deref()
-            .is_some_and(|id| id.starts_with("timing:"));
+    let disk_view = disk::view(preview.0.borrow().shown_id.as_deref());
+    let timing =
+        matches!(device.map(|d| &d.id), Some(SeriesId::DiskRead(_))) && disk_view.is_some();
     let demand = {
         let mix = preview.0.borrow();
         (mix.shown == Plot::Cpu && mix.inventory.cpu.is_demand(mix.shown_id.as_deref()))
@@ -447,6 +443,9 @@ fn panel(
         if gpu || timing {
             let mut plots = row().with_gap(10.).with_v_anchor(VAnchor::STRETCH);
             let charts = match &d.id {
+                SeriesId::DiskRead(id) if disk_view == Some(disk::ViewKind::Latency) => {
+                    performance::transfer::disk_latency(data, f, prefs, id, cursor)
+                }
                 SeriesId::DiskRead(id) => {
                     performance::transfer::disk_timing(data, f, prefs, id, cursor)
                 }

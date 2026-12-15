@@ -132,36 +132,49 @@ pub(super) fn charts(
             instrument_card_on(body, color(d.channel), v.window_fill),
         );
     };
-    let chart = |channel, name: &str, widget: &str, value: String, graph: TraceGraph| {
-        let header = row()
-            .add_flex(
-                Box::new(
-                    label(f, f.tr(name), 13.)
-                        .with_color(v.text_color)
-                        .with_h_anchor(HAnchor::STRETCH)
-                        .with_ellipsis_if_clipped(true)
-                        .with_name(format!("{widget}-caption"))
-                        .with_tooltip(f.tr(name)),
-                ),
-                1.,
-            )
-            .add(Box::new(
-                readout(f, style, f.tr(&value), 14.)
-                    .with_name(widget)
-                    .with_color(text(channel)),
-            ));
+    let chart = |plot: DevicePlot, stack: bool| {
+        let widget = plot.name.trim_end_matches("-plot");
+        let title = f.tr(plot.title);
+        let caption = Box::new(
+            label(f, title, 13.)
+                .with_color(v.text_color)
+                .with_h_anchor(HAnchor::STRETCH)
+                .with_ellipsis_if_clipped(true)
+                .with_name(format!("{widget}-caption"))
+                .with_tooltip(title),
+        );
+        let value = Box::new(
+            readout(f, style, f.tr(&plot.reading), 14.)
+                .with_name(widget)
+                .with_color(text(plot.channel)),
+        );
+        // Reserve two lines for a row of three, even while values are short.
+        // A new reading or an idle interval must not move the traces.
+        let header: View = if stack {
+            fixed(38., Box::new(column().with_gap(1.).add(caption).add(value)))
+        } else {
+            Box::new(row().add_flex(caption, 1.).add(value))
+        };
         Box::new(
             column()
                 .with_gap(4.)
-                .add(Box::new(header))
-                .add_flex(Box::new(graph), 1.),
+                .add(header)
+                .add_flex(Box::new(plot.graph.with_name(plot.name)), 1.),
         ) as View
     };
-    let timing = disk_timing(data, f, style, id, cursor);
+    let mut timing = disk_timing(data, f, style, id, cursor);
+    let mut split = disk_latency(data, f, style, id, cursor);
+    // Drives without busy and queue counters have room beside the mean.
+    if timing.len() <= 1 {
+        timing.append(&mut split);
+    }
     let lower_row = !timing.is_empty();
     let height = if ops.is_some() { 410. } else { 302. };
     let extra = spare_height(d, height);
-    let share = (extra / (1 + usize::from(ops.is_some()) + usize::from(lower_row)) as f64).floor();
+    let share = (extra
+        / (1 + usize::from(ops.is_some()) + usize::from(lower_row) + usize::from(!split.is_empty()))
+            as f64)
+        .floor();
     // A wrapped legend adds to the card's natural height instead of
     // taking space from the trace. Give unused plot space to throughput.
     let mut plot_height = if ops.is_some() { 109. } else { 119. };
@@ -176,20 +189,12 @@ pub(super) fn charts(
     if let Some((keys, plot)) = ops {
         body = body.add(keys).add(fixed(85. + share, plot));
     }
-    if lower_row {
-        let minimum = if timing.len() == 3 { 166. } else { 238. };
+    for plots in [timing, split].into_iter().filter(|row| !row.is_empty()) {
+        let stack = plots.len() == 3;
+        let minimum = if stack { 166. } else { 238. };
         let mut lower = WeightedWrapRow::new(minimum, 126. + share, 16.);
-        for plot in timing {
-            lower.push(
-                chart(
-                    plot.channel,
-                    plot.title,
-                    plot.name.trim_end_matches("-plot"),
-                    plot.reading,
-                    plot.graph.with_name(plot.name),
-                ),
-                1.,
-            );
+        for plot in plots {
+            lower.push(chart(plot, stack), 1.);
         }
         body = body.add(Box::new(lower));
     }
@@ -270,6 +275,75 @@ pub(in crate::ui::pages) fn disk_timing(
         });
     }
     plots
+}
+
+/// Compare both directions on the same scale, including while it animates.
+/// Never substitute an idle direction's missing latency with a zero.
+pub(in crate::ui::pages) fn disk_latency(
+    data: &TelemetryState,
+    f: &Fonts,
+    style: Settings,
+    id: &str,
+    cursor: &LinkedCursor,
+) -> Vec<DevicePlot> {
+    let ids = [
+        Id::DiskReadLatency(id.into()),
+        Id::DiskWriteLatency(id.into()),
+    ];
+    let [Some(read), Some(write)] = ids.each_ref().map(|key| data.history().get(key)) else {
+        return Vec::new();
+    };
+    if ![read, write]
+        .iter()
+        .any(|h| h.values().rev().any(f32::is_finite))
+    {
+        return Vec::new();
+    }
+    let limit = |prior| {
+        ceiling(
+            [read, write]
+                .into_iter()
+                .flat_map(|h| {
+                    if prior {
+                        h.previous_window(style.columns(), style.regions()).0
+                    } else {
+                        style.visible(h)
+                    }
+                })
+                .collect(),
+        )
+    };
+    let (old, new) = (limit(true), limit(false));
+    [
+        (
+            read,
+            Channel::Disk,
+            "Read latency",
+            "disk-read-latency-plot",
+        ),
+        (
+            write,
+            Channel::Thermals,
+            "Write latency",
+            "disk-write-latency-plot",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (h, channel, title, name))| DevicePlot {
+        title,
+        name,
+        channel,
+        reading: latency(h.latest().unwrap_or_default()),
+        graph: TraceGraph::new(channel)
+            .styled(style)
+            .sampled(data.sampled_at)
+            .response_axes(f, old, new)
+            .with_scale(channel, Some(h), old, new)
+            .inspect(f, &data.timeline, Some(h))
+            .link_cursor(cursor, 5 + i, Some(Box::new(latency)), None),
+    })
+    .collect()
 }
 
 fn latency(value: Reading<f32>) -> String {

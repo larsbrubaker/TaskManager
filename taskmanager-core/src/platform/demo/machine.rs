@@ -276,7 +276,12 @@ impl DemoMachine {
         for (total, rate) in self.disk_operations.iter_mut().zip(iops) {
             *total += rate * dt;
         }
+        // Give the two directions distinct timings while keeping the weighted
+        // mean equal to the response time used by the simulated queue.
+        let write_share = (iops[1] / (iops[0] + iops[1])) as f32;
+        let read_ms = load.disk_response_ms / (1. + write_share);
         s.disks.push(DiskSample {
+            latency_ms: Some([read_ms, 2. * read_ms].map(|ms| reading(rates, ms))),
             id: DISK_ID.to_string(),
             read_bps: reading(rates, load.disk_read_bps),
             write_bps: reading(rates, load.disk_write_bps),

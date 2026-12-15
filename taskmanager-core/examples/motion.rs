@@ -704,6 +704,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     _ if engine => "settings-gpu-engine-plot",
                     "preview-network" => "settings-network-packets-plot",
                     "preview-disk" => "settings-byte-plot",
+                    "preview-disk-metric" if expected == "settings-disk-read-latency" => {
+                        "settings-disk-read-latency-plot"
+                    }
                     "preview-disk-metric" => "settings-disk-response-plot",
                     _ => "settings-preview-graph",
                 };

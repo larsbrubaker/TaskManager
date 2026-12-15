@@ -8,11 +8,29 @@ pub(super) struct Sources {
     pub single: bool,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum ViewKind {
+    Timing,
+    Latency,
+}
+
+pub(super) fn view(key: Option<&str>) -> Option<ViewKind> {
+    match key?.split_once(':')?.0 {
+        "timing" => Some(ViewKind::Timing),
+        "latency" => Some(ViewKind::Latency),
+        _ => None,
+    }
+}
+
 fn observed(data: &TelemetryState) -> impl Iterator<Item = &SeriesId> {
     data.history().ids().filter(|key| {
         matches!(
             key,
-            SeriesId::DiskActive(_) | SeriesId::DiskResponse(_) | SeriesId::DiskInFlight(_)
+            SeriesId::DiskActive(_)
+                | SeriesId::DiskResponse(_)
+                | SeriesId::DiskInFlight(_)
+                | SeriesId::DiskReadLatency(_)
+                | SeriesId::DiskWriteLatency(_)
         ) && data
             .history()
             .get(key)
@@ -39,6 +57,9 @@ impl Sources {
             }) {
                 entries.push((format!("timing:{}", d.id), d.name.clone()));
             }
+            if measured.iter().any(|key| matches!(key, SeriesId::DiskReadLatency(id) | SeriesId::DiskWriteLatency(id) if id == &d.id)) {
+                entries.push((format!("latency:{}", d.id), d.name.clone()));
+            }
         }
         Self {
             entries,
@@ -50,7 +71,9 @@ impl Sources {
         let Some((view, id)) = key.split_once(':') else {
             return name.into();
         };
-        let metric = if view == "timing" {
+        let metric = if view == "latency" {
+            f.tr("Read / write latency").to_owned()
+        } else if view == "timing" {
             let mut titles = Vec::new();
             if self.measured.contains(&SeriesId::DiskActive(id.into())) {
                 titles.push(f.tr("Active time"));

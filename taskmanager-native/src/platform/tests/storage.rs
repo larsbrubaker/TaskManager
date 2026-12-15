@@ -66,7 +66,6 @@ fn physical_storage_reaches_performance() {
         #[cfg(windows)]
         let activity = disk.active_pct;
         let ms = disk.response_ms;
-        #[cfg(target_os = "macos")]
         let latency = disk.latency_ms.unwrap_or_default();
         let ops = disk.iops.expect("operation counts");
         #[cfg(target_os = "macos")]
@@ -130,6 +129,18 @@ fn physical_storage_reaches_performance() {
                     .latest(),
                 Some(rate.map(|n| n as f32))
             );
+        }
+        for (id, reading) in ["disk-read-latency", "disk-write-latency"]
+            .into_iter()
+            .zip(latency)
+        {
+            if let Reading::Value(ms) = reading {
+                let shown = find_widget_by_id(app.root(), id)
+                    .and_then(|w| w.as_any())
+                    .and_then(|a| a.downcast_ref::<Label>())
+                    .expect("latency chart");
+                assert_eq!(shown.text_str(), format!("{ms:.2} ms"));
+            }
         }
         if let Reading::Value(value) = ms {
             assert!(value.is_finite() && value >= 0.);

@@ -22,6 +22,7 @@ pub(super) const STEPS: &[(&str, i32, &str)] = &[
     ("preview-network", 0, "settings-receive"),
     ("preview-disk", 0, "settings-read"),
     ("preview-disk-metric", 1, "settings-disk-response"),
+    ("preview-disk-metric", 1, "settings-disk-read-latency"),
     ("preview-energy", 0, "settings-watts"),
     ("preview-thermals", 0, "settings-hotspot"),
     ("preview-cpu", 0, "settings-temperature"),

@@ -2,6 +2,9 @@
 pub(super) fn spanish(original: &str) -> &str {
     match original {
         "In flight" => "En curso",
+        "Read latency" => "Latencia de lectura",
+        "Write latency" => "Latencia de escritura",
+        "Read / write latency" => "Latencias de E/S",
         "Latency" => "Latencia",
         "Disk timing" => "Actividad del disco",
         "Read requests" => "Lecturas",

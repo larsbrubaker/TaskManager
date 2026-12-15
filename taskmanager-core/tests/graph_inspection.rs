@@ -215,6 +215,19 @@ fn check_linked_plots<const N: usize>(device: taskmanager_core::SeriesId, names:
     h.size = Size::new(1100., 700.);
     h.frame();
     assert_linked(&mut h, names);
+    if names.contains(&"disk-iops-plot") {
+        h.size.height = 1000.;
+        h.frame();
+        assert_linked(
+            &mut h,
+            [
+                "disk-iops-plot",
+                "disk-response-plot",
+                "disk-read-latency-plot",
+                "disk-write-latency-plot",
+            ],
+        );
+    }
 }
 
 #[test]
@@ -241,18 +254,19 @@ fn settings_links_throughput_with_packet_and_disk_operation_rates() {
 }
 
 fn assert_linked<const N: usize>(h: &mut Harness, names: [&str; N]) {
+    let height = h.size.height;
     let plots = names.map(|name| h.rect(name));
     assert!(plots.iter().all(|r| r.height > 60. && r.y > 70.));
     let mut render = |pos: Option<usize>| {
         let (x, y) = pos
             .map(|i| {
                 let r = plots[i];
-                (r.x + r.width * 0.69, 700. - r.y - r.height / 2.)
+                (r.x + r.width * 0.69, height - r.y - r.height / 2.)
             })
             .unwrap_or((20., 20.));
         h.app.on_mouse_move(x, y);
         h.frame();
-        let mut fb = agg_gui::Framebuffer::new(1100, 700);
+        let mut fb = agg_gui::Framebuffer::new(1100, height as u32);
         h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
         let pixels = fb.pixels_flipped();
         plots.map(|r| {
@@ -261,7 +275,7 @@ fn assert_linked<const N: usize>(h: &mut Harness, names: [&str; N]) {
                 .as_chunks::<4400>()
                 .0
                 .iter()
-                .skip((700. - r.y - r.height) as usize)
+                .skip((height - r.y - r.height) as usize)
                 .take(r.height as usize)
                 .flat_map(|line| line[x * 4..(x + r.width as usize) * 4].iter().copied())
                 .collect::<Vec<_>>()
@@ -674,6 +688,40 @@ fn disk_preview(language: taskmanager_core::language::Language, preview: &str) {
     h.click("preview-network");
     h.click("preview-disk");
     assert!(h.visible("settings-disk-response-plot"));
+    let before = h.rect("pref-span");
+    h.click("preview-disk-metric");
+    h.app.on_key_down(Key::ArrowDown, Modifiers::default());
+    h.app.on_key_down(Key::Enter, Modifiers::default());
+    h.frame();
+    assert_eq!(h.rect("pref-span"), before);
+    for id in ["settings-disk-read-latency", "settings-disk-write-latency"] {
+        let label = agg_gui::widget::find_widget_by_id(h.app.root(), id)
+            .unwrap()
+            .as_any()
+            .unwrap()
+            .downcast_ref::<agg_gui::Label>()
+            .unwrap();
+        assert!(label.text_str().ends_with(" ms"));
+        assert_eq!(label.shown_text(), label.text_str());
+    }
+    if let Some(prefix) = std::env::var_os("TASKMANAGER_LATENCY_PREVIEW") {
+        let mut fb = agg_gui::Framebuffer::new(800, 600);
+        h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+        std::fs::write(
+            format!("{}-{language:?}.png", prefix.to_string_lossy()),
+            agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 800, 600).unwrap(),
+        )
+        .unwrap();
+    }
+    h.size = Size::new(1100., 700.);
+    h.frame();
+    assert_linked(
+        &mut h,
+        [
+            "settings-disk-read-latency-plot",
+            "settings-disk-write-latency-plot",
+        ],
+    );
 }
 
 #[test]
