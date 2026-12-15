@@ -476,7 +476,10 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   in the browser. Use the section bar to jump to a group in the page or
   floating window. In narrow windows, hover over a section icon for its name.
   The selected card lights up as you navigate. Changing the theme or language
-  keeps your place. Scrolling manually interrupts a jump. In Graphs, switch the
+  keeps your place. If you use the floating window during an inventory refresh
+  or disk scan, the work continues and the last results stay visible. A language
+  change updates scan progress and searches the translated labels again.
+  Scrolling manually interrupts a jump. In Graphs, switch the
   live preview between CPU activity, GPU activity and memory, NPU active time,
   RAM, disk activity, network traffic, Energy and Thermals. Under Disk,
   switch from read and write rates to active time and response time when

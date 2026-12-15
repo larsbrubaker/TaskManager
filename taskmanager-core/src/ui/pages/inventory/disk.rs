@@ -19,7 +19,44 @@ use agg_gui::ComboBox;
 use sidebar::{capacity_list, sidebar};
 use std::time::Duration;
 
-struct Disk {
+#[derive(Default)]
+enum ScanNote {
+    #[default]
+    Idle,
+    Message(String),
+    Failed(String),
+    Progress {
+        root: String,
+        files: u64,
+        bytes: u64,
+        errors: u64,
+    },
+}
+
+impl ScanNote {
+    fn text(&self, lang: Language) -> String {
+        match self {
+            Self::Idle => String::new(),
+            Self::Message(text) => lang.text(text).into(),
+            Self::Failed(e) => format!("{} · {e}", lang.text("Scan failed")),
+            Self::Progress {
+                root,
+                files,
+                bytes,
+                errors,
+            } => format!(
+                "{} · {files} {} · {} · {errors} {} · {root}",
+                lang.text("Scanning"),
+                lang.text("files"),
+                format_bytes(*bytes),
+                lang.text("errors")
+            ),
+        }
+    }
+}
+
+pub(super) struct Disk {
+    drawer: RefCell<drawer::Motion>,
     volumes: Rc<Browser>,
     files: Rc<Browser>,
     selected: Rc<Cell<usize>>,
@@ -33,7 +70,7 @@ struct Disk {
     focus: Cell<Option<(u64, usize)>>,
     target: RefCell<Option<Target>>,
     job: RefCell<Option<Job>>,
-    note: RefCell<String>,
+    note: RefCell<ScanNote>,
     revision: Cell<u64>,
 }
 impl Disk {
@@ -58,16 +95,16 @@ impl Disk {
             Ok(job) => {
                 self.started.set(agg_gui::clock::now());
                 *self.job.borrow_mut() = Some(job);
-                *self.note.borrow_mut() = "Preparing scan…".into();
+                *self.note.borrow_mut() = ScanNote::Message("Preparing scan…".into());
                 self.poll();
             }
-            Err(e) => *self.note.borrow_mut() = e,
+            Err(e) => *self.note.borrow_mut() = ScanNote::Message(e),
         }
         self.change();
     }
     fn stop(&self) {
         self.job.borrow_mut().take();
-        *self.note.borrow_mut() = "Scan stopped".into();
+        *self.note.borrow_mut() = ScanNote::Message("Scan stopped".into());
         self.change();
     }
     // A scan can finish before the asynchronous volume list. Follow its
@@ -89,7 +126,7 @@ impl Disk {
         self.files.view.scope.set(scope);
         self.follow_scan.set(true);
         self.geometry.reset();
-        self.note.borrow_mut().clear();
+        self.note.take();
         *self.target.borrow_mut() = Some(target);
         self.files.update(|d| {
             d.selected = None;
@@ -105,7 +142,7 @@ impl Disk {
             self.show(target, report, index, scope)
         }
     }
-    fn poll(&self) -> u64 {
+    fn poll(&self) {
         let previous = self.volumes.version.get();
         let sample = self.files.replay_sample.get();
         let volumes = self.volumes.poll();
@@ -132,14 +169,12 @@ impl Disk {
                     bytes,
                     errors,
                 }) => {
-                    let lang = self.state().settings().language;
-                    *self.note.borrow_mut() = format!(
-                        "{} · {files} {} · {} · {errors} {} · {root}",
-                        lang.text("Scanning"),
-                        lang.text("files"),
-                        format_bytes(bytes),
-                        lang.text("errors")
-                    );
+                    *self.note.borrow_mut() = ScanNote::Progress {
+                        root,
+                        files,
+                        bytes,
+                        errors,
+                    };
                     self.change();
                     continue;
                 }
@@ -153,27 +188,28 @@ impl Disk {
                     drop(history);
                     self.show(target, *report, 0, None);
                 }
-                Ok(Event::Cancelled) => self.note.borrow_mut().clear(),
-                Ok(Event::Failed(e)) => {
-                    *self.note.borrow_mut() = format!(
-                        "{} · {e}",
-                        self.state().settings().language.text("Scan failed")
-                    )
+                Ok(Event::Cancelled) => {
+                    self.note.take();
                 }
+                Ok(Event::Failed(e)) => *self.note.borrow_mut() = ScanNote::Failed(e),
                 Err(TryRecvError::Disconnected) => {
-                    *self.note.borrow_mut() = "Scanner stopped unexpectedly".into()
+                    *self.note.borrow_mut() =
+                        ScanNote::Message("Scanner stopped unexpectedly".into())
                 }
             }
             self.job.borrow_mut().take();
             self.change();
         }
+    }
+    fn version(&self) -> u64 {
         self.revision.get() + self.volumes.version.get() + self.files.version.get()
     }
 }
 
-pub(super) fn build(s: &AppState, f: &Fonts) -> View {
+pub(super) fn new(s: &AppState) -> Rc<Disk> {
     let view = s.browse();
     let disk = Rc::new(Disk {
+        drawer: RefCell::default(),
         volumes: listing(s, Request::Volumes),
         files: listing(s, Request::Downloads),
         selected: Rc::default(),
@@ -200,9 +236,17 @@ pub(super) fn build(s: &AppState, f: &Fonts) -> View {
     } else if s.services().is_some_and(|p| p.is_demo()) {
         disk.start(Target::Root("/".into()));
     }
+    disk
+}
+
+pub(super) fn build(disk: Rc<Disk>, f: &Fonts) -> View {
     let (key, copy, fonts) = (disk.clone(), disk.clone(), f.clone());
     let actions = Rebuilder::new(
-        move || key.volumes.version.get() * 2 + u64::from(key.busy()),
+        move || {
+            // Process completions before laying out both the toolbar and map.
+            key.poll();
+            key.volumes.version.get() * 2 + u64::from(key.busy())
+        },
         move || fixed(34., toolbar(&copy, &fonts)),
     )
     .with_h_anchor(HAnchor::STRETCH)
@@ -513,7 +557,7 @@ fn panel(disk: &Rc<Disk>, f: &Fonts) -> View {
         .with_h_anchor(HAnchor::STRETCH)
         .with_v_anchor(VAnchor::STRETCH)
         .add(map);
-    let message = disk.note.borrow();
+    let message = disk.note.borrow().text(f.language);
     let text = if !message.is_empty() {
         message.clone()
     } else if pre_scan {

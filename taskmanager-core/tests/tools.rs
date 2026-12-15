@@ -356,6 +356,29 @@ fn disk_scan_progress_stop_and_worker_error_keep_previous_result() {
     h.frame();
     assert!(h.label_text("inventory-note").contains("320 files"));
     assert!(h.visible("disk-progress"));
+    for theme in [
+        taskmanager_core::ThemeChoice::Dark,
+        taskmanager_core::ThemeChoice::Light,
+    ] {
+        h.state.set_theme(theme);
+        h.frame();
+        assert!(
+            !cancel.load(Ordering::Relaxed),
+            "theme change cancelled scan"
+        );
+        assert!(scanner.0.lock().unwrap().is_none());
+        assert!(h.label_text("inventory-note").contains("320 files"));
+    }
+    use taskmanager_core::language::Language;
+    for (language, expected) in [
+        (Language::Spanish, "320 archivos"),
+        (Language::English, "320 files"),
+    ] {
+        h.state.edit_settings(|p| p.language = language);
+        h.frame();
+        assert!(h.label_text("inventory-note").contains(expected));
+        assert!(!cancel.load(Ordering::Relaxed));
+    }
     h.click("disk-stop");
     assert!(cancel.load(Ordering::Relaxed));
     assert!(tx.send(Event::Cancelled).is_err());
@@ -367,6 +390,12 @@ fn disk_scan_progress_stop_and_worker_error_keep_previous_result() {
         .label_text("inventory-note")
         .contains("Folder unavailable"));
     assert_eq!(h.label_text("inventory-count"), "100 of 100 shown");
+    h.click("disk-start");
+    let (tx, cancel) = scanner.0.lock().unwrap().take().unwrap();
+    h.state.set_page(Page::Settings);
+    h.frame();
+    assert!(cancel.load(Ordering::Relaxed));
+    assert!(tx.send(Event::Cancelled).is_err());
 }
 
 #[test]

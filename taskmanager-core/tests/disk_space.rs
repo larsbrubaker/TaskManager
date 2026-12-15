@@ -417,3 +417,39 @@ fn expanding_the_viewport_never_shrinks_the_filter_or_loses_focus() {
     h.frame();
     assert_eq!(h.label_text("inventory-count"), "11 of 100 shown");
 }
+
+#[test]
+fn disk_drawer_keeps_its_clock_across_appearance_and_frame_rate_changes() {
+    let _time = clock::scoped_virtual(None);
+    let mut h = open();
+    h.state.edit_settings(|p| {
+        p.theme = taskmanager_core::ThemeChoice::Light;
+        p.motion = Motion::Fps30;
+    });
+    h.frame();
+    let top = h.rect("disk-map").height;
+    h.click("disk-expand");
+    advance(&mut h, 100);
+    let middle = h.rect("disk-map").height;
+    assert!(middle < top && middle > top - 188.);
+    h.state.edit_settings(|p| {
+        p.theme = taskmanager_core::ThemeChoice::Dark;
+        p.motion = Motion::Fps120;
+    });
+    h.frame();
+    assert_eq!(h.rect("disk-map").height, middle);
+    advance(&mut h, 9);
+    let next = h.rect("disk-map").height;
+    assert!(next < middle && next > top - 188.);
+    h.state
+        .edit_settings(|p| p.language = taskmanager_core::language::Language::Spanish);
+    h.frame();
+    assert_eq!(h.rect("disk-map").height, next);
+    advance(&mut h, 101);
+    assert_eq!(h.rect("disk-map").height, top - 188.);
+    h.click("disk-expand");
+    advance(&mut h, 40);
+    h.state.edit_settings(|p| p.motion = Motion::Off);
+    h.frame();
+    assert_eq!(h.rect("disk-map").height, top);
+}

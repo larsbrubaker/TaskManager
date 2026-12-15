@@ -441,22 +441,10 @@ impl Browser {
     }
 }
 
-pub fn build(state: &AppState, fonts: &Fonts) -> View {
-    let (key, s, f) = (state.clone(), state.clone(), fonts.clone());
-    Box::new(
-        Rebuilder::new(
-            move || u64::from(key.services().is_some()),
-            move || {
-                if !s.replaying() && s.services().is_none() {
-                    return Box::new(label(&f, f.tr("Waiting for system services…"), 15.));
-                }
-                browser(&s, &f)
-            },
-        )
-        .with_h_anchor(HAnchor::STRETCH)
-        .with_v_anchor(VAnchor::STRETCH),
-    )
-}
+mod visit;
+pub use visit::build;
+pub(in crate::ui) use visit::Visit;
+
 fn listing(state: &AppState, request: Request) -> Rc<Browser> {
     // Secondary reports have no search bar of their own. A user name
     // filter must not hide login sessions, nor a file query hide volumes.
@@ -501,24 +489,6 @@ fn listing(state: &AppState, request: Request) -> Rc<Browser> {
         view,
     })
 }
-fn browser(state: &AppState, fonts: &Fonts) -> View {
-    use Request::*;
-    let request = match state.page() {
-        Page::StartupApps => Startup,
-        Page::Services => Services,
-        Page::Drivers => Drivers,
-        Page::InstalledApps => Applications,
-        Page::Connections => Connections,
-        _ => Volumes,
-    };
-    if request == Volumes {
-        return disk::build(state, fonts);
-    }
-    let b = listing(state, request);
-    b.load(request);
-    motion::wrap(b.clone(), content(b, state, fonts, request))
-}
-
 fn content(b: Rc<Browser>, state: &AppState, fonts: &Fonts, request: Request) -> View {
     use Request::*;
     let search = b.clone();

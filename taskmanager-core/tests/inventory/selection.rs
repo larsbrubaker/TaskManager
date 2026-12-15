@@ -356,3 +356,142 @@ fn disconnected_session_is_distinct_and_controls_stay_put_at_double_digits() {
     assert_eq!(controls(&h), last);
     assert!(h.label_text("session-detail").ends_with("Activa"));
 }
+
+#[test]
+fn appearance_preserves_one_outstanding_request_and_discards_it_on_navigation() {
+    use taskmanager_core::{language::Language, ThemeChoice};
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _time = clock::scoped_virtual(None);
+    for page in [
+        Page::StartupApps,
+        Page::Services,
+        Page::Drivers,
+        Page::Connections,
+        Page::InstalledApps,
+    ] {
+        let state = AppState::new();
+        state.start_demo();
+        state.set_theme(ThemeChoice::Light);
+        state.set_page(page);
+        let provider = Arc::new(Delayed::default());
+        state.set_services(provider.clone());
+        let mut h = Harness::with_state(state);
+        let take = || provider.0.lock().unwrap().take();
+        let original = take().unwrap();
+        h.state.set_theme(ThemeChoice::Dark);
+        h.frame();
+        assert!(
+            take().is_none(),
+            "{page:?} issued a second request after theme change"
+        );
+        h.state.edit_settings(|s| s.language = Language::Spanish);
+        h.frame();
+        assert!(
+            take().is_none(),
+            "{page:?} issued another request after language change"
+        );
+        original.send(Ok(Report::default())).unwrap();
+        h.frame();
+        h.click("inventory-refresh");
+        let stale = take().unwrap();
+        h.state.set_page(Page::Summary);
+        h.state.set_page(page);
+        h.frame();
+        assert!(
+            stale.send(Ok(Report::default())).is_err(),
+            "{page:?} old report retained"
+        );
+        assert!(take().is_some());
+    }
+}
+
+#[test]
+fn appearance_keeps_selection_animation_without_restoring_confirmations() {
+    use taskmanager_core::ThemeChoice;
+    let _time = clock::scoped_virtual(None);
+    for (page, id, button, apply) in [
+        (
+            Page::Services,
+            "service-selection",
+            "service-stop",
+            "service-apply",
+        ),
+        (
+            Page::StartupApps,
+            "startup-selection",
+            "startup-toggle",
+            "startup-apply",
+        ),
+    ] {
+        let mut h = service_page();
+        h.state.set_page(page);
+        h.state.set_theme(ThemeChoice::Light);
+        h.frame();
+        clock::advance(Duration::from_secs(1));
+        h.frame();
+        select(&mut h, 0);
+        select(&mut h, 1);
+        let before = crop(&mut h, id, 60);
+        let name = h.label_text(id);
+        h.state.set_theme(ThemeChoice::Dark);
+        h.frame();
+        assert!(h.visible(id), "{page:?} lost selection");
+        assert_eq!(h.label_text(id), name);
+        h.state.set_theme(ThemeChoice::Light);
+        assert!(before == crop(&mut h, id, 0), "{page:?} fade changed");
+        assert!(before != crop(&mut h, id, 160), "{page:?} fade stopped");
+        h.click(button);
+        assert!(h.visible(apply));
+        h.state.set_theme(ThemeChoice::Dark);
+        h.frame();
+        assert!(!h.visible(apply));
+        assert_eq!(h.label_text(id), name);
+    }
+}
+
+#[test]
+fn appearance_refresh_keeps_prior_results_and_rechecks_localized_search() {
+    use taskmanager_core::{language::Language, ThemeChoice};
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _time = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_demo();
+    state.set_page(Page::StartupApps);
+    state.set_theme(ThemeChoice::Light);
+    let provider = Arc::new(Delayed::default());
+    state.set_services(provider.clone());
+    let mut h = Harness::with_state(state);
+    h.size = Size::new(1100., 700.);
+    provider.deliver(&["Calendar", "Reader"]);
+    h.frame();
+    select(&mut h, 1);
+    h.click("inventory-refresh");
+    let reply = provider.0.lock().unwrap().take().unwrap();
+    h.state.set_theme(ThemeChoice::Dark);
+    h.frame();
+    assert_eq!(h.label_text("inventory-count"), "2 of 2 shown");
+    assert!(h.label_text("startup-selection").contains("Reader"));
+    reply
+        .send(Ok(
+            taskmanager_core::platform::parse::reports::windows_startup(
+                "Calendar.url\t\tC:\\Shared\\Calendar.url\tCommon Startup",
+            )
+            .unwrap(),
+        ))
+        .unwrap();
+    h.frame();
+    assert_eq!(h.label_text("inventory-count"), "1 of 1 shown");
+    h.click("inventory-search");
+    h.app.on_text_input("Web link");
+    h.frame();
+    select(&mut h, 0);
+    assert!(h.visible("startup-selection"));
+    h.state.edit_settings(|s| s.language = Language::Spanish);
+    h.frame();
+    assert_eq!(h.label_text("inventory-count"), "0 de 1 visibles");
+    assert!(!h.visible("startup-selection"));
+    h.state.edit_settings(|s| s.language = Language::English);
+    h.frame();
+    assert_eq!(h.label_text("inventory-count"), "1 of 1 shown");
+    assert!(provider.0.lock().unwrap().is_none());
+}

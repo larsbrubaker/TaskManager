@@ -25,6 +25,7 @@ use agg_gui::{
 use crate::fonts::Fonts;
 use crate::state::AppState;
 use chrome::page_content_id;
+use std::{cell::RefCell, rc::Rc};
 
 /// Outlines only paint on inactive subtle buttons in agg-gui.
 trait SecondaryButton {
@@ -37,13 +38,22 @@ impl SecondaryButton for agg_gui::Button {
     }
 }
 
+/// Window-owned work survives a new theme or language. Navigation and
+/// live/replay changes start a fresh visit even between consecutive frames.
+#[derive(Default)]
+struct PageVisit {
+    version: u64,
+    benchmarks: pages::benchmarks::Visit,
+    inventory: Rc<pages::inventory::Visit>,
+}
+
 /// The app's root widget. `build_app` installs the look first.
 pub fn build_root(state: &AppState, fonts: &Fonts) -> Box<dyn Widget> {
     let (key, row_state, row_fonts) = (state.clone(), state.clone(), fonts.clone());
     let settings = pages::settings::Navigation::default();
     let navigation = chrome::sidebar::Navigation::new(state);
     let playback = page_reveal::Playback::default();
-    let benchmarks = pages::benchmarks::Visit::default();
+    let visit = Rc::new(RefCell::new(PageVisit::default()));
     let row = Rebuilder::new(
         move || key.appearance_version(),
         move || {
@@ -53,7 +63,7 @@ pub fn build_root(state: &AppState, fonts: &Fonts) -> Box<dyn Widget> {
                 settings.clone(),
                 navigation.clone(),
                 &playback,
-                benchmarks.clone(),
+                visit.clone(),
             )
         },
     )
@@ -75,7 +85,7 @@ fn window_row(
     settings: pages::settings::Navigation,
     navigation: chrome::sidebar::Navigation,
     playback: &page_reveal::Playback,
-    benchmarks: pages::benchmarks::Visit,
+    visit: Rc<RefCell<PageVisit>>,
 ) -> Box<dyn Widget> {
     let sidebar = navigation.build(state, fonts);
     let content = FlexColumn::new()
@@ -106,7 +116,7 @@ fn window_row(
                         };
                         (s.page_version() << 32) | (extra & 0xffff_ffff)
                     },
-                    move |s, f| page_host(s, f, settings.clone(), &benchmarks),
+                    move |s, f| page_host(s, f, settings.clone(), &visit),
                 ),
             ),
             1.0,
@@ -157,7 +167,7 @@ fn page_host(
     state: &AppState,
     fonts: &Fonts,
     settings: pages::settings::Navigation,
-    benchmarks: &pages::benchmarks::Visit,
+    visit: &RefCell<PageVisit>,
 ) -> Box<dyn Widget> {
     let mut host = Container::new()
         .with_background(current_visuals().bg_color)
@@ -165,7 +175,13 @@ fn page_host(
         .with_v_anchor(VAnchor::STRETCH)
         .with_name(page_content_id(state.page().id()));
     use crate::Page;
-    benchmarks.sync(state);
+    let mut visit = visit.borrow_mut();
+    if visit.version != state.page_version() {
+        *visit = PageVisit {
+            version: state.page_version(),
+            ..Default::default()
+        };
+    }
     host = match state.page() {
         Page::Summary => host.add(pages::summary::build(state, fonts)),
         Page::Performance => host.add(pages::performance::build(state, fonts)),
@@ -178,8 +194,8 @@ fn page_host(
         | Page::Drivers
         | Page::InstalledApps
         | Page::Connections
-        | Page::DiskSpace => host.add(pages::inventory::build(state, fonts)),
-        Page::Benchmarks => host.add(benchmarks.build(state, fonts)),
+        | Page::DiskSpace => host.add(visit.inventory.build(state, fonts)),
+        Page::Benchmarks => host.add(visit.benchmarks.build(state, fonts)),
         Page::Settings => host.add(pages::settings::build(state, fonts, settings)),
     };
     Box::new(host)

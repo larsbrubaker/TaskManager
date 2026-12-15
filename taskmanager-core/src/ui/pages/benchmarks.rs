@@ -211,7 +211,6 @@ impl Run {
 }
 #[derive(Default)]
 struct Session {
-    page: u64,
     shown: Cell<Option<usize>>,
     fade: navigation::Reveal,
     reset: Cell<u64>,
@@ -293,36 +292,18 @@ impl Session {
         self.version.get()
     }
 }
-// Keep the worker and dial positions above the appearance rebuilder.
-// A page change (including a round trip between frames) ends the visit.
-// The window owns this slot so closing it drops the worker too.
-#[derive(Default, Clone)]
-pub(in crate::ui) struct Visit(Rc<RefCell<Option<Rc<Session>>>>);
+#[derive(Default)]
+pub(in crate::ui) struct Visit(std::cell::OnceCell<Rc<Session>>);
 
 impl Visit {
-    pub(in crate::ui) fn sync(&self, state: &AppState) {
-        let mut slot = self.0.borrow_mut();
-        if slot
-            .as_ref()
-            .is_some_and(|session| session.page != state.page_version())
-        {
-            *slot = None;
-        }
-    }
-
     pub(in crate::ui) fn build(&self, state: &AppState, fonts: &Fonts) -> View {
-        let session = self
-            .0
-            .borrow_mut()
-            .get_or_insert_with(|| {
-                Rc::new(Session {
-                    page: state.page_version(),
-                    reset: Cell::new(state.benchmark_reset_version()),
-                    ..Default::default()
-                })
+        let session = self.0.get_or_init(|| {
+            Rc::new(Session {
+                reset: Cell::new(state.benchmark_reset_version()),
+                ..Default::default()
             })
-            .clone();
-        view(state, fonts, session)
+        });
+        view(state, fonts, session.clone())
     }
 }
 

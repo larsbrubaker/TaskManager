@@ -220,7 +220,7 @@ a system definition. Other minimal overrides are read-only. File revisions are
 checked again on both macOS and Linux before writing and excluded from recordings.
 Linux write tests use temporary directories. Startup, Services, Connections,
 Installed Apps and Drivers keep the old rows during refresh and preserve an
-unchanged selection. Failed reads preserve prior results. Startup and Services cards filter rows, with the
+unchanged selection. Theme and language changes keep pending requests, selection fades, scans and the file drawer in motion. They dismiss unsubmitted confirmations. Localized searches and scan progress update immediately. Failed reads preserve prior results. Startup and Services cards filter rows, with the
 filter ring tracking the visible fraction. Changed row labels brighten over 210 ms while stationary rows and switches stay opaque. Switches follow each unique job or definition across refreshes and reverse from the current position. Selection text fades in over 210 ms while controls and confirmation prompts stay opaque. Use `--service-selection` and `--startup-selection` with `--animation`. Turn off motion to snap to each result.
 
 Connections separates a manually refreshed socket list from the live receive
