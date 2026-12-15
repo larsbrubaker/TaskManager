@@ -250,6 +250,7 @@ pub fn machine_info(seed: u64) -> MachineInfo {
             model: Reading::Value("APPLE SSD AP1024Z".to_string()),
             kind: DiskKind::Ssd,
             capacity: Reading::Value(1_000_555_581_440),
+            block_bytes: Some(4096),
             is_system: true,
         }],
         networks: network_info(seed),

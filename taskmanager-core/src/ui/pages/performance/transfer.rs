@@ -24,18 +24,10 @@ pub(super) fn compact() -> bool {
     size.width < 980. && size.height < 710.
 }
 
-pub(super) fn columns(d: &Device) -> usize {
-    if matches!(d.id, Id::DiskRead(_)) && d.stats.len() <= 8 {
-        3
-    } else {
-        4
-    }
-}
-
 // ScrollView measures its child with unbounded height. Use the logical window
 // height to share spare room between plots while retaining their compact minima.
 fn spare_height(d: &Device, minimum: f64) -> f64 {
-    let rows = stats::rows(&d.stats[2..], columns(d)).count();
+    let rows = stats::rows(&d.stats[2..], stats::COLUMNS).count();
     let meters = if d.link.is_some() { 70. } else { 0. };
     // Window chrome, device heading, subtitle, meter, margins and padding.
     let fixed = 256. + 73. * rows as f64 + meters;
@@ -407,7 +399,7 @@ fn request_size(value: Reading<f32>) -> String {
 }
 
 fn packet_size(value: Reading<f32>) -> String {
-    display(value, |n| crate::format::packet_bytes(n.round() as u64))
+    display(value, |n| crate::format::whole_bytes(n.round() as u64))
 }
 
 fn latency(value: Reading<f32>) -> String {

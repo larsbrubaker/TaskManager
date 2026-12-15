@@ -134,6 +134,10 @@ impl Drive {
             name: model.clone().unwrap_or_else(|| id.clone()),
             id,
             capacity: capacity.into(),
+            block_bytes: media
+                .property("Preferred Block Size")
+                .and_then(|v| number(&v))
+                .and_then(|n| u32::try_from(n).ok()),
             kind,
             model: model.into(),
             is_system: boot.is_some_and(|root| driver.same(root)),

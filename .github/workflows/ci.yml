@@ -77,6 +77,12 @@ jobs:
           TASKMANAGER_CHECK_MTU: "1"
         run: cargo test -p taskmanager-native --bin taskmanager live_interface_mtu_and_packet_sizes -- --nocapture
 
+      - name: Compare the logical block size in Performance with the system drive
+        if: runner.os == 'Linux' || runner.os == 'Windows'
+        env:
+          TASKMANAGER_CHECK_BLOCK_SIZE: "1"
+        run: cargo test -p taskmanager-native --bin taskmanager live_disk_block_size -- --nocapture
+
       - name: Compare Performance with Linux diskstats (read only)
         if: runner.os == 'Linux'
         env:

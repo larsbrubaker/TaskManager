@@ -33,6 +33,21 @@ fn readings_reflow_in_place() {
         clock::advance(Duration::from_millis(500));
         h.frame();
         preview(&mut h, card);
+        if card == "disk" {
+            assert_eq!(h.label_text("stat-Block size"), "4 096 B");
+            assert_eq!(
+                h.tooltip("stat-Block size").as_deref(),
+                Some("4 096 B · Size of one logical block on this drive")
+            );
+            full_label(&h, "stat-Block size");
+            for pair in [
+                ["Total read", "Total written"],
+                ["Avg read size", "Avg write size"],
+            ] {
+                let [left, right] = pair.map(|key| h.rect(&format!("stat-{key}")));
+                assert_eq!(left.y, right.y);
+            }
+        }
         if card == "network" {
             assert_eq!(h.label_text("stat-MTU"), "1 500 B");
             assert_eq!(
@@ -135,6 +150,13 @@ fn chart_captions_fit_with_live_values_and_return_to_pairs_on_resize() {
                         full_label(&h, id);
                     }
                     if first == "disk-activity" {
+                        full_label(&h, "stat-Block size");
+                        if language == Language::Spanish {
+                            assert_eq!(
+                                h.tooltip("stat-Block size").as_deref(),
+                                Some("4 096 B · Tamaño de un bloque lógico de esta unidad")
+                            );
+                        }
                         full_label(&h, "disk-in-flight-caption");
                         full_label(&h, "disk-in-flight");
                         for id in [

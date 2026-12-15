@@ -76,7 +76,7 @@ impl TraceGraph {
     pub(crate) fn packet_labels(mut self, names: [&'static str; 2]) -> Self {
         if let Some(probe) = &mut self.inspection {
             probe.labels = names.into();
-            probe.format_value = |v| crate::format::packet_bytes(v.round() as u64);
+            probe.format_value = |v| crate::format::whole_bytes(v.round() as u64);
         }
         self
     }

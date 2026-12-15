@@ -478,6 +478,9 @@ pub fn devices(data: &TelemetryState, s: &Snapshot, style: Settings) -> Vec<Devi
             d.previous_activity = Some(activity.iter().rev().nth(1).unwrap_or_default());
         }
         d.stat("Capacity", size(disk.capacity));
+        if let Some(bytes) = disk.block_size() {
+            d.stat("Block size", crate::format::whole_bytes(bytes.into()));
+        }
         d.stat("Identifier", disk.id.clone());
         if let Some(kind) = kind {
             d.stat("Type", kind.into());

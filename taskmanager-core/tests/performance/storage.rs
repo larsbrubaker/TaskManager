@@ -50,6 +50,7 @@ fn disk_request_sizes_follow_the_selected_sample_and_leave_idle_directions_empty
     let mut h = Harness::with_state(state.clone());
     sample(1, None);
     h.frame();
+    assert!(!h.visible("stat-Block size"));
     assert!(!h.visible("stat-Avg read size"));
     assert!(!h.visible("transfer-sizes"));
     assert!(!h.visible("stat-Read requests"));
@@ -347,5 +348,29 @@ fn disk_latency_captions_stay_visible_when_one_direction_is_idle() {
             .downcast_ref::<agg_gui::Label>()
             .unwrap();
         assert_eq!(caption.shown_text(), caption.text_str());
+    }
+}
+
+#[test]
+fn block_sizes_are_optional_in_recorded_disk_inventory() {
+    use taskmanager_core::telemetry::DiskInfo;
+    let legacy = serde_json::to_value(DiskInfo::default()).unwrap();
+    assert!(legacy.get("block_bytes").is_none());
+    let mut drive: DiskInfo = serde_json::from_value(legacy).unwrap();
+    assert_eq!(drive.block_size(), None);
+    for (raw, expected) in [
+        (0, None),
+        (u32::MAX, None),
+        (512, Some(512)),
+        (4096, Some(4096)),
+    ] {
+        drive.block_bytes = Some(raw);
+        let saved = serde_json::to_string(&drive).unwrap();
+        assert_eq!(
+            serde_json::from_str::<DiskInfo>(&saved)
+                .unwrap()
+                .block_size(),
+            expected
+        );
     }
 }

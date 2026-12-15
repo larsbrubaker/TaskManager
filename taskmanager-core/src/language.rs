@@ -321,6 +321,8 @@ impl Language {
             "Activity data unavailable" => "Actividad no disponible",
             "GPU cores" => "Núcleos de GPU",
             "Neural processor" => "Procesador neuronal",
+            "Block size" => "Tamaño de bloque",
+            "Size of one logical block on this drive" => "Tamaño de un bloque lógico de esta unidad",
             "Storage" => "Almacenamiento",
             "System volume" => "Volumen del sistema",
             "Identifier" => "Identificador",

@@ -82,6 +82,7 @@ impl Sampler {
                 model: Reading::Unavailable,
                 kind: DiskKind::Unknown,
                 capacity: Reading::Unavailable,
+                block_bytes: None,
                 is_system: system.as_ref().is_some_and(|drive| has_mount(&name, drive)),
             };
             describe(&mut disk);
@@ -136,6 +137,8 @@ fn describe(disk: &mut DiskInfo) {
     let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
     let mut buffer = [0u8; 4096];
     if let Some(bytes) = request(&handle, None, &mut buffer) {
+        disk.block_bytes = field(bytes, offset_of!(DISK_GEOMETRY_EX, Geometry.BytesPerSector))
+            .map(u32::from_le_bytes);
         disk.capacity = field(bytes, offset_of!(DISK_GEOMETRY_EX, DiskSize))
             .map(i64::from_le_bytes)
             .filter(|n| *n > 0)

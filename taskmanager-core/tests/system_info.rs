@@ -100,11 +100,21 @@ fn export_menu_saves_both_formats_with_repeated_fields_and_reports_errors() {
         let saved = v.borrow();
         assert_eq!(saved[0].0, "txt");
         assert!(saved[0].1.contains("Computer name\tdemo-macbook"));
+        assert!(saved[0].1.contains("Block size\t4 096 B"));
         assert!(saved[0].1.contains("MTU\t1 500 B"));
         assert!(saved[0].1.contains("NPU cores\t16"));
         assert!(saved[0].1.contains("Hardware blocks\t1"));
         assert_eq!(saved[1].0, "json");
         let tabs: serde_json::Value = serde_json::from_str(&saved[1].1).unwrap();
+        assert!(tabs
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["title"] == "Storage"
+                && s["items"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&serde_json::json!(["Block size", "4 096 B"]))));
         let graphics = tabs
             .as_array()
             .unwrap()

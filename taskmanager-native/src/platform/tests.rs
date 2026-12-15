@@ -745,6 +745,8 @@ fn local_driver_panel() {
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod artwork;
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+mod block_size;
 #[cfg(target_os = "linux")]
 mod linux_cpu;
 #[cfg(target_os = "linux")]

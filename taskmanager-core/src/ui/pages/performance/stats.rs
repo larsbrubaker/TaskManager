@@ -1,5 +1,8 @@
 //! Lay out device readings and keep related CPU policies together.
 use super::*;
+
+pub(super) const COLUMNS: usize = 4;
+
 /// Give long addresses and cumulative request counts their own rows.
 /// Chart sizing and layout must agree on the number of rows.
 pub(super) fn rows<'a>(
@@ -17,8 +20,20 @@ pub(super) fn rows<'a>(
         0
     };
     let (requests, rest) = tail.split_at(requests);
-    counters
-        .chunks(columns)
+    // Keep hardware facts above the read/write pairs. Adding a block
+    // size should never strand the average write size on its own line.
+    let facts = if matches!(counters.first(), Some(("Capacity", _))) {
+        counters
+            .iter()
+            .position(|(key, _)| *key == "Total read")
+            .unwrap_or(counters.len())
+    } else {
+        0
+    };
+    let (facts, counters) = counters.split_at(facts);
+    facts
+        .chunks(5)
+        .chain(counters.chunks(columns))
         .chain(requests.chunks(2))
         .chain(rest.chunks(columns))
 }
@@ -34,10 +49,8 @@ pub(super) fn grid(
     let v = current_visuals();
     let columns = if matches!(&d.id, Id::GpuUtil(_) | Id::NpuActive(_)) {
         d.stats.len().clamp(1, 5)
-    } else if matches!(d.id, Id::DiskRead(_) | Id::NetRx(_)) {
-        transfer::columns(d)
     } else {
-        4
+        COLUMNS
     };
     let split = match &d.id {
         Id::GpuUtil(id) => data
@@ -74,6 +87,11 @@ pub(super) fn grid(
                 "{} · {}",
                 fonts.tr(value),
                 fonts.tr("Completed requests since the disk counters reset")
+            )),
+            "Block size" => Some(format!(
+                "{} · {}",
+                value,
+                fonts.tr("Size of one logical block on this drive")
             )),
             "MTU" => Some(format!(
                 "{} · {}",
@@ -150,9 +168,10 @@ pub(super) fn grid(
         return Box::new(body.add(Box::new(memory)));
     }
     for (stats, has_policy) in rows(stats, columns).map(|s| (s, false)).chain(policy_row) {
+        let drive_facts = stats.len() == 5 && stats[0].0 == "Capacity";
         let minimum = if matches!(stats.first(), Some(("Read requests", _))) {
             220.
-        } else if split.is_some() {
+        } else if split.is_some() || drive_facts {
             104.
         } else {
             121.
@@ -170,6 +189,9 @@ pub(super) fn grid(
                 make_cell(name, value, size, has_policy && i >= extra.len()),
                 match *name {
                     "NUMA nodes" if has_policy && stats.len() == 4 => 0.64,
+                    "Block size" => 1.16,
+                    "System disk" => 1.14,
+                    "Type" if drive_facts && matches!(value.as_str(), "SSD" | "HDD") => 0.70,
                     "Hardware address" => 1.35,
                     "IPv6" => 1.9,
                     _ => 1.,

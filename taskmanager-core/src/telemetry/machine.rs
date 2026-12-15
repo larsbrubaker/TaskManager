@@ -252,8 +252,17 @@ pub struct DiskInfo {
     pub kind: DiskKind,
     /// Bytes.
     pub capacity: Reading<u64>,
+    /// Logical device block in bytes, independent of filesystem allocation size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_bytes: Option<u32>,
     /// Whether the OS boots from this disk.
     pub is_system: bool,
+}
+
+impl DiskInfo {
+    pub fn block_size(&self) -> Option<u32> {
+        self.block_bytes.filter(|&n| n != 0 && n != u32::MAX)
+    }
 }
 
 /// What kind of link a network interface is.

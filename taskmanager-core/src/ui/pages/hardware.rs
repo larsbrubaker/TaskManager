@@ -126,13 +126,16 @@ fn sections(m: &MachineInfo, fonts: &Fonts) -> Vec<Section> {
             disks.read("Model", &d.model);
         }
         disks.add("Capacity", display(d.capacity, format_bytes));
+        if let Some(bytes) = d.block_size() {
+            disks.add("Block size", crate::format::whole_bytes(bytes.into()));
+        }
     }
     let mut networks = Section::new("Network", fa::GLOBE);
     for n in &m.networks {
         networks.group("Interface", format!("{}  ({})", n.name, n.id));
         networks.read("Hardware address", &n.mac);
         if let Some(mtu) = n.mtu() {
-            networks.add("MTU", crate::format::packet_bytes(mtu.into()));
+            networks.add("MTU", crate::format::whole_bytes(mtu.into()));
         }
         for address in &n.ipv4 {
             networks.add("IPv4", address);

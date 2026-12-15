@@ -95,6 +95,8 @@ impl Drive {
             name: model.clone().unwrap_or(id),
             model: model.into(),
             capacity: Reading::Value(size),
+            // The size and transfer counters still use 512-byte sectors.
+            block_bytes: text(&path, "queue/logical_block_size").and_then(|s| s.parse().ok()),
             is_system: system.contains(&path),
             kind,
         };
@@ -212,6 +214,7 @@ mod tests {
         for name in ["nvme1n1", "nvme0n1"] {
             let drive = block(blocks, name);
             fs::create_dir(drive.join("device")).unwrap();
+            fs::write(drive.join("queue/logical_block_size"), "4096\n").unwrap();
             fs::write(drive.join("device/model"), "  Example NVMe   \n").unwrap();
             for n in 1..=2 {
                 let part = block(&drive, &format!("{name}p{n}"));
@@ -229,6 +232,8 @@ mod tests {
             [("nvme0n1", true), ("nvme1n1", true), ("sda", false)]
         );
         assert_eq!(info[0].capacity, Reading::Value(1 << 30));
+        assert_eq!(info[0].block_size(), Some(4096));
+        assert_eq!(info[2].block_size(), None);
         assert_eq!(info[0].name, "Example NVMe");
         assert_eq!(info[0].kind, DiskKind::Ssd);
         assert_eq!(info[2].kind, DiskKind::Hdd);

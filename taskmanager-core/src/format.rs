@@ -24,8 +24,8 @@ pub fn format_count(value: u64) -> String {
     digits
 }
 
-/// Keep interface limits and packet averages in the same whole-byte units.
-pub(crate) fn packet_bytes(value: u64) -> String {
+/// Keep exact byte counts for device blocks, interface limits and packet averages.
+pub(crate) fn whole_bytes(value: u64) -> String {
     format!("{} B", format_count(value))
 }
 

@@ -72,6 +72,7 @@ pub fn disk_infos(disks: &Disks) -> Vec<DiskInfo> {
                     sysinfo::DiskKind::Unknown(_) => DiskKind::Unknown,
                 },
                 capacity: Reading::Value(disk.total_space()),
+                block_bytes: None,
                 is_system: os::is_system_mount(disk.mount_point()),
             }
         })
