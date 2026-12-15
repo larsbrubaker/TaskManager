@@ -25,6 +25,8 @@ pub(super) struct Tray {
     reading: MenuItem,
     actions: [MenuItem; 4],
     language: Language,
+    #[cfg(windows)]
+    pending: Option<(MeterIcon, Readings, Language)>,
 }
 impl Tray {
     pub(super) fn new(mode: MeterIcon, r: Readings, language: Language) -> Result<Self, String> {
@@ -56,6 +58,8 @@ impl Tray {
             reading,
             actions,
             language,
+            #[cfg(windows)]
+            pending: None,
         })
     }
     pub(super) fn update(
@@ -74,15 +78,96 @@ impl Tray {
         let tip = r.tooltip(mode, language);
         self.reading.set_text(&tip);
         debug_assert_eq!(self.reading.text(), tip);
-        self.icon
-            .set_icon(Some(image(mode, r)?))
+        let icon = image(mode, r)?;
+        let result = self
+            .icon
+            .set_icon(Some(icon))
             .and_then(|_| self.icon.set_tooltip(Some(tip)))
-            .map_err(|e| format!("Could not update tray · {e}"))
+            .map_err(|e| format!("Could not update tray · {e}"));
+        #[cfg(windows)]
+        {
+            // Keep the listener alive for Explorer's TaskbarCreated message.
+            // Only the newest meter needs replaying after re-registration.
+            if result.is_err() && !self.ready() {
+                self.pending = Some((mode, r, language));
+                return Ok(());
+            }
+            self.pending = None;
+        }
+        result
     }
     pub(super) fn ready(&self) -> bool {
-        true
+        #[cfg(windows)]
+        {
+            windows_tray_ready(self.icon.rect())
+        }
+        #[cfg(not(windows))]
+        {
+            true
+        }
     }
-    pub(super) fn failure(&self) -> Option<String> {
+    pub(super) fn failure(&mut self) -> Option<String> {
+        #[cfg(windows)]
+        if let Some((mode, r, language)) = self.pending {
+            if self.ready() {
+                return self.update(mode, r, language).err();
+            }
+        }
         None
+    }
+}
+
+#[cfg(any(windows, test))]
+fn windows_tray_ready(rect: Option<tray_icon::Rect>) -> bool {
+    rect.is_some_and(|r| r.size.width > 0 && r.size.height > 0)
+}
+
+#[cfg(test)]
+#[test]
+fn windows_tray_requires_a_nonempty_shell_target() {
+    assert!(!windows_tray_ready(None));
+    for (width, height, expected) in [
+        (0, 0, false),
+        (16, 0, false),
+        (0, 16, false),
+        (16, 16, true),
+    ] {
+        let rect = tray_icon::Rect {
+            position: (-80.0, 20.0).into(),
+            size: (width, height).into(),
+        };
+        assert_eq!(windows_tray_ready(Some(rect)), expected);
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn windows_tray_live_meter() {
+    if std::env::var_os("TASKMANAGER_CHECK_WINDOWS_TRAY").is_none() {
+        return;
+    }
+    let r = Readings::default();
+    let mut tray = Tray::new(MeterIcon::Cpu, r, Language::English).unwrap();
+    for mode in [MeterIcon::Memory, MeterIcon::All] {
+        tray.update(mode, r, Language::Spanish).unwrap();
+        assert!(tray.failure().is_none());
+        assert_eq!(tray.reading.text(), r.tooltip(mode, Language::Spanish));
+        if let Some((pending, _, _)) = tray.pending {
+            assert_eq!(pending, mode);
+        }
+    }
+    let ready = tray.ready();
+    eprintln!("Windows tray target available: {ready}");
+    if ready {
+        // Replay even when the sample hasn't changed since Explorer returned.
+        tray.pending = Some((MeterIcon::Cpu, r, Language::English));
+        assert!(tray.failure().is_none());
+        assert!(tray.pending.is_none());
+        assert_eq!(
+            tray.reading.text(),
+            r.tooltip(MeterIcon::Cpu, Language::English)
+        );
+    } else {
+        assert_eq!(closing(true, ready), Close::Minimize);
     }
 }

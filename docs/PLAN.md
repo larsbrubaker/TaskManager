@@ -102,7 +102,7 @@ Desktop options include independent CPU, GPU and memory combinations for both ic
 a tray menu, Control-Shift-Escape registration and hide on close. These are
 opt-in. If a tray cannot restore the window, close minimizes instead. A Quit
 button remains available in Settings. Meter previews ease for 360 ms between readings. Native icons update once per change and tray menus follow the app language. The macOS smoke check exercises native
-icon updates, shortcut registration and window hiding/restoration. Linux
+icon updates, shortcut registration and window hiding/restoration. Windows checks for a nonempty notification icon rectangle before hiding and retries the latest failed meter update when Explorer restores the icon. Windows CI exercises the native tray with `TASKMANAGER_CHECK_WINDOWS_TRAY=1`. Linux
 uses StatusNotifierItem and limits the global shortcut and app icon to X11.
 An Ubuntu ARM VM verified delayed tray registration, latest readings, menu actions and watcher loss on a private D-Bus session.
 On Linux the window handle determines whether a registered tray can restore the app. Run `dbus-run-session -- xvfb-run -a bash scripts/check-linux-windows.sh` to check all seven X11 icon modes, tray activation, watcher loss and Wayland minimize fallback with both display sockets available. Physical Linux and Windows desktops still need on-device checks.

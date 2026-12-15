@@ -206,7 +206,7 @@ impl Desktop {
             }
             changed = true;
         }
-        if let Some(e) = self.tray.as_ref().and_then(|t| t.failure()) {
+        if let Some(e) = self.tray.as_mut().and_then(|t| t.failure()) {
             self.tray_error = Some(e);
             self.tray = None;
             changed = true;

@@ -91,6 +91,12 @@ jobs:
           cargo test -p taskmanager-core --example motion
           cargo test -p taskmanager-native --example cpu_benchmark capture::
 
+      - name: Check Windows tray registration and meter updates
+        if: runner.os == 'Windows'
+        env:
+          TASKMANAGER_CHECK_WINDOWS_TRAY: "1"
+        run: cargo test -p taskmanager-native --bin taskmanager windows_tray -- --nocapture --test-threads=1
+
       - name: Exercise Settings and taskbar artwork on a hidden Windows window
         if: runner.os == 'Windows'
         env:
