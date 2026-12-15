@@ -21,10 +21,14 @@ use super::{
 };
 use crate::state::CpuMode as Mode;
 use crate::telemetry::CpuInfo;
+use crate::ui::instruments::transition::Transition;
 use crate::ui::instruments::{Display, LinkedCursor, TraceGraph};
 use crate::{SeriesId as Id, TelemetryState};
 use agg_gui::{LabelAlign, Rebuilder, ScrollView, SizedBox};
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 pub(in crate::ui::pages) struct DevicePlot {
     pub title: &'static str,
@@ -34,9 +38,55 @@ pub(in crate::ui::pages) struct DevicePlot {
     pub reading: String,
 }
 
+// Keep animation clocks and offsets for this visit, never widgets, samples
+// or AppState callbacks. Selecting another device starts a fresh detail pane.
+#[derive(Default)]
+pub(crate) struct Presentation {
+    slide: Rc<RefCell<navigation::Slide>>,
+    detail: RefCell<Option<Rc<Pane>>>,
+}
+
+fn reveal(fade: &RefCell<Option<Transition>>, mode: crate::settings::Motion) -> f64 {
+    let mut slot = fade.borrow_mut();
+    let Some(t) = slot.as_mut() else { return 1. };
+    let alpha = t.tick_with_motion(mode);
+    if !t.is_animating() {
+        *slot = None;
+    }
+    alpha
+}
+
+struct Pane {
+    version: u64,
+    views: cpu::Views,
+    offset: Rc<Cell<f64>>,
+    fade: RefCell<Option<Transition>>,
+}
+
+impl Presentation {
+    fn pane(&self, state: &AppState) -> Rc<Pane> {
+        let mut slot = self.detail.borrow_mut();
+        let version = state.device_version();
+        if let Some(current) = slot.as_ref().filter(|p| p.version == version) {
+            return current.clone();
+        }
+        let fade = slot
+            .is_some()
+            .then(|| Transition::navigation(0.56, 1., state.settings().motion));
+        let pane = Rc::new(Pane {
+            version,
+            views: cpu::Views::default(),
+            offset: Rc::default(),
+            fade: RefCell::new(fade),
+        });
+        *slot = Some(pane.clone());
+        pane
+    }
+}
+
 pub fn build(state: &AppState, fonts: &Fonts) -> View {
     use cards::STEP;
-    let slide = Rc::new(std::cell::RefCell::new(navigation::Slide::default()));
+    let slide = state.browse().performance.slide.clone();
     let viewport = slide.clone();
     let list = live(state, fonts, false, move |state, data, fonts, all| {
         let device = state.device();
@@ -56,11 +106,11 @@ pub fn build(state: &AppState, fonts: &Fonts) -> View {
         )
     });
     let (key, state, fonts) = (state.clone(), state.clone(), fonts.clone());
-    let mounted = Cell::new(false);
     let right = Rebuilder::new(
         move || key.device_version(),
         move || {
-            let views = cpu::Views::default();
+            let pane = state.browse().performance.pane(&state);
+            let plots = pane.clone();
             let cursor = LinkedCursor::default();
             let ranking = state
                 .browse()
@@ -74,30 +124,19 @@ pub fn build(state: &AppState, fonts: &Fonts) -> View {
                     &fonts,
                     true,
                     move |state, data, fonts, all| {
-                        detail(state, data, fonts, all, &ranking, &views, &cursor)
+                        detail(state, data, fonts, all, &ranking, &plots.views, &cursor)
                     },
                 ))
+                .with_offset_cell(pane.offset.clone())
                 .with_bar_visibility(agg_gui::ScrollBarVisibility::AlwaysVisible),
             ) as View;
-            // Only navigation replaces this wrapper. A live sample cannot
-            // restart the fade or steal the user's scroll position.
-            if !mounted.replace(true) {
+            if pane.fade.borrow().is_none() {
                 return content;
             }
-            let mode = state.settings().motion;
             let prefs = state.clone();
-            let fade = std::cell::RefCell::new(
-                crate::ui::instruments::transition::Transition::navigation(0.56, 1., mode),
-            );
             Box::new(
                 agg_gui::widgets::Opacity::from_fn(
-                    move || {
-                        if prefs.settings().motion == crate::settings::Motion::Off {
-                            1.
-                        } else {
-                            fade.borrow_mut().tick()
-                        }
-                    },
+                    move || reveal(&pane.fade, prefs.settings().motion),
                     content,
                 )
                 .with_h_anchor(HAnchor::STRETCH)

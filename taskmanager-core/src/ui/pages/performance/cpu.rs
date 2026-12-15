@@ -261,19 +261,8 @@ impl Views {
         }
         let fade = self.fade.clone();
         Box::new(
-            agg_gui::widgets::Opacity::from_fn(
-                move || {
-                    let mut slot = fade.borrow_mut();
-                    let Some(t) = slot.as_mut() else { return 1. };
-                    let alpha = t.tick();
-                    if !t.is_animating() {
-                        *slot = None;
-                    }
-                    alpha
-                },
-                Box::new(body),
-            )
-            .with_h_anchor(HAnchor::STRETCH),
+            agg_gui::widgets::Opacity::from_fn(move || reveal(&fade, style.motion), Box::new(body))
+                .with_h_anchor(HAnchor::STRETCH),
         )
     }
 }

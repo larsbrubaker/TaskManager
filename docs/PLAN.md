@@ -553,7 +553,7 @@ Network, Energy, GPU, NPU, Thermals); the tile set adapts to window height. Linu
 Left: device list (~470 px at 2x), one row per device: icon, large name, two grey
 subtitle lines, MiniGraph thumbnail on the right; selected row is a solid accent pill
 with white text. Devices: CPU, Memory, GPU n, NPU n, each physical disk (or "Disks"
-combined), Network (combined, or per interface), Energy, Thermals.
+combined), Network (combined, or per interface), Energy, Thermals. Both panes retain their scroll positions through Settings. The device marker and viewport move together across appearance changes. The detail fade, CPU plots and tab markers adopt a new frame rate without restarting. Motion Off settles them immediately.
 
 Right: detail page for the selected device. Common header: large device name (~48 pt),
 a long SegmentBar with the headline value at the right in the channel colour, a subtitle

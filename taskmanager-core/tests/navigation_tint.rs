@@ -214,3 +214,177 @@ fn automatic_reveal_clears_scroll_fades_and_keeps_the_card_readable() {
         "title in top fade {memory:?}"
     );
 }
+
+fn switching() -> Harness {
+    let state = AppState::new();
+    state.start_interactive_demo();
+    state.edit_settings(|p| {
+        p.motion = Motion::Fps30;
+        p.theme = ThemeChoice::Light;
+    });
+    state.show_performance(taskmanager_core::SeriesId::CpuTotal);
+    let mut h = Harness::with_state(state);
+    h.size = Size::new(1100., 700.);
+    clock::advance(Duration::from_secs(1));
+    h.frame();
+    h
+}
+
+fn pixels(h: &mut Harness, id: &str) -> Vec<u8> {
+    let r = h.rect(id);
+    let mut fb = Framebuffer::new(h.size.width as u32, h.size.height as u32);
+    h.app.paint(&mut GfxCtx::new(&mut fb));
+    fb.pixels_flipped()
+        .chunks_exact(h.size.width as usize * 4)
+        .skip((h.size.height - r.y - r.height) as usize)
+        .take(r.height as usize)
+        .flat_map(|row| {
+            row[r.x as usize * 4..(r.x + r.width) as usize * 4]
+                .iter()
+                .copied()
+        })
+        .collect()
+}
+
+#[test]
+fn device_scroll_keeps_its_frame_and_changes_cadence_across_appearance_edits() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let mut h = switching();
+    h.state
+        .show_performance(taskmanager_core::SeriesId::Sensor("system/fan-0".into()));
+    h.frame();
+    clock::advance(Duration::from_millis(100));
+    h.frame();
+    let positions = |h: &Harness| [h.rect("device-marker").y, h.rect("device-thermals").y];
+    let before = positions(&h);
+    let title = pixels(&mut h, "performance-title");
+    h.state.set_theme(ThemeChoice::Dark);
+    h.frame();
+    assert_eq!(positions(&h), before);
+    h.state.edit_settings(|p| {
+        p.theme = ThemeChoice::Light;
+        p.motion = Motion::Fps120;
+    });
+    h.frame();
+    assert!(
+        pixels(&mut h, "performance-title") == title,
+        "device reveal jumped"
+    );
+    clock::advance(Duration::from_millis(9));
+    h.frame();
+    let after = positions(&h);
+    assert!(
+        after[0] < before[0] && after[1] > before[1],
+        "{before:?} {after:?}"
+    );
+    assert!(
+        pixels(&mut h, "performance-title") != title,
+        "device reveal stuck at 30 fps"
+    );
+    h.state.edit_settings(|p| p.motion = Motion::Off);
+    h.frame();
+    let stopped = positions(&h);
+    let finished = pixels(&mut h, "performance-title");
+    h.state.edit_settings(|p| p.motion = Motion::Fps60);
+    h.frame();
+    assert_eq!(positions(&h), stopped);
+    assert!(
+        pixels(&mut h, "performance-title") == finished,
+        "finished fade resumed"
+    );
+}
+
+#[test]
+fn cpu_tabs_and_settings_preview_retime_together_without_restarting() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    for (page, marker, button) in [
+        (Page::Performance, "cpu-view-marker", "cpu-mode"),
+        (Page::Settings, "preview-marker", "preview-network"),
+    ] {
+        let mut h = switching();
+        if page == Page::Settings {
+            h.state.set_page(page);
+            h.frame();
+            h.click("jump-graphs");
+            clock::advance(Duration::from_secs(1));
+            h.frame();
+        }
+        h.click(button);
+        clock::advance(Duration::from_millis(100));
+        h.frame();
+        let before = h.rect(marker);
+        let plot = (page == Page::Performance).then(|| pixels(&mut h, "cpu-probe-age"));
+        h.state.edit_settings(|p| p.motion = Motion::Fps120);
+        h.frame();
+        assert_eq!(h.rect(marker), before, "{page:?}");
+        if let Some(ref image) = plot {
+            assert!(*image == pixels(&mut h, "cpu-probe-age"), "plot jumped");
+        }
+        clock::advance(Duration::from_millis(9));
+        h.frame();
+        assert!(h.rect(marker).x > before.x, "{page:?} still at 30 fps");
+        if let Some(image) = plot {
+            assert!(
+                image != pixels(&mut h, "cpu-probe-age"),
+                "plot still at 30 fps"
+            );
+        }
+        let current = h.rect(marker);
+        h.state.set_theme(ThemeChoice::Dark);
+        h.frame();
+        assert_eq!(
+            h.rect(marker),
+            current,
+            "{page:?} snapped after theme change"
+        );
+        h.state.edit_settings(|p| p.motion = Motion::Fps30);
+        h.frame();
+        let slower = h.rect(marker);
+        assert!(slower.x >= current.x);
+        clock::advance(Duration::from_millis(25));
+        h.frame();
+        assert_eq!(h.rect(marker), slower, "{page:?} ignored slower cadence");
+        clock::advance(Duration::from_millis(76));
+        h.frame();
+        let center = |id: &str| {
+            let r = h.rect(id);
+            r.x + r.width / 2.
+        };
+        assert!((center(marker) - center(button)).abs() < 1.);
+    }
+}
+
+#[test]
+fn both_scroll_positions_survive_settings_only_for_this_performance_visit() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let mut h = switching();
+    h.size = Size::new(800., 600.);
+    h.state.edit_settings(|p| p.motion = Motion::Off);
+    h.frame();
+    let positions = |h: &Harness| [h.rect("device-cpu").y, h.rect("stat-Virtualization").y];
+    let top = positions(&h);
+    let cpu = h.rect("device-cpu");
+    h.app.on_mouse_wheel(cpu.x + 30., 200., -2400.);
+    h.app.on_mouse_wheel(640., 400., -2400.);
+    clock::advance(Duration::from_millis(500));
+    h.frame();
+    let scrolled = positions(&h);
+    assert!(
+        scrolled[0] > top[0] && scrolled[1] > top[1],
+        "{scrolled:?} {top:?}"
+    );
+    h.state.set_page(Page::Settings);
+    h.frame();
+    h.state.set_theme(ThemeChoice::Dark);
+    h.state.set_page(Page::Performance);
+    h.frame();
+    assert_eq!(positions(&h), scrolled);
+    h.state.set_page(Page::Summary);
+    h.frame();
+    h.state.set_page(Page::Performance);
+    h.frame();
+    assert_eq!(positions(&h), top);
+}

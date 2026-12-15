@@ -43,6 +43,7 @@ pub(super) struct Slide {
     origin: f64,
     progress: f64,
     applying_scroll: bool,
+    viewport: ScrollPosition,
     goal: Option<usize>,
     animation: Option<Transition>,
 }
@@ -68,7 +69,7 @@ impl Slide {
         }
         self.goal = Some(goal);
         if let Some(a) = self.animation.as_mut() {
-            self.progress = a.tick();
+            self.progress = a.tick_with_motion(mode);
             self.position = self.origin + (target - self.origin) * self.progress;
             if !a.is_animating() {
                 self.position = target;
@@ -224,7 +225,7 @@ impl Widget for List {
 /// Reveal the active device on entry and on resize. Samples and manual
 /// scrolling do not move the viewport back to the selected row.
 pub(super) fn scrolling(rows: View, slide: Rc<RefCell<Slide>>, step: f64) -> View {
-    let offset = Rc::new(Cell::new(0.));
+    let offset = Rc::new(Cell::new(slide.borrow().viewport.painted));
     let limit = Rc::new(Cell::new(0.));
     let scroll = agg_gui::ScrollView::new(rows)
         .vertical(true)
@@ -239,21 +240,23 @@ pub(super) fn scrolling(rows: View, slide: Rc<RefCell<Slide>>, step: f64) -> Vie
         limit,
         offset,
         slide,
-        reveal: None,
-        painted: 0.,
-        last: None,
         bounds: Rect::default(),
     })
 }
-struct Viewport {
-    slide: Rc<RefCell<Slide>>,
+// The marker, scroll target and last visible offset belong to one jump.
+// Keep them together when appearance changes replace the scroll widget.
+#[derive(Default, Clone, Copy)]
+struct ScrollPosition {
+    last: Option<(usize, f64)>,
     reveal: Option<(f64, f64)>,
     painted: f64,
+}
+struct Viewport {
+    slide: Rc<RefCell<Slide>>,
     children: Vec<View>,
     step: f64,
     limit: Rc<Cell<f64>>,
     offset: Rc<Cell<f64>>,
-    last: Option<(usize, f64)>,
     bounds: Rect,
 }
 impl Widget for Viewport {
@@ -283,19 +286,19 @@ impl Widget for Viewport {
         let size = child.layout(available);
         // The list sampled the marker during layout. Use the same fraction
         // for scrolling, even when a frame crosses a sampling deadline.
-        let (goal, progress) = {
+        let (goal, progress, mut viewport) = {
             let slide = self.slide.borrow();
-            (slide.goal, slide.progress)
+            (slide.goal, slide.progress, slide.viewport)
         };
         if let Some(i) = goal {
             let key = (i, size.height);
             let current = self.offset.get();
             // The scroll view publishes wheel and thumb changes in the same
             // cell. Give manual input priority over an in-flight reveal.
-            if current != self.painted {
-                self.reveal = None;
+            if current != viewport.painted {
+                viewport.reveal = None;
             }
-            let previous = self.last.replace(key);
+            let previous = viewport.last.replace(key);
             let mut offset = current;
             if previous != Some(key) {
                 let top = i as f64 * self.step;
@@ -311,20 +314,20 @@ impl Widget for Viewport {
                 let high = (top - margin).max(0.);
                 let low = (top + margin - slack).max(0.).min(high);
                 let target = current.clamp(low, high).min(self.limit.get());
-                self.reveal = None;
+                viewport.reveal = None;
                 if previous.is_some_and(|(old, height)| old != i && height == size.height)
                     && progress < 1.
                     && current != target
                 {
-                    self.reveal = Some((current, target));
+                    viewport.reveal = Some((current, target));
                 } else {
                     offset = target;
                 }
             }
-            if let Some((start, target)) = self.reveal {
+            if let Some((start, target)) = viewport.reveal {
                 offset = start + (target - start) * progress;
                 if progress >= 1. {
-                    self.reveal = None;
+                    viewport.reveal = None;
                 }
             }
             if offset != self.offset.replace(offset) {
@@ -334,7 +337,8 @@ impl Widget for Viewport {
                 child.layout(available);
                 self.slide.borrow_mut().applying_scroll = false;
             }
-            self.painted = self.offset.get();
+            viewport.painted = self.offset.get();
+            self.slide.borrow_mut().viewport = viewport;
         }
         child.set_bounds(Rect::new(0., 0., size.width, size.height));
         size
@@ -367,7 +371,10 @@ impl TabSlide {
             self.animation = Some(Transition::navigation(0., 1., mode));
         }
         self.goal = Some(goal);
-        let progress = self.animation.as_mut().map_or(1., Transition::tick);
+        let progress = self
+            .animation
+            .as_mut()
+            .map_or(1., |a| a.tick_with_motion(mode));
         if progress >= 1. {
             self.animation = None;
         }
