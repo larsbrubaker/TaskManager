@@ -399,7 +399,8 @@ fn logical(
                     Channel::Kernel,
                     data.history().get(&Id::CpuCoreKernel(i)),
                     100.,
-                );
+                )
+                .logical_grid(count);
             let (graph, title) = grid.add(
                 graph,
                 history,

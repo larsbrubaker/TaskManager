@@ -392,7 +392,8 @@ impl Panel<'_> {
                 let text = format!("CPU {i}   {}", self.f.tr(&value));
                 let graph = self
                     .plot(channel, history)
-                    .with_trace(Channel::Kernel, kernel, 100.);
+                    .with_trace(Channel::Kernel, kernel, 100.)
+                    .logical_grid(self.data.machine().cpu.logical_cores);
                 let cell = column()
                     .with_gap(2.)
                     .add(when_visible(Box::new(

@@ -12,6 +12,7 @@ use agg_gui::{
 mod axes;
 mod inspection;
 mod path;
+mod sliding;
 pub(in crate::ui) use inspection::LinkedCursor;
 
 pub const SAMPLES: usize = 60;
@@ -75,9 +76,9 @@ impl Trace {
     fn paint(
         &self,
         ctx: &mut dyn DrawCtx,
-        width: f64,
-        height: f64,
+        (width, height): (f64, f64),
         color: Color,
+        part: sliding::Part,
         progress: f64,
         area: bool,
     ) {
@@ -119,6 +120,7 @@ impl Trace {
             Some(point(tween(j as f64, target as f64), tween(from, to)))
         };
 
+        let range = part.range(count);
         let layers = [
             (0., color.with_alpha(0.095)),
             (5.0, color.with_alpha(0.13)),
@@ -132,7 +134,7 @@ impl Trace {
                 ctx.set_stroke_color(ink);
                 ctx.set_line_width(weight);
             }
-            path::append(ctx, (0..count).map(position), self.style.smooth, fill);
+            path::append(ctx, range.clone().map(position), self.style.smooth, fill);
             if fill {
                 ctx.fill()
             } else {
@@ -140,7 +142,7 @@ impl Trace {
             }
         }
         ctx.set_fill_color(color);
-        for i in 0..count {
+        for i in range {
             let Some((x, y)) = position(i) else { continue };
             if i == 0
                 || (position(i - 1).is_none() && (i + 1 == count || position(i + 1).is_none()))
@@ -198,6 +200,7 @@ pub struct TraceGraph {
     children: Vec<Box<dyn Widget>>,
     traces: Vec<Trace>,
     slide: Option<Transition>,
+    strip: Option<Box<sliding::Strip>>,
     style: Settings,
     still: bool,
     dark_panel: bool,
@@ -218,6 +221,7 @@ impl TraceGraph {
             channel,
             traces: Vec::new(),
             slide: None,
+            strip: None,
             style: Settings::default(),
             still: false,
             dark_panel: false,
@@ -506,27 +510,34 @@ impl Widget for TraceGraph {
             axes.compression(ctx, w, h, self.style, text_color);
         }
         ctx.clip_rect(0., 0., w + 6., h + 6.);
-        for (i, trace) in self.traces.iter().enumerate() {
-            let dashed = i > 0 && self.style.dashed_overlay();
-            if dashed {
-                ctx.set_line_dash(if i == 1 { &[6., 4.] } else { &[2., 3.] }, 0.);
+        let paint = |ctx: &mut dyn DrawCtx, part| {
+            for (i, trace) in self.traces.iter().enumerate() {
+                let dashed = i > 0 && self.style.dashed_overlay();
+                if dashed {
+                    ctx.set_line_dash(if i == 1 { &[6., 4.] } else { &[2., 3.] }, 0.);
+                }
+                let line = if self.style.colored {
+                    palette.color(trace.channel)
+                } else {
+                    text_color
+                };
+                trace.paint(
+                    ctx,
+                    (w, h),
+                    line,
+                    part,
+                    progress,
+                    i == 0 && (self.axes.is_some() || self.dark_panel),
+                );
+                if dashed {
+                    ctx.set_line_dash(&[], 0.);
+                }
             }
-            let line = if self.style.colored {
-                palette.color(trace.channel)
-            } else {
-                text_color
-            };
-            trace.paint(
-                ctx,
-                w,
-                h,
-                line,
-                progress,
-                i == 0 && (self.axes.is_some() || self.dark_panel),
-            );
-            if dashed {
-                ctx.set_line_dash(&[], 0.);
-            }
+        };
+        if let Some(strip) = &mut self.strip {
+            strip.paint(ctx, (w, h), visuals.is_dark(), progress, paint);
+        } else {
+            paint(ctx, sliding::Part::All);
         }
         if let Some(probe) = &self.inspection {
             probe.paint(self, ctx, pointer, rect);

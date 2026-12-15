@@ -211,7 +211,9 @@ fn many_cores(fonts: &taskmanager_core::Fonts, target: &mut HeadlessFrame) -> Re
     let mut app = build_app(&state, fonts);
     draw(&mut app, &state, target)?;
     press(&mut app, "cpu-mode")?;
-    for (page, start) in [(Page::Performance, 61), (Page::Processor, 81)] {
+    let frames = std::env::var_os("TASKMANAGER_GRID_FRAMES").map(std::path::PathBuf::from);
+    let next = 81 + u64::from(frames.is_some());
+    for (page, start) in [(Page::Performance, 61), (Page::Processor, next)] {
         if page == Page::Processor {
             navigate(&mut app, &state, page)?;
         }
@@ -228,6 +230,20 @@ fn many_cores(fonts: &taskmanager_core::Fonts, target: &mut HeadlessFrame) -> Re
         let last = find_widget_screen_rect(app.root(), "core-127").ok_or("missing last CPU")?;
         assert!(last.y < 0.);
         target.read_rgba()?;
+        if let Some(dir) = &frames {
+            // A separate sample keeps readbacks out of the timing loop.
+            fs::create_dir_all(dir)?;
+            let (width, height) = target.size();
+            sample(start + 20);
+            for frame in 0..=23 {
+                draw(&mut app, &state, target)?;
+                if matches!(frame, 0 | 1 | 5 | 13 | 23) {
+                    let path = dir.join(format!("{}-{frame}.png", page.id()));
+                    fs::write(path, encode_png_rgba(&target.read_rgba()?, width, height)?)?;
+                }
+                clock::advance(Duration::from_nanos(16_666_667));
+            }
+        }
         report(page.id(), &mut samples);
         report("intervening frames", &mut slides);
     }
