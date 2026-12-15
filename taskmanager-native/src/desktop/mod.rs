@@ -8,7 +8,7 @@ use global_hotkey::{
 use std::sync::{mpsc, Arc};
 use taskmanager_core::{
     language::Language,
-    settings::MeterIcon,
+    settings::{closing, CloseAction as Close, MeterIcon},
     ui::instruments::indicator::{menu_labels, Readings},
     AppState,
 };
@@ -70,20 +70,6 @@ fn linux_can_hide(
     )
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Close {
-    Exit,
-    Hide,
-    Minimize,
-}
-fn closing(hide: bool, can_restore: bool) -> Close {
-    match (hide, can_restore) {
-        (false, _) => Close::Exit,
-        (true, true) => Close::Hide,
-        (true, false) => Close::Minimize,
-    }
-}
-
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct Indicators {
     tray: (MeterIcon, Readings),
@@ -101,6 +87,7 @@ pub struct Desktop {
     dock_error: Option<String>,
     last: Option<Indicators>,
     hidden: bool,
+    last_restore_check: std::time::Instant,
 }
 impl Desktop {
     pub fn new(window: Arc<Window>) -> Self {
@@ -129,6 +116,7 @@ impl Desktop {
             dock_error: None,
             last: None,
             hidden: false,
+            last_restore_check: std::time::Instant::now(),
         }
     }
     fn show(&mut self) {
@@ -152,6 +140,7 @@ impl Desktop {
     }
     pub fn close(&mut self, state: &AppState) -> bool {
         let can_restore = self.can_restore();
+        state.set_tray_restorable(can_restore);
         match closing(state.settings().hide_on_close, can_restore) {
             Close::Exit => return true,
             Close::Hide => {
@@ -211,9 +200,18 @@ impl Desktop {
             self.tray = None;
             changed = true;
         }
-        // Never leave a window hidden after losing its only restore control.
-        if self.hidden && !self.can_restore() {
-            self.show();
+        // A tray host can appear or disappear without the readings changing.
+        // Avoid querying the shell at animation frequency for a visible window.
+        if changed
+            || self.hidden
+            || (self.tray.is_some() && self.last_restore_check.elapsed().as_secs() >= 1)
+        {
+            self.last_restore_check = std::time::Instant::now();
+            let ready = self.can_restore();
+            state.set_tray_restorable(ready);
+            if self.hidden && !ready {
+                self.show();
+            }
         }
         if changed {
             let errors = [

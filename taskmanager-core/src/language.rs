@@ -142,9 +142,9 @@ impl Language {
                 "Mantén la página actual a la vista al abrir Ajustes."
             }
             "Hide on close" => "Ocultar al cerrar",
-            "Keep sampling in the tray. Without a tray icon the window minimizes." => {
-                "Sigue midiendo en la bandeja. Sin icono, la ventana se minimiza."
-            }
+            "Closing quits TaskManager." => "Al cerrar, se sale de TaskManager.",
+            "Closing minimizes the window and keeps sampling." => "Al cerrar, se minimiza la ventana y continúa el muestreo.",
+            "Closing hides the window. Reopen it from the tray menu." => "Al cerrar, se oculta la ventana. Ábrela desde la bandeja.",
             "Always on top" => "Siempre visible",
             "Keep TaskManager above other windows." => {
                 "Mantén TaskManager encima de las demás ventanas."

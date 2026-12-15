@@ -154,7 +154,7 @@ fn icons(window: &Window) -> (isize, isize) {
     (read(ICON_SMALL as usize), read(ICON_BIG as usize))
 }
 
-fn check_meter(app: &mut App, window: &Arc<Window>, state: &AppState) {
+fn check_meter_and_close(app: &mut App, window: &Arc<Window>, state: &AppState) {
     use taskmanager_core::settings::MeterIcon;
     #[cfg(windows)]
     let mut desktop = desktop::Desktop::new(window.clone());
@@ -222,8 +222,24 @@ fn check_meter(app: &mut App, window: &Arc<Window>, state: &AppState) {
             }
         }
         save("Meters", &strip, 7 * 64, 128);
-        assert!(desktop.close(state));
     }
+    click(app, "jump-window");
+    clock::advance(Duration::from_millis(450));
+    frame(app);
+    click(app, "pref-hide");
+    assert!(state.settings().hide_on_close);
+    clock::advance(Duration::from_millis(450));
+    save("Window", &frame(app).pixels_flipped(), 1100, 700);
+    click(app, "pref-quit");
+    #[cfg(windows)]
+    assert!(desktop.sync(state));
+    #[cfg(not(windows))]
+    assert!(state.take_quit_request());
+    assert!(!state.take_quit_request());
+    click(app, "pref-hide");
+    assert!(!state.settings().hide_on_close);
+    #[cfg(windows)]
+    assert!(desktop.close(state));
 }
 
 fn exercise(window: Arc<Window>) {
@@ -278,10 +294,7 @@ fn exercise(window: Arc<Window>) {
             );
         }
     }
-    check_meter(&mut app, &window, &state);
-    click(&mut app, "jump-window");
-    clock::advance(Duration::from_millis(450));
-    frame(&mut app);
+    check_meter_and_close(&mut app, &window, &state);
     for expected in [true, false] {
         click(&mut app, "pref-top");
         assert_eq!(state.settings().always_on_top, expected);

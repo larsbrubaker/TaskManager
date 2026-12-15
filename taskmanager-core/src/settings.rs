@@ -3,6 +3,21 @@
 use crate::{format::TemperatureUnit, ThemeChoice};
 use serde::{Deserialize, Serialize};
 
+/// The native close handler and the Settings caption share this decision.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CloseAction {
+    Exit,
+    Hide,
+    Minimize,
+}
+pub fn closing(hide: bool, can_restore: bool) -> CloseAction {
+    match (hide, can_restore) {
+        (false, _) => CloseAction::Exit,
+        (true, true) => CloseAction::Hide,
+        (true, false) => CloseAction::Minimize,
+    }
+}
+
 /// Live sampling and animation run on independent clocks. The interval
 /// changes the spacing of new readings, including those saved in a trace.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -218,3 +218,42 @@ fn motion_hint_updates_without_closing_the_menu_and_off_can_be_pinned() {
     assert_eq!(state.settings().motion, Motion::Fps60);
     assert!(h.label_text("motion-hint").contains("60 fps"));
 }
+
+#[test]
+fn close_hint_tracks_the_actual_return_path_without_moving_the_switch() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _time = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.enable_desktop(None);
+    state.start_demo();
+    state.set_page(Page::Settings);
+    let mut h = Harness::with_state(state);
+    h.click("jump-window");
+    clock::advance(Duration::from_millis(450));
+    h.frame();
+    let switch = h.rect("pref-hide");
+    assert_eq!(h.label_text("close-hint"), "Closing quits TaskManager.");
+    h.click("pref-hide");
+    assert_eq!(
+        h.label_text("close-hint"),
+        "Closing minimizes the window and keeps sampling."
+    );
+    h.state
+        .edit_settings(|p| p.tray = taskmanager_core::settings::MeterIcon::Cpu);
+    h.frame();
+    assert!(h.label_text("close-hint").contains("minimizes"));
+    h.state.set_tray_restorable(true);
+    h.frame();
+    assert_eq!(
+        h.label_text("close-hint"),
+        "Closing hides the window. Reopen it from the tray menu."
+    );
+    assert_eq!(h.rect("pref-hide"), switch);
+    h.state.set_tray_restorable(false);
+    h.frame();
+    assert!(h.label_text("close-hint").contains("minimizes"));
+    h.state
+        .edit_settings(|p| p.language = taskmanager_core::language::Language::Spanish);
+    h.frame();
+    assert!(h.label_text("close-hint").contains("minimiza"));
+}

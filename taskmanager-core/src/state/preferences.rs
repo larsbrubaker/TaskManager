@@ -13,6 +13,7 @@ pub(super) struct Preferences {
     pid: Cell<Option<crate::Pid>>,
     pinned_theme: Cell<Option<crate::ThemeChoice>>,
     desktop: Cell<bool>,
+    tray_restorable: Cell<bool>,
     quit_requested: Cell<bool>,
     window: Rc<Cell<bool>>,
     title: Rc<RefCell<String>>,
@@ -99,6 +100,18 @@ impl AppState {
     pub fn enable_desktop(&self, pid: Option<crate::Pid>) {
         self.inner.preferences.pid.set(pid);
         self.inner.preferences.desktop.set(true);
+    }
+    /// Report the live desktop capability independently of the saved icon choice.
+    pub fn set_tray_restorable(&self, ready: bool) {
+        if self.inner.preferences.tray_restorable.replace(ready) != ready {
+            agg_gui::animation::request_draw();
+        }
+    }
+    pub(crate) fn close_action(&self) -> crate::settings::CloseAction {
+        crate::settings::closing(
+            self.settings().hide_on_close,
+            self.inner.preferences.tray_restorable.get(),
+        )
     }
     pub(crate) fn request_quit(&self) {
         if self.is_desktop() {

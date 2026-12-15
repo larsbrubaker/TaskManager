@@ -66,6 +66,25 @@ fn option_hint(f: &Fonts, hint: &str) -> Label {
         .with_tooltip(hint)
 }
 
+fn close_hint(state: &AppState, f: &Fonts) -> View {
+    use crate::settings::CloseAction;
+    let (key, state, fonts) = (state.clone(), state.clone(), f.clone());
+    Box::new(
+        Rebuilder::new(
+            move || key.close_action() as u64,
+            move || {
+                let hint = match state.close_action() {
+                    CloseAction::Exit => "Closing quits TaskManager.",
+                    CloseAction::Minimize => "Closing minimizes the window and keeps sampling.",
+                    CloseAction::Hide => "Closing hides the window. Reopen it from the tray menu.",
+                };
+                Box::new(option_hint(&fonts, hint).with_name("close-hint"))
+            },
+        )
+        .with_h_anchor(HAnchor::STRETCH),
+    )
+}
+
 fn motion_hint(state: &AppState, f: &Fonts) -> View {
     let (key, state, fonts) = (state.clone(), state.clone(), f.clone());
     // Only replace the caption. An OS change must not close the open menu.
@@ -392,10 +411,10 @@ fn content(s: &AppState, f: &Fonts, floating: bool, navigation: Navigation) -> V
         ),
     )];
     if s.is_desktop() {
-        window.push(option(
+        window.push(described_option(
             f,
             "Hide on close",
-            "Keep sampling in the tray. Without a tray icon the window minimizes.",
+            close_hint(s, f),
             controls.switch("pref-hide", |p| p.hide_on_close, |p, v| p.hide_on_close = v),
         ));
         window.push(option(
