@@ -222,7 +222,11 @@ impl Widget for Rows {
         let start = self.state.page_changed_at();
         // A floating Settings window can open or close without changing pages.
         let row_selected = !inline;
-        let footer_start = (selection.row.selected != row_selected).then_some(start);
+        let footer_start = if selection.row.selected != row_selected {
+            Some(start)
+        } else {
+            self.state.settings_window_changed_at()
+        };
         let footer = selection.footer.advance(active, mode, footer_start);
         selection.footer_opacity.set(footer);
         let opacity = selection.row.advance(row_selected, mode, Some(start));

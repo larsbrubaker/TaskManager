@@ -421,3 +421,55 @@ fn status_line_preserves_warning_count_and_generation_with_a_long_address() {
     h.frame();
     assert_eq!(status_line(&h), "Sampling stopped");
 }
+
+#[test]
+fn footer_labels_keep_padding_when_switching_themes_in_settings() {
+    use taskmanager_core::language::Language;
+    let _time = agg_gui::clock::scoped_virtual(None);
+    let mut h = Harness::new();
+    h.state.open_settings();
+    for language in [Language::English, Language::Spanish] {
+        h.state.edit_settings(|p| p.language = language);
+        let mut divider = None;
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            h.state.set_theme(theme);
+            h.frame();
+            let x = h.rect(THEME_BUTTON_ID).x;
+            assert_eq!(*divider.get_or_insert(x), x);
+            for id in [SETTINGS_BUTTON_ID, THEME_BUTTON_ID] {
+                let button = agg_gui::widget::find_widget_by_id(h.app.root(), id).unwrap();
+                let label = button.children()[0].bounds();
+                let padding = button.bounds().width - label.x - label.width;
+                assert!(
+                    padding >= 8.,
+                    "{language:?} {theme:?} {id} padding {padding}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn sidebar_catches_up_when_layout_is_delayed() {
+    use agg_gui::clock;
+    use std::time::Duration;
+    let _time = clock::scoped_virtual(None);
+    let mut h = Harness::new();
+    let page = page_content_id("summary");
+    h.state.toggle_sidebar();
+    clock::advance(Duration::from_millis(120));
+    h.state.set_sidebar_visible(false);
+    h.frame();
+    let mid = h.rect(&page).x;
+    assert!(mid > 0. && mid < SIDEBAR_WIDTH);
+    h.state.toggle_sidebar();
+    clock::advance(Duration::from_millis(200));
+    h.frame();
+    assert_eq!(h.rect(&page).x, SIDEBAR_WIDTH);
+    // Compare to a slide with no delay before the first layout.
+    h.state.toggle_sidebar();
+    h.frame();
+    clock::advance(Duration::from_millis(120));
+    h.frame();
+    assert_eq!(h.rect(&page).x, mid);
+}

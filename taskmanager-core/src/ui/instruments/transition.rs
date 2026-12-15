@@ -86,9 +86,10 @@ impl Transition {
 
     /// A reversal travels only the remaining distance. Shorten the ease
     /// without making the final few pixels disappear in a single frame.
-    pub fn sidebar(from: f64, to: f64, mode: Motion) -> Self {
+    pub fn sidebar(from: f64, to: f64, mode: Motion, start: Instant) -> Self {
         let fraction = (to - from).abs() / crate::ui::chrome::SIDEBAR_WIDTH;
         Self {
+            start,
             duration: 0.24 * fraction.sqrt(),
             curve: Curve::Smooth,
             ..Self::new(from, to, mode)

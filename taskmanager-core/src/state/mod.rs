@@ -100,6 +100,7 @@ struct Inner {
     brand: Cell<ProcessorBrand>,
     /// The target visibility is independent of the current animation frame.
     sidebar_visible: Cell<bool>,
+    sidebar_changed_at: Cell<web_time::Instant>,
     monitor: RefCell<Option<monitor::Monitor>>,
     status: RefCell<StatusLine>,
     page_version: Cell<u64>,
@@ -176,6 +177,7 @@ impl AppState {
                 rank_faults: Rc::default(),
                 brand: Cell::new(ProcessorBrand::default()),
                 sidebar_visible: Cell::new(true),
+                sidebar_changed_at: Cell::new(agg_gui::clock::now()),
                 monitor: RefCell::new(None),
                 status: RefCell::new(StatusLine {
                     level: StatusLevel::Neutral,
@@ -328,6 +330,10 @@ impl AppState {
             .text(self.page().title(self.processor_brand()))
     }
 
+    pub(crate) fn sidebar_changed_at(&self) -> web_time::Instant {
+        self.inner.sidebar_changed_at.get()
+    }
+
     /// Whether the sidebar is shown.
     pub fn sidebar_visible(&self) -> bool {
         self.inner.sidebar_visible.get()
@@ -337,6 +343,7 @@ impl AppState {
     pub fn set_sidebar_visible(&self, visible: bool) {
         if self.sidebar_visible() != visible {
             self.inner.sidebar_visible.set(visible);
+            self.inner.sidebar_changed_at.set(agg_gui::clock::now());
             Self::changed(&self.inner.sidebar_version);
         }
     }

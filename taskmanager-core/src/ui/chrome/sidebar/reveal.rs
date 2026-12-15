@@ -16,12 +16,19 @@ struct Slide {
 }
 
 impl Slide {
-    fn advance(&mut self, shown: bool, mode: Motion) -> f64 {
+    fn advance(&mut self, state: &AppState) -> f64 {
+        let shown = state.sidebar_visible();
+        let mode = state.settings().motion;
         let end = if shown { SIDEBAR_WIDTH } else { 0. };
         if mode == Motion::Off || self.target.is_none() {
             self.progress = None;
         } else if self.target != Some(shown) {
-            self.progress = Some(Transition::sidebar(self.width, end, mode));
+            self.progress = Some(Transition::sidebar(
+                self.width,
+                end,
+                mode,
+                state.sidebar_changed_at(),
+            ));
         }
         self.target = Some(shown);
         self.width = match self.progress.as_mut() {
@@ -107,11 +114,7 @@ impl Widget for Viewport {
         self.state.sidebar_visible() || slide.width > 0. || slide.progress.is_some()
     }
     fn layout(&mut self, available: Size) -> Size {
-        let width = self
-            .slide
-            .0
-            .borrow_mut()
-            .advance(self.state.sidebar_visible(), self.state.settings().motion);
+        let width = self.slide.0.borrow_mut().advance(&self.state);
         if self.is_visible() {
             self.children[0].layout(Size::new(SIDEBAR_WIDTH, available.height));
         }

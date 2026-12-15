@@ -16,6 +16,7 @@ pub(super) struct Preferences {
     tray_restorable: Cell<bool>,
     quit_requested: Cell<bool>,
     window: Rc<Cell<bool>>,
+    window_change: Cell<Option<(bool, web_time::Instant)>>,
     title: Rc<RefCell<String>>,
 }
 
@@ -31,12 +32,29 @@ impl AppState {
     pub(crate) fn settings_window(&self) -> Rc<Cell<bool>> {
         self.inner.preferences.window.clone()
     }
+    fn set_settings_window(&self, visible: bool) {
+        let prefs = &self.inner.preferences;
+        if prefs.window.replace(visible) != visible {
+            prefs
+                .window_change
+                .set(Some((visible, agg_gui::clock::now())));
+        }
+    }
+    pub(crate) fn settings_window_changed_at(&self) -> Option<web_time::Instant> {
+        // The window's own close button can also clear the shared cell.
+        // In that case we only know when we first observed the change.
+        let prefs = &self.inner.preferences;
+        prefs
+            .window_change
+            .get()
+            .filter(|(visible, _)| *visible == prefs.window.get())
+            .map(|(_, time)| time)
+    }
     pub fn open_settings(&self) {
-        let visible = self.settings_window();
-        if visible.get() {
-            visible.set(false);
+        if self.settings_window().get() {
+            self.set_settings_window(false);
         } else if self.settings().floating_settings && self.page() != Page::Settings {
-            visible.set(true);
+            self.set_settings_window(true);
         } else {
             self.set_page(Page::Settings);
         }
@@ -44,7 +62,9 @@ impl AppState {
     }
     /// Escape leaves the underlying page in place for floating Settings.
     pub(crate) fn dismiss_settings(&self) {
-        if !self.settings_window().replace(false) && self.page() == Page::Settings {
+        if self.settings_window().get() {
+            self.set_settings_window(false);
+        } else if self.page() == Page::Settings {
             self.set_page(self.inner.before_settings.get());
         }
         agg_gui::animation::request_draw();
@@ -93,7 +113,7 @@ impl AppState {
     }
     /// Menu navigation also dismisses an open floating settings panel.
     pub fn show_summary(&self) {
-        self.settings_window().set(false);
+        self.set_settings_window(false);
         self.set_page(Page::Summary);
         agg_gui::animation::request_draw();
     }

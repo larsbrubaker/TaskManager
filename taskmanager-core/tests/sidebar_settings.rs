@@ -380,3 +380,16 @@ fn closing_sidebar_cancels_its_outdated_frame_when_motion_stops() {
     assert!(!h.visible(taskmanager_core::ui::chrome::SIDEBAR_ID));
     assert!(h.app.next_draw_deadline().is_none());
 }
+
+#[test]
+fn floating_settings_catches_up_after_missed_frames() {
+    let _time = clock::scoped_virtual(None);
+    let mut h = sidebar(Motion::Fps60, true);
+    let start = colors(&mut h, 0);
+    h.state.open_settings();
+    let end = colors(&mut h, 250);
+    assert!(end[1] > start[1]);
+    assert_eq!(end, colors(&mut h, 250));
+    h.state.open_settings();
+    assert_eq!(start, colors(&mut h, 250));
+}

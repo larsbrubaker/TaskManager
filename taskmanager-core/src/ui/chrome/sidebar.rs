@@ -59,8 +59,6 @@ const DIVIDER_LEAD: f64 = 22.0;
 const DIVIDER_LABEL_PAD: f64 = 6.0;
 /// Space above and below the logo.
 const LOGO_PADDING: f64 = 22.0;
-/// Width of the footer's Settings cell (left of the vertical line).
-const FOOTER_SETTINGS_WIDTH: f64 = 117.0;
 /// Inset of the footer's buttons from the cells' edges.
 const FOOTER_BUTTON_INSET: f64 = 4.0;
 /// Gap between the footer's vertical line and the bar's top and bottom.
@@ -316,7 +314,12 @@ fn footer(
         .with_v_anchor(VAnchor::STRETCH)
         .add(Box::new(
             SizedBox::new()
-                .with_width(FOOTER_SETTINGS_WIDTH)
+                // Reserve room for the longer theme action in either theme
+                // so the divider stays put when the user clicks it.
+                .with_width(match fonts.language {
+                    crate::language::Language::English => 117.,
+                    crate::language::Language::Spanish => 102.,
+                })
                 .with_height(BAR_HEIGHT)
                 .with_child(Box::new(settings)),
         ))
