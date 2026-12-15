@@ -96,7 +96,7 @@ pub fn build(state: &AppState, fonts: &Fonts) -> Box<dyn Widget> {
             .with_tooltip(status.text)
             .with_ellipsis_if_clipped(true)
             .with_font_size(STATUS_FONT_SIZE)
-            .with_color(v.text_dim)
+            .with_color(crate::theme::caption_color(&v))
             .with_v_anchor(VAnchor::CENTER)
             .with_margin(Insets::from_sides(TEXT_GAP, 0.0, 0.0, 0.0))
             .with_name(STATUS_TEXT_ID),

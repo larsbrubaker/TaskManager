@@ -197,7 +197,7 @@ impl Views {
                     fonts,
                     fonts.tr("Logical processor data unavailable"),
                     14.,
-                    current_visuals().text_dim,
+                    crate::theme::caption_color(&current_visuals()),
                 ));
             }
         } else {
@@ -597,7 +597,7 @@ impl<'a> Grid<'a> {
                     .with_h_anchor(HAnchor::STRETCH)
                     .with_ellipsis_if_clipped(true)
                     .with_tooltip(&age)
-                    .with_color(v.text_dim.lerp(v.text_color, 0.36))
+                    .with_color(crate::theme::caption_color(&v))
                     .with_name(if panels.is_empty() {
                         "performance-window"
                     } else {

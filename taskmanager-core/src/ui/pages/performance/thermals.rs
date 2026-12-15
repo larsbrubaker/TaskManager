@@ -106,7 +106,12 @@ pub(super) fn detail(
                 .with_color(color),
             ))
             .add_flex(
-                line(fonts, fonts.tr(title), 12., current_visuals().text_dim),
+                line(
+                    fonts,
+                    fonts.tr(title),
+                    12.,
+                    crate::theme::caption_color(&current_visuals()),
+                ),
                 1.,
             );
         card(
@@ -266,7 +271,12 @@ fn cooling_panel(state: &AppState, data: &TelemetryState, fonts: &Fonts, fan: &D
             label(fonts, fa::COG.to_string(), 13.).with_color(color),
         ))
         .add_flex(
-            line(fonts, fonts.tr(&fan.name), 12., current_visuals().text_dim),
+            line(
+                fonts,
+                fonts.tr(&fan.name),
+                12.,
+                crate::theme::caption_color(&current_visuals()),
+            ),
             1.,
         )
         .add(Box::new(

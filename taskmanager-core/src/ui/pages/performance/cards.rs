@@ -36,7 +36,11 @@ pub(super) fn device_row(
         let (primary, secondary, channel) = if selected {
             (white, white.with_alpha(0.91), white)
         } else {
-            (v.text_color, v.text_dim, ink(d.channel))
+            (
+                v.text_color,
+                crate::theme::caption_color(&v),
+                ink(d.channel),
+            )
         };
         let (title, subtitle) = if matches!(&d.id,Id::DiskRead(id) if id==&d.subtitle) {
             (d.subtitle.as_str(), d.name.as_str())

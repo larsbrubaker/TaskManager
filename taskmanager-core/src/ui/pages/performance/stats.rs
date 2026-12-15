@@ -86,7 +86,12 @@ pub(super) fn grid(
         let pair = column()
             .with_padding(9.)
             .with_gap(4.)
-            .add(line(fonts, fonts.tr(name), 11.5, v.text_dim))
+            .add(line(
+                fonts,
+                fonts.tr(name),
+                11.5,
+                crate::theme::caption_color(&v),
+            ))
             .add(Box::new(
                 readout(
                     fonts,

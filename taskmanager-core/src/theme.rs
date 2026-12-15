@@ -75,6 +75,11 @@ pub fn visuals(dark: bool) -> Visuals {
     }
 }
 
+/// Small informational labels on app surfaces. Keep disabled controls dimmer.
+pub(crate) fn caption_color(v: &Visuals) -> Color {
+    v.text_dim.lerp(v.text_color, 0.42)
+}
+
 /// A measured quantity with a fixed colour across every page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Channel {
@@ -191,6 +196,18 @@ impl ChannelPalette {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_captions_remain_readable_on_every_app_surface() {
+        for dark in [false, true] {
+            let v = visuals(dark);
+            let caption = caption_color(&v);
+            for bg in [v.window_fill, v.bg_color, v.panel_fill, v.top_bar_bg] {
+                let ratio = caption.overlay_on(bg).quantized_to_rgba8().contrast(bg);
+                assert!(ratio >= 4.5, "dark={dark} bg={bg:?} contrast={ratio}");
+            }
+        }
+    }
 
     #[test]
     fn keys_round_trip_and_unknown_keys_are_none() {

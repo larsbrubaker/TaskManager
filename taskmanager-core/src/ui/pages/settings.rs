@@ -7,6 +7,7 @@ mod navigation;
 mod preview;
 mod updates;
 use super::{performance::fixed, *};
+use crate::theme::caption_color;
 use crate::ui::SecondaryButton as _;
 use crate::{
     fonts::fa,
@@ -51,9 +52,6 @@ fn section(
     }
 }
 const ROW: f64 = 44.;
-fn caption_color(v: &agg_gui::theme::Visuals) -> Color {
-    v.text_dim.lerp(v.text_color, 0.36)
-}
 
 fn option(f: &Fonts, title: &str, hint: &str, control: View) -> View {
     described_option(f, title, Box::new(option_hint(f, hint)), control)

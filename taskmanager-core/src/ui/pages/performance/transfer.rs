@@ -86,7 +86,7 @@ pub(super) fn charts(
     legend.push(
         Box::new(
             label(f, &scale, 12.)
-                .with_color(v.text_dim.lerp(v.text_color, 0.4))
+                .with_color(crate::theme::caption_color(&v))
                 .with_h_anchor(HAnchor::STRETCH)
                 .with_align(LabelAlign::Right)
                 .with_ellipsis_if_clipped(true)

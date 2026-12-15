@@ -216,7 +216,7 @@ pub(super) fn allocation_card(
         .add_flex(
             Box::new(
                 label(f, f.tr(title), 11.5)
-                    .with_color(v.text_dim)
+                    .with_color(crate::theme::caption_color(&v))
                     .with_h_anchor(HAnchor::STRETCH)
                     .with_ellipsis_if_clipped(true)
                     .with_tooltip(&tip),

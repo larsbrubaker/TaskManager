@@ -428,7 +428,7 @@ impl Widget for Sensors {
         let step = (width * 0.18).min(205.);
         let xs = [width - 2. * step, width - step, width];
         ctx.set_font(self.fonts.ui.clone());
-        ctx.set_fill_color(v.text_dim);
+        ctx.set_fill_color(crate::theme::caption_color(&v));
         ctx.set_font_size(13.);
         text(ctx, 12., h + HEADER / 2., "Sensor", false);
         for (x, title) in xs.into_iter().zip(["Current", "Minimum", "Maximum"]) {
@@ -516,7 +516,7 @@ impl Widget for Sensors {
                 ctx.set_fill_color(if index == 0 && sensor.current.is_value() {
                     ink(*ch)
                 } else {
-                    v.text_dim
+                    crate::theme::caption_color(&v)
                 });
                 text(ctx, xs[index], rect.y + HEIGHT / 2., value, true);
             }

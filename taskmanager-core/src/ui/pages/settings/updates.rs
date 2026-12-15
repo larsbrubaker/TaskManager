@@ -37,9 +37,9 @@ fn line(s: &AppState, f: &Fonts) -> View {
     let (detail, color) = match &status {
         Status::Idle => (
             "Check GitHub for a newer stable version.".to_string(),
-            v.text_dim,
+            crate::theme::caption_color(&v),
         ),
-        Status::Checking(_) => ("Checking GitHub…".into(), v.text_dim),
+        Status::Checking(_) => ("Checking GitHub…".into(), crate::theme::caption_color(&v)),
         Status::Current => ("You’re up to date.".into(), v.success_color()),
         Status::Available(tag) => (
             if f.language == crate::language::Language::Spanish {

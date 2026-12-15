@@ -314,7 +314,7 @@ fn processes(
         }
         for (i, (text, weight)) in cells.into_iter().zip([0.95, 2.6, 1.05, 1.45]).enumerate() {
             let ink = if heading {
-                v.text_dim
+                crate::theme::caption_color(&v)
             } else if i == 2 {
                 cpu
             } else {

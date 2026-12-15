@@ -70,7 +70,7 @@ pub(super) fn summary(d: &Device, f: &Fonts, style: Settings) -> Option<View> {
         };
         let cell = column()
             .with_gap(1.)
-            .add(line(f, caption, 11.5, v.text_dim))
+            .add(line(f, caption, 11.5, crate::theme::caption_color(&v)))
             .add(Box::new(
                 readout(f, style, value, 15.)
                     .with_name(format!("stat-{key}"))
