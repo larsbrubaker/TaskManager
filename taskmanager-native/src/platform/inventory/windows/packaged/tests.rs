@@ -197,7 +197,7 @@ foreach ($folder in [Environment+SpecialFolder]::Startup,[Environment+SpecialFol
     $path = [Environment]::GetFolderPath($folder)
     if (!$path) { continue }
     foreach ($file in [IO.Directory]::EnumerateFiles($path)) {
-        if ([IO.Path]::GetExtension($file) -notin '.exe','.lnk') { continue }
+        if ([IO.Path]::GetExtension($file) -notin '.exe','.lnk','.bat','.cmd') { continue }
         if ([IO.File]::GetAttributes($file) -band ([IO.FileAttributes]::Hidden -bor [IO.FileAttributes]::System)) { continue }
         $file
     }
@@ -457,6 +457,26 @@ function Get-AppxPackage {}
     assert_eq!(report.rows[1][3], "Common Startup");
     assert!(report.incomplete_startup_sources.is_empty());
     assert!(report.startup.is_empty());
+
+    // A folder can contain direct batch files alongside shortcuts. The
+    // same file name in a different scope is a separate registration.
+    let scripts = mocks
+        .replace("[pscustomobject]@{Name='Desk';User='Morgan';Command='Desk.exe';Location='User Startup'}", "")
+        .replace("if (!$File) { throw 'Files only' }", r#"
+    if (!$File) { throw 'Files only' }
+    foreach ($name in 'Daily Report.CmD','Clean.bAt','Old.cmd.disabled','Draft.bat.txt') {
+        [pscustomobject]@{Name=$name;FullName="C:\$LiteralPath\$name";Extension=[IO.Path]::GetExtension($name)}
+    }
+"#);
+    let batch = read(&scripts);
+    assert_eq!(batch.rows.len(), 6);
+    assert_eq!(batch.rows[0][2], r"C:\Startup\Daily Report.CmD");
+    assert_eq!(batch.rows[0][3], "Startup");
+    assert_eq!(batch.rows[4][2], r"C:\CommonStartup\Clean.bAt");
+    assert_eq!(batch.rows[4][3], "Common Startup");
+    assert_eq!(batch.startup_sources.unwrap(), [StartupSource::Folder; 6]);
+    assert!(batch.startup.is_empty());
+    assert!(batch.incomplete_startup_sources.is_empty());
 
     let partial = read(
         &mocks

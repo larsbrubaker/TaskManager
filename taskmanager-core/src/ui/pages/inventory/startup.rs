@@ -14,6 +14,21 @@ pub(super) struct Control {
 fn source(report: &Report, i: usize) -> Option<StartupSource> {
     report.startup_sources.as_ref()?.get(i).copied()
 }
+/// Translate the folder scope without changing paths, task IDs or Registry keys.
+pub(super) fn location(report: &Report, i: usize, language: Language) -> &str {
+    let path = &report.rows[i][3];
+    if source(report, i) == Some(StartupSource::Folder) {
+        let name = path.trim();
+        if name.eq_ignore_ascii_case("Common Startup") {
+            return language.text("Shared Startup folder");
+        }
+        if name.eq_ignore_ascii_case("Startup") || name.eq_ignore_ascii_case("User Startup") {
+            return language.text("User Startup folder");
+        }
+    }
+    path
+}
+
 // Keep real account names verbatim, even when they match a translated UI label.
 pub(super) fn account(report: &Report, i: usize, language: Language) -> &str {
     let [_, owner, _, path] = &report.rows[i];
@@ -42,11 +57,22 @@ pub(super) fn has_state(report: &Report, i: usize) -> bool {
 }
 #[derive(Clone, Copy)]
 enum Registration {
+    Batch,
     Once,
     Policy,
 }
 
 fn registration(report: &Report, i: usize) -> Option<Registration> {
+    if source(report, i) == Some(StartupSource::Folder) {
+        // Only identify a direct file. A shortcut can resolve to a batch
+        // command, and an executable's final argument may be a script.
+        let [name, _, command, _] = &report.rows[i];
+        let (_, extension) = name.rsplit_once('.')?;
+        let file = command.trim_matches('"').rsplit('\\').next()?;
+        return (file.eq_ignore_ascii_case(name)
+            && (extension.eq_ignore_ascii_case("cmd") || extension.eq_ignore_ascii_case("bat")))
+        .then_some(Registration::Batch);
+    }
     if source(report, i) != Some(StartupSource::Registry) {
         return None;
     }
@@ -71,6 +97,7 @@ pub(super) fn search(report: &Report, i: usize, language: Language, query: &str)
 
 pub(super) fn status(report: &Report, i: usize) -> &'static str {
     match registration(report, i) {
+        Some(Registration::Batch) => return "Batch file",
         Some(Registration::Once) => return "Run once",
         Some(Registration::Policy) => return "Policy",
         None => {}
@@ -171,6 +198,9 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
                 )
             {
                 match kind {
+                    Some(Registration::Batch) => {
+                        "Batch file in the Startup folder. Its enabled state is unknown."
+                    }
                     Some(Registration::Once) => "Registered to run once at sign-in.",
                     Some(Registration::Policy) => "Windows policy lists this program for sign-in.",
                     None => "Startup declared by this app. Check its status in Windows Settings.",
@@ -254,7 +284,12 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
         bar = bar.add(action);
     }
     body = body.add(fixed(33., Box::new(bar))).add(reveal(
-        line(&format!("{}   ·   {}", r[2], r[3]), 13., true).with_name("startup-detail"),
+        line(
+            &format!("{}   ·   {}", r[2], location(&d.report, i, f.language)),
+            13.,
+            true,
+        )
+        .with_name("startup-detail"),
     ));
     card(body)
 }
@@ -273,14 +308,13 @@ pub(super) fn paint(
     let text = language.text(status(&d.report, i));
     if !has_state(&d.report, i) {
         use crate::fonts::fa;
-        let (glyph, channel) = match source(&d.report, i) {
-            Some(StartupSource::Registry) => match registration(&d.report, i) {
-                Some(Registration::Once) => (fa::CLOCK_O, Channel::Cpu),
-                Some(Registration::Policy) => (fa::SHIELD, Channel::Gpu),
-                None => (fa::CUBES, Channel::Cpu),
-            },
-            Some(StartupSource::PackagedApp) => (fa::CUBE, Channel::Thermals),
-            Some(StartupSource::Folder) => (fa::FOLDER_OPEN, Channel::Energy),
+        let (glyph, channel) = match (registration(&d.report, i), source(&d.report, i)) {
+            (Some(Registration::Batch), _) => (fa::CODE, Channel::Energy),
+            (Some(Registration::Once), _) => (fa::CLOCK_O, Channel::Cpu),
+            (Some(Registration::Policy), _) => (fa::SHIELD, Channel::Gpu),
+            (_, Some(StartupSource::Registry)) => (fa::CUBES, Channel::Cpu),
+            (_, Some(StartupSource::PackagedApp)) => (fa::CUBE, Channel::Thermals),
+            (_, Some(StartupSource::Folder)) => (fa::FOLDER_OPEN, Channel::Energy),
             _ => (fa::FILES_O, Channel::Memory),
         };
         draw_text(

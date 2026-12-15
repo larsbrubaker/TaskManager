@@ -779,3 +779,6 @@ fn run_once_is_searchable_as_both_a_schedule_and_a_registry_entry() {
 
 #[path = "inventory/policy.rs"]
 mod policy;
+
+#[path = "inventory/batch.rs"]
+mod batch;

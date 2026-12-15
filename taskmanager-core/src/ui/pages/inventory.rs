@@ -39,6 +39,7 @@ fn cell_label(
         | (Request::Connections | Request::Applications | Request::Downloads, 2) => {
             language.text(value)
         }
+        (Request::Startup, 3) => startup::location(report, i, language),
         (Request::Startup, 1) => startup::account(report, i, language),
         _ => value,
     }
