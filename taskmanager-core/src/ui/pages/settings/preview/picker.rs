@@ -317,7 +317,7 @@ pub(super) fn build(s: &AppState, f: &Fonts, preview: &Preview) -> Option<View> 
                 } else {
                     name
                 };
-                *caption = format!("{} · {adapter}", f.tr("Packet size"));
+                *caption = format!("{} · {adapter}", f.tr("Packets"));
             }
         }
     }

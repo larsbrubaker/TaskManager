@@ -188,3 +188,99 @@ fn size_previews_fade_in_place_and_link_both_directions() {
         h.frame();
     }
 }
+
+#[test]
+fn performance_switches_units_in_place_and_keeps_the_cursor_linked() {
+    use taskmanager_core::{language::Language, SeriesId, ThemeChoice};
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_interactive_demo();
+    let mut h = Harness::with_state(state.clone());
+    for (device, throughput, rates, sizes) in [
+        (
+            SeriesId::DiskRead("disk0".into()),
+            "disk-throughput-plot",
+            "disk-iops-plot",
+            "disk-size-plot",
+        ),
+        (
+            SeriesId::NetRx("en0".into()),
+            "network-throughput-plot",
+            "network-packets-plot",
+            "packet-size-plot",
+        ),
+    ] {
+        state.edit_settings(|p| {
+            p.motion = Motion::Fps30;
+            p.language = Language::English;
+        });
+        state.set_theme(ThemeChoice::Light);
+        state.show_performance(device);
+        h.size = Size::new(1100., 700.);
+        h.frame();
+        clock::advance(Duration::from_millis(500));
+        h.frame();
+        let top = h.rect(throughput);
+        let second = h.rect(rates);
+        let marker = "transfer-view-marker";
+        let start = h.rect(marker);
+        h.click("transfer-sizes");
+        assert!(!h.visible(rates));
+        assert_eq!(second, h.rect(sizes));
+        assert_eq!(top, h.rect(throughput));
+        assert_eq!(start, h.rect(marker));
+        clock::advance(Duration::from_millis(75));
+        state.tick_demo();
+        h.frame();
+        let middle = h.rect(marker);
+        assert!(middle.x > start.x);
+        state.set_theme(ThemeChoice::Dark);
+        h.frame();
+        assert_eq!(h.rect(marker), middle);
+        // Compare at a shared frame boundary. At 75 ms the most recent
+        // 30 Hz frame was at 66.7 ms, while a rate change samples now.
+        clock::advance(Duration::from_millis(25));
+        h.frame();
+        let shared = h.rect(marker);
+        state.edit_settings(|p| p.motion = Motion::Fps120);
+        h.frame();
+        assert_eq!(h.rect(marker), shared);
+        clock::advance(Duration::from_millis(110));
+        h.frame();
+        assert!((h.rect(marker).x - h.rect("transfer-sizes").x - 5.).abs() < 0.01);
+        // Inspection settles the newest sample immediately. Compare hover
+        // pixels after the independent 360 ms sample slide has finished.
+        clock::advance(Duration::from_millis(360));
+        h.frame();
+        assert_linked(&mut h, [throughput, sizes]);
+        h.click("transfer-rates");
+        clock::advance(Duration::from_millis(55));
+        h.frame();
+        let reverse = h.rect(marker);
+        h.click("transfer-sizes");
+        assert_eq!(h.rect(marker), reverse);
+        state.edit_settings(|p| {
+            p.motion = Motion::Off;
+            p.language = Language::Spanish;
+        });
+        h.size = Size::new(800., 600.);
+        h.frame();
+        assert!(h.rect("transfer-sizes").x + h.rect("transfer-sizes").width <= 800.);
+        assert!(h.rect(sizes).height >= 76.);
+        if let Some(prefix) = std::env::var_os("TASKMANAGER_TRANSFER_PREVIEW") {
+            let mut fb = agg_gui::Framebuffer::new(800, 600);
+            h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+            std::fs::write(
+                format!("{}-{sizes}.png", prefix.to_string_lossy()),
+                agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 800, 600).unwrap(),
+            )
+            .unwrap();
+        }
+        assert!(h.rect(sizes).y > 30., "{sizes} {:?}", h.rect(sizes));
+        let at = h.rect(sizes);
+        h.click("transfer-rates");
+        assert_eq!(at, h.rect(rates));
+        assert_eq!(h.rect(marker).x, h.rect("transfer-rates").x + 5.);
+    }
+}

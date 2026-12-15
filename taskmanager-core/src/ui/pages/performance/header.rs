@@ -16,19 +16,35 @@ pub(super) fn flow() -> FlowLeftRightWithWrapping {
 
 pub(super) fn title(fonts: &Fonts, style: Settings, d: &Device) -> View {
     let name = device_name(fonts, d);
-    let title = label(fonts, name, 33.)
+    let compact = matches!(d.id, Id::NetRx(_) | Id::DiskRead(_)) && transfer::compact();
+    let title = label(fonts, name, if compact { 20. } else { 33. })
         .with_tooltip(name)
         .with_ellipsis_if_clipped(true)
         .with_name("performance-title");
     let network = matches!(d.id, Id::NetRx(_));
     let value = device_value(fonts, d, false);
-    let reading = readout(fonts, style, &value, if network { 18. } else { 22. })
-        .with_color(ink(d.channel))
-        .with_tooltip(value)
-        .with_name("performance-value");
+    let reading = readout(
+        fonts,
+        style,
+        &value,
+        if compact {
+            15.
+        } else if network {
+            18.
+        } else {
+            22.
+        },
+    )
+    .with_color(ink(d.channel))
+    .with_tooltip(value)
+    .with_name("performance-value");
     if network || matches!(d.id, Id::DiskRead(_)) {
         // Use fixed breakpoints so the meter never jumps on a sample.
-        let mut heading = WeightedWrapRow::new(if network { 256. } else { 158. }, 42., 6.);
+        let mut heading = if compact {
+            WeightedWrapRow::new(if network { 198. } else { 100. }, 28., 3.)
+        } else {
+            WeightedWrapRow::new(if network { 256. } else { 158. }, 42., 6.)
+        };
         heading.push(
             Box::new(title.with_h_anchor(HAnchor::STRETCH)),
             if network { 1. } else { 1.62 },

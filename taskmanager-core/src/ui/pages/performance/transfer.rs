@@ -18,6 +18,12 @@ pub(super) fn ceiling(values: Vec<Reading<f32>>) -> f64 {
         .unwrap_or(target)
 }
 
+// At minimum window size keep both transfer plots above the status bar.
+pub(super) fn compact() -> bool {
+    let size = agg_gui::widget::current_viewport();
+    size.width < 980. && size.height < 710.
+}
+
 pub(super) fn columns(d: &Device) -> usize {
     if matches!(d.id, Id::DiskRead(_)) && d.stats.len() <= 8 {
         3
@@ -42,6 +48,7 @@ pub(super) fn charts(
     style: Settings,
     d: &Device,
     cursor: &LinkedCursor,
+    views: &Views,
 ) -> View {
     let v = current_visuals();
     let color = |channel| {
@@ -104,7 +111,7 @@ pub(super) fn charts(
         } else {
             "network-throughput-plot"
         });
-    let ops = operations(data, f, style, d, cursor);
+    let ops = operations(data, f, style, d, cursor, views);
     let Id::DiskRead(id) = &d.id else {
         if let Some((keys, plot)) = ops {
             // Let each legend wrap independently without shrinking the plots.
@@ -113,7 +120,10 @@ pub(super) fn charts(
                 .with_h_anchor(HAnchor::STRETCH)
                 .with_gap(6.)
                 .add(Box::new(legend))
-                .add(fixed(112. + extra, Box::new(throughput)))
+                .add(fixed(
+                    (if compact() { 90. } else { 112. }) + extra,
+                    Box::new(throughput),
+                ))
                 .add(keys)
                 .add(fixed(94. + extra, plot));
             return Box::new(
@@ -177,7 +187,13 @@ pub(super) fn charts(
         .floor();
     // A wrapped legend adds to the card's natural height instead of
     // taking space from the trace. Give unused plot space to throughput.
-    let mut plot_height = if ops.is_some() { 109. } else { 119. };
+    let mut plot_height = if compact() && ops.is_some() {
+        90.
+    } else if ops.is_some() {
+        109.
+    } else {
+        119.
+    };
     if !lower_row {
         plot_height += 132.;
     }
@@ -336,24 +352,7 @@ pub(in crate::ui::pages) fn paired(
         return Vec::new();
     }
     let latency = matches!(pair, Pair::Latency(_));
-    let limit = |prior| {
-        let values = [read, write].into_iter().flat_map(|h| {
-            if prior {
-                h.previous_window(style.columns(), style.regions()).0
-            } else {
-                style.visible(h)
-            }
-        });
-        if latency {
-            ceiling(values.collect())
-        } else {
-            // Round byte axes to powers of two so 4 KB requests sit
-            // on a familiar scale even when the other direction is idle.
-            let peak = values.filter_map(Reading::into_value).fold(1f32, f32::max);
-            f64::from(peak).log2().ceil().exp2()
-        }
-    };
-    let (old, new) = (limit(true), limit(false));
+    let (old, new) = pair_scale([read, write], style, latency);
     [read, write]
         .into_iter()
         .zip([channel, Channel::Thermals])
@@ -380,6 +379,27 @@ pub(in crate::ui::pages) fn paired(
             }
         })
         .collect()
+}
+
+fn pair_scale([read, write]: [&crate::History; 2], style: Settings, latency: bool) -> (f64, f64) {
+    let limit = |prior| {
+        let values = [read, write].into_iter().flat_map(|h| {
+            if prior {
+                h.previous_window(style.columns(), style.regions()).0
+            } else {
+                style.visible(h)
+            }
+        });
+        if latency {
+            ceiling(values.collect())
+        } else {
+            // Round byte axes to powers of two so 4 KB requests sit
+            // on a familiar scale even when the other direction is idle.
+            let peak = values.filter_map(Reading::into_value).fold(1f32, f32::max);
+            f64::from(peak).log2().ceil().exp2()
+        }
+    };
+    (limit(true), limit(false))
 }
 
 fn request_size(value: Reading<f32>) -> String {
@@ -463,19 +483,146 @@ pub(in crate::ui::pages) fn event_rates(
     })
 }
 
+/// Remember the metric and animation clocks across samples and appearance
+/// changes. The owning Performance pane resets both on device navigation.
+#[derive(Default)]
+pub(super) struct Views {
+    pub sizes: Rc<Cell<bool>>,
+    tabs: Rc<RefCell<navigation::TabSlide>>,
+    shown: Cell<Option<bool>>,
+    fade: navigation::Reveal,
+}
+
+fn size_history<'a>(data: &'a TelemetryState, d: &Device) -> Option<[&'a crate::History; 2]> {
+    let ids = match &d.id {
+        Id::DiskRead(id) => [Id::DiskReadSize(id.clone()), Id::DiskWriteSize(id.clone())],
+        Id::NetRx(id) => [Id::NetRxSize(id.clone()), Id::NetTxSize(id.clone())],
+        _ => return None,
+    };
+    let [a, b] = ids.each_ref().map(|key| data.history().get(key));
+    Some([a?, b?])
+}
+
+impl Views {
+    pub(super) fn controls(
+        &self,
+        data: &TelemetryState,
+        f: &Fonts,
+        style: Settings,
+        d: &Device,
+    ) -> Option<View> {
+        let Some(histories) = size_history(data, d) else {
+            self.sizes.set(false);
+            self.shown.set(None);
+            return None;
+        };
+        if !histories
+            .iter()
+            .any(|h| h.values().rev().any(f32::is_finite))
+        {
+            self.sizes.set(false);
+            return None;
+        }
+        let (rates, size, tip) = if matches!(d.id, Id::DiskRead(_)) {
+            ("IOPS", "Request size", "Average request size")
+        } else {
+            ("Packets/s", "Packet size", "Average packet size")
+        };
+        let size = if compact() { "Size" } else { size };
+        let mut buttons = agg_gui::FlexRow::new().with_gap(3.);
+        for (value, name, tooltip, id) in [
+            (false, rates, rates, "transfer-rates"),
+            (true, size, tip, "transfer-sizes"),
+        ] {
+            let selection = self.sizes.clone();
+            buttons = buttons.add(Box::new(
+                agg_gui::Button::new(f.tr(name), f.ui.clone())
+                    .with_font_size(12.)
+                    .with_ghost()
+                    .with_active_fn(|| false)
+                    .with_name(id)
+                    .with_tooltip(f.tr(tooltip))
+                    .on_click(move || {
+                        selection.set(value);
+                        agg_gui::animation::request_draw();
+                    }),
+            ));
+        }
+        Some(navigation::tabs(
+            buttons,
+            usize::from(self.sizes.get()),
+            self.tabs.clone(),
+            style.motion,
+            "transfer-view-marker",
+        ))
+    }
+}
+
+fn sizes(
+    data: &TelemetryState,
+    f: &Fonts,
+    style: Settings,
+    d: &Device,
+    cursor: &LinkedCursor,
+) -> Option<EventRates> {
+    let histories = size_history(data, d)?;
+    let disk = matches!(d.id, Id::DiskRead(_));
+    let (labels, plot_id) = if disk {
+        (["Avg read size", "Avg write size"], "disk-size-plot")
+    } else {
+        (["Avg packet in", "Avg packet out"], "packet-size-plot")
+    };
+    let (old, new) = pair_scale(histories, style, false);
+    let mut graph = TraceGraph::new(d.channel)
+        .styled(style)
+        .sampled(data.sampled_at)
+        .byte_axes(f, old, new);
+    for (i, h) in histories.iter().enumerate() {
+        graph = graph.with_scale(d.traces[i].1, Some(h), old, new);
+    }
+    let graph = graph
+        .inspect(f, &data.timeline, Some(histories[0]))
+        .link_cursor(cursor, 1, None, None);
+    let graph = if disk {
+        graph.byte_labels(labels.into())
+    } else {
+        graph.packet_labels(labels)
+    };
+    let values = histories.map(|h| {
+        let value = h.latest().unwrap_or_default();
+        if disk {
+            request_size(value)
+        } else {
+            packet_size(value)
+        }
+    });
+    Some(EventRates {
+        labels,
+        plot_id,
+        graph,
+        values,
+    })
+}
+
 fn operations(
     data: &TelemetryState,
     f: &Fonts,
     style: Settings,
     d: &Device,
     cursor: &LinkedCursor,
+    views: &Views,
 ) -> Option<(View, View)> {
+    let show_sizes = views.sizes.get();
     let EventRates {
         graph,
         labels,
         values,
         plot_id,
-    } = event_rates(data, f, style, d, cursor)?;
+    } = if show_sizes {
+        sizes(data, f, style, d, cursor)?
+    } else {
+        event_rates(data, f, style, d, cursor)?
+    };
     let mut legend = WeightedWrapRow::new(232., 21., 5.);
     for (i, name) in labels.iter().enumerate() {
         let channel = d.traces[i].1;
@@ -496,12 +643,23 @@ fn operations(
                     .add(Box::new(
                         readout(f, style, f.tr(value), 13.)
                             .with_color(color)
-                            .with_name(format!("stat-{name}")),
+                            .with_name(if show_sizes {
+                                ["transfer-size-first", "transfer-size-second"][i].to_owned()
+                            } else {
+                                format!("stat-{name}")
+                            }),
                     )),
             ),
             1.,
         );
     }
     let plot = graph.with_name(plot_id);
-    Some((Box::new(legend), Box::new(plot)))
+    let changed = views
+        .shown
+        .replace(Some(show_sizes))
+        .is_some_and(|old| old != show_sizes);
+    Some((
+        Box::new(legend),
+        views.fade.wrap(changed, style.motion, Box::new(plot)),
+    ))
 }

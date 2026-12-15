@@ -73,6 +73,14 @@ impl TraceGraph {
         self
     }
 
+    pub(crate) fn packet_labels(mut self, names: [&'static str; 2]) -> Self {
+        if let Some(probe) = &mut self.inspection {
+            probe.labels = names.into();
+            probe.format_value = |v| crate::format::packet_bytes(v.round() as u64);
+        }
+        self
+    }
+
     pub(crate) fn load_labels(mut self, names: [&'static str; 3]) -> Self {
         if let Some(probe) = &mut self.inspection {
             probe.labels = names.into();

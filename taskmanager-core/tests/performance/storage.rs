@@ -51,6 +51,7 @@ fn disk_request_sizes_follow_the_selected_sample_and_leave_idle_directions_empty
     sample(1, None);
     h.frame();
     assert!(!h.visible("stat-Avg read size"));
+    assert!(!h.visible("transfer-sizes"));
     assert!(!h.visible("stat-Read requests"));
     assert!(!h.visible("stat-Read errors"));
     assert!(!h.visible("disk-read-latency-plot"));
@@ -70,11 +71,16 @@ fn disk_request_sizes_follow_the_selected_sample_and_leave_idle_directions_empty
         .contains("counters reset"));
     assert_eq!(h.label_text("stat-Read retries"), "0");
     assert_eq!(h.label_text("stat-Write retries"), "12 345");
+    h.click("transfer-sizes");
+    assert_eq!(h.label_text("transfer-size-first"), "4.0 KB");
+    assert_eq!(h.label_text("transfer-size-second"), "Unavailable");
     h.click("status-record");
     sample(3, Some([Unavailable, Value(2.)]));
     h.frame();
     assert_eq!(h.label_text("stat-Avg read size"), "Unavailable");
     assert_eq!(h.label_text("stat-Avg write size"), "0 B");
+    assert_eq!(h.label_text("transfer-size-first"), "Unavailable");
+    assert_eq!(h.label_text("transfer-size-second"), "0 B");
     h.click("status-stop");
     h.click("status-play");
     assert_eq!(h.label_text("disk-read-latency"), "0.25 ms");
@@ -230,6 +236,7 @@ fn packet_plot_preserves_gaps_and_cumulative_errors_in_replay() {
     let mut h = Harness::with_state(state.clone());
     assert!(h.visible("network-throughput-plot"));
     assert!(!h.visible("network-packets-plot"));
+    assert!(!h.visible("transfer-sizes"));
     assert!(!h.visible("stat-Receive errors"));
     assert!(!h.visible("stat-Avg packet in"));
     assert!(!h.visible("stat-MTU"));
@@ -271,12 +278,17 @@ fn packet_plot_preserves_gaps_and_cumulative_errors_in_replay() {
     assert_eq!(h.label_text("stat-Avg packet out"), "Unavailable");
     assert_eq!(h.label_text("stat-Packets in/s"), "1.5");
     assert_eq!(h.label_text("stat-Packets sent"), "234");
+    h.click("transfer-sizes");
+    assert_eq!(h.label_text("transfer-size-first"), "1 000 B");
+    assert_eq!(h.label_text("transfer-size-second"), "Unavailable");
     assert_eq!(h.label_text("stat-Receive drops"), "12 345");
     assert_eq!(h.label_text("stat-Send drops"), "0");
     clock::advance(Duration::from_secs(1));
     state.tick_recorder();
     h.frame();
     assert_eq!(h.label_text("stat-Avg packet in"), "Unavailable");
+    assert_eq!(h.label_text("transfer-size-first"), "Unavailable");
+    h.click("transfer-rates");
     assert_eq!(h.label_text("stat-Packets out/s"), "Unavailable");
     let data = state.telemetry().unwrap();
     let received = data

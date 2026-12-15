@@ -2,7 +2,9 @@
 pub(super) fn spanish(original: &str) -> &str {
     match original {
         "Average request size" => "Tamaño medio de E/S",
-        "Packet size" => "Paquetes",
+        "Request size" => "Tamaño de E/S",
+        "Packets" => "Paquetes",
+        "Packet size" => "Tamaño de paquete",
         "Average packet size" => "Tamaño medio de paquete",
         "Avg packet in" => "Media al recibir",
         "Avg packet out" => "Media al enviar",

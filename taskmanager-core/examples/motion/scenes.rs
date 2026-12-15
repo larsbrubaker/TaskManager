@@ -18,6 +18,8 @@ pub(super) fn selection() -> (&'static str, bool) {
         "wakeups",
         "network",
         "packets",
+        "packet-size",
+        "request-size",
         "drops",
         "paging",
         "queue",

@@ -114,7 +114,9 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   drives without operation counts omit the IOPS chart. On macOS, IOKit supplies physical drive
   models, capacity, byte counts and completed operations per second (IOPS).
   Drives with operation counts show average read and write sizes for the
-  current interval. A direction with no completions has no average. macOS
+  current interval. Select **Request size** above the graphs to compare their
+  histories against throughput. Select **IOPS** to return to operation rates.
+  A direction with no completions has no average. macOS
   also shows cumulative read and write errors and retries when the driver
   reports them. The totals belong to the device and can reset on reconnect.
   Both disk and network charts expand to use extra window height.
@@ -137,7 +139,9 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   scale changes. Settings → Graphs controls dashed lines and compression.
   The labels along the bottom show how many samples each column represents.
   When packet counters are available, hover over either network graph to
-  compare bytes and packets per second at the same instant. The totals below
+  compare bytes and packets per second at the same instant. Select **Packet size**
+  to see average bytes per packet in each direction. In small windows the disk
+  and network tabs use the shorter label **Size**. The totals below
   show packet counts, errors and drops in each direction. Drops count packets
   the local interface discarded. These cumulative readings cannot tell you
   how many packets arrived at the destination. A zero means the interface
@@ -585,6 +589,8 @@ disk map views or `-- --compressed` for Summary with compressed history. Add `--
 `target/motion/`. These timings exclude display presentation.
 Use `--device-scroll --animation` to follow the selection from CPU to Fan 1 and back.
 Use `--packets --animation` to inspect traffic and packet rates together.
+Use `--packet-size --animation` or `--request-size --animation` to switch the
+second chart between rates and sizes while inspecting a sample.
 Use `--drops --animation` to see packet rates alongside error and drop counts.
 Use `--sidebar --animation` to watch the sidebar open and close on Settings.
 Use `--nav-settings --animation` to switch between Flight Recorder and Settings.

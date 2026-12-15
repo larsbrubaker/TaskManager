@@ -2,7 +2,7 @@
 mod common;
 #[path = "settings/neural.rs"]
 mod neural;
-#[path = "settings/sizes.rs"]
+#[path = "graph_inspection/sizes.rs"]
 mod sizes;
 use agg_gui::{clock, ui_thread, Size};
 use common::Harness;

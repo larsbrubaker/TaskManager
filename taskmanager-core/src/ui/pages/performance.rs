@@ -49,6 +49,7 @@ pub(crate) struct Presentation {
 struct Pane {
     version: u64,
     views: cpu::Views,
+    transfer: transfer::Views,
     offset: Rc<Cell<f64>>,
     fade: RefCell<Option<Transition>>,
 }
@@ -66,6 +67,7 @@ impl Presentation {
         let pane = Rc::new(Pane {
             version,
             views: cpu::Views::default(),
+            transfer: transfer::Views::default(),
             offset: Rc::default(),
             fade: RefCell::new(fade),
         });
@@ -78,7 +80,7 @@ pub fn build(state: &AppState, fonts: &Fonts) -> View {
     use cards::STEP;
     let slide = state.browse().performance.slide.clone();
     let viewport = slide.clone();
-    let list = live(state, fonts, false, move |state, data, fonts, all| {
+    let list = live(state, fonts, None, move |state, data, fonts, all| {
         let device = state.device();
         let active = all.iter().position(|d| d.id == device).unwrap_or_default();
         let rows = all
@@ -112,9 +114,9 @@ pub fn build(state: &AppState, fonts: &Fonts) -> View {
                 vertical_scroll(live(
                     &state,
                     &fonts,
-                    true,
+                    Some(pane.clone()),
                     move |state, data, fonts, all| {
-                        detail(state, data, fonts, all, &ranking, &plots.views, &cursor)
+                        detail(state, data, fonts, all, &ranking, &plots, &cursor)
                     },
                 ))
                 .with_offset_cell(pane.offset.clone())
@@ -171,13 +173,14 @@ pub(super) fn vertical_scroll(child: View) -> ScrollView {
 fn live(
     state: &AppState,
     fonts: &Fonts,
-    detail_pane: bool,
+    pane: Option<Rc<Pane>>,
     render: impl Fn(&AppState, &TelemetryState, &Fonts, &[Device]) -> View + 'static,
 ) -> View {
     let (key, state, fonts) = (state.clone(), state.clone(), fonts.clone());
     Box::new(
         Rebuilder::new(
             revision_of(move || {
+                let detail_pane = pane.is_some();
                 let height = if detail_pane
                     && matches!(
                         key.device(),
@@ -189,6 +192,8 @@ fn live(
                 };
                 (
                     key.device_version(),
+                    height > 0 && transfer::compact(),
+                    pane.as_ref().is_some_and(|pane| pane.transfer.sizes.get()),
                     key.settings_version(),
                     (detail_pane && key.device() == Id::CpuTotal).then(|| {
                         let mode = key.cpu_mode().get();
@@ -273,13 +278,22 @@ fn detail(
     fonts: &Fonts,
     all: &[Device],
     ranking: &Rc<energy::Rankings>,
-    views: &cpu::Views,
+    pane: &Pane,
     cursor: &LinkedCursor,
 ) -> View {
+    let views = &pane.views;
     let d = selected(state, all);
     let mut body = FlexColumn::new()
         .with_h_anchor(HAnchor::STRETCH)
-        .with_gap(if d.id == Id::MemoryUsed { 8. } else { 10. })
+        .with_gap(
+            if matches!(d.id, Id::DiskRead(_) | Id::NetRx(_)) && transfer::compact() {
+                4.
+            } else if d.id == Id::MemoryUsed {
+                8.
+            } else {
+                10.
+            },
+        )
         .with_padding(6.);
     let heading = header::title(fonts, state.settings(), d);
     if d.id == Id::SystemPower {
@@ -344,6 +358,9 @@ fn detail(
             state.settings().motion,
         ));
     }
+    if let Some(tabs) = pane.transfer.controls(data, fonts, state.settings(), d) {
+        subtitle.add_child(tabs);
+    }
     let destination = match &d.id {
         Id::DiskRead(_) => Some(("Disk Space", "storage-details", crate::Page::DiskSpace)),
         Id::NetRx(_) => Some((
@@ -359,6 +376,7 @@ fn detail(
             agg_gui::Button::new(fonts.tr(title), fonts.ui.clone())
                 .with_subtle()
                 .with_outlined()
+                .with_margin(agg_gui::Insets::from_sides(8., 0., 0., 0.))
                 .with_name(id)
                 .on_click(move || open.set_page(page)),
         ));
@@ -390,7 +408,14 @@ fn detail(
         return stats::grid(body, state, data, fonts, d, &d.stats);
     }
     if matches!(d.id, Id::DiskRead(_) | Id::NetRx(_)) {
-        body = body.add(transfer::charts(data, fonts, state.settings(), d, cursor));
+        body = body.add(transfer::charts(
+            data,
+            fonts,
+            state.settings(),
+            d,
+            cursor,
+            &pane.transfer,
+        ));
     } else if let Id::GpuUtil(id) = &d.id {
         let engines = gpu_engines(state, data, fonts, id, cursor);
         let height = match engines.len() {
