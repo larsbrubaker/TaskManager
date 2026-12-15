@@ -29,8 +29,12 @@ impl Switch {
     }
 
     pub(super) fn level(&self) -> f64 {
+        self.level_with(Transition::tick)
+    }
+
+    fn level_with(&self, tick: impl FnOnce(&mut Transition) -> f64) -> f64 {
         let sign = if self.alternate.get() { 1. } else { -1. };
-        sign * self.fade.borrow_mut().as_mut().map_or(1., Transition::tick)
+        sign * self.fade.borrow_mut().as_mut().map_or(1., tick)
     }
 
     pub(super) fn toggle(&self, mode: Motion) {
@@ -50,7 +54,8 @@ impl Switch {
             self.fade.replace(None);
             self.shown.set(self.alternate.get());
         } else {
-            self.shown.set(self.level() >= 0.);
+            self.shown
+                .set(self.level_with(|fade| fade.tick_with_motion(mode)) >= 0.);
         }
         self.shown.get()
     }
@@ -133,6 +138,26 @@ mod tests {
     use super::*;
     use agg_gui::clock;
     use std::time::Duration;
+
+    #[test]
+    fn paired_counters_follow_a_live_rate_change_without_restarting() {
+        let _time = clock::scoped_virtual(None);
+        let switch = Switch::default();
+        let start = clock::now();
+        switch.toggle(Motion::Fps120);
+        clock::advance(Duration::from_millis(50));
+        assert!(!switch.advance(Motion::Fps120));
+        let before = switch.level();
+        assert!(!switch.advance(Motion::Fps30));
+        assert_eq!(switch.level(), before);
+        assert_eq!(
+            switch.deadline(),
+            Some(clock::now() + Duration::from_secs_f64(1. / 30.))
+        );
+        clock::advance(start + Duration::from_millis(210) - clock::now());
+        assert!(switch.advance(Motion::Fps30));
+        assert_eq!(switch.deadline(), None);
+    }
 
     #[test]
     fn rankings_fade_evenly_in_both_directions_and_reverse_in_place() {

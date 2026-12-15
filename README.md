@@ -202,6 +202,9 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   On macOS and in the demo, click either CPU time in Properties to see
   lifetime Unix and Mach system-call counts. Click either counter to
   return to CPU time. The switch appears when the sample includes calls.
+  Click either disk total to see how many messages the task received and
+  sent since launch on macOS or in the demo. Click again to restore byte
+  totals. The two pairs of counters switch independently.
   On macOS, readable processes report current and lifetime peak
   physical footprint together. Linux and Windows show peak resident memory
   and page faults when readable. Windows private memory is private commit.

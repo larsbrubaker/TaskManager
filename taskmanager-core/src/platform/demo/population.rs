@@ -68,6 +68,8 @@ pub struct SimProcess {
     pub switches: f64,
     pub unix_calls: f64,
     pub mach_calls: f64,
+    pub messages_sent: f64,
+    pub messages_received: f64,
     pub wakeups: f64,
     pub idle_wakeups: f64,
     pub disk_read_total: f64,
@@ -127,6 +129,8 @@ fn sim_process(seed: u64, t: Traits<'_>, start_s: f64) -> SimProcess {
         switches: 0.0,
         unix_calls: 0.0,
         mach_calls: 0.0,
+        messages_sent: 0.,
+        messages_received: 0.,
         wakeups: 0.0,
         idle_wakeups: 0.0,
         disk_read_total: 0.0,
@@ -273,6 +277,8 @@ impl Population {
         fresh.switches = 0.0;
         fresh.unix_calls = 0.0;
         fresh.mach_calls = 0.0;
+        fresh.messages_sent = 0.;
+        fresh.messages_received = 0.;
         fresh.wakeups = 0.0;
         fresh.idle_wakeups = 0.0;
         fresh.disk_read_total = 0.0;
@@ -580,6 +586,8 @@ fn assign_pids(rng: &mut Rng, births: Vec<Birth>, uptime: f64) -> (Vec<SimProces
             p.switches = age * p.weight * 3.;
             p.unix_calls = age * p.weight * 11.;
             p.mach_calls = age * p.weight * 5.;
+            p.messages_sent = age * p.weight * 3.;
+            p.messages_received = age * p.weight * 2.;
             p.wakeups = age * p.weight;
             p.idle_wakeups = p.wakeups * 0.2;
             p.page_faults = age * (p.memory_base / MB) * 0.3;

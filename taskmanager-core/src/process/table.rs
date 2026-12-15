@@ -146,6 +146,11 @@ pub struct ProcessRow {
     pub unix_calls: Reading<u32>,
     #[serde(default, skip_serializing_if = "Reading::is_unavailable")]
     pub mach_calls: Reading<u32>,
+    /// Task messages since launch. Separate from network packets and system calls.
+    #[serde(default, skip_serializing_if = "Reading::is_unavailable")]
+    pub messages_sent: Reading<u32>,
+    #[serde(default, skip_serializing_if = "Reading::is_unavailable")]
+    pub messages_received: Reading<u32>,
     /// Start time, Unix milliseconds.
     pub started_unix_ms: Reading<u64>,
     /// Elapsed wall time at capture, in whole seconds. Older recordings omit it.

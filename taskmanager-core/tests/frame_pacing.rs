@@ -672,3 +672,50 @@ fn navigation_rate_change_keeps_page_and_sidebar_in_step() {
         Some(start + Duration::from_millis(240))
     );
 }
+
+#[test]
+fn process_message_and_system_call_fades_keep_independent_deadlines() {
+    let _time = clock::scoped_virtual(None);
+    for mode in [Motion::Fps30, Motion::Fps60, Motion::Fps120, Motion::Off] {
+        ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+        let state = AppState::new();
+        state.edit_settings(|s| s.motion = mode);
+        state.start_interactive_demo();
+        let mut h = Harness::with_state(state);
+        h.click("top-process-0");
+        clock::advance(Duration::from_secs(1));
+        h.frame();
+        h.click("process-properties");
+        clock::advance(Duration::from_secs(1));
+        h.frame();
+        let height = h.rect("process-table").height;
+        let start = clock::now();
+        h.click("property-write-toggle");
+        clock::advance(Duration::from_millis(4));
+        h.click("property-unix-toggle");
+        let deadline = |h: &Harness| {
+            find_panel(h.app.root(), "ProcessDetails")
+                .unwrap()
+                .next_draw_deadline()
+        };
+        let mut frames = 0;
+        while let Some(next) = deadline(&h) {
+            assert!(next > clock::now());
+            assert!(next <= start + Duration::from_millis(214));
+            clock::advance(next - clock::now());
+            h.frame();
+            assert_eq!(h.rect("process-table").height, height);
+            frames += 1;
+        }
+        assert_eq!(
+            frames,
+            2 * (0.21 * f64::from(mode.fps())).ceil() as usize,
+            "{mode:?}"
+        );
+        assert!(h.visible("property-messages-received") && h.visible("property-unix-calls"));
+        assert_eq!(
+            clock::since(start),
+            Duration::from_millis(if mode == Motion::Off { 4 } else { 214 })
+        );
+    }
+}

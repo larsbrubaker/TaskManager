@@ -165,6 +165,8 @@ pub fn sample_rows(
             // Model Unix I/O and Mach messaging as distinct sources of work.
             p.unix_calls += (a.cpu_pct * 31. + (a.disk_read_bps + a.disk_write_bps) / 16384.) * dt;
             p.mach_calls += (a.cpu_pct * 12. + a.gpu_pct * 9.) * dt;
+            p.messages_sent += (a.cpu_pct * 4. + a.gpu_pct * 3.) * dt;
+            p.messages_received += (a.cpu_pct * 3. + a.gpu_pct * 4.) * dt;
             // The simulated workload includes timer and network-driven wakeups.
             let interrupts =
                 (a.cpu_pct * 8. + a.net_rx_bps / 30_000. + a.net_tx_bps / 50_000.) * dt;
@@ -210,6 +212,8 @@ pub fn sample_rows(
                 cpu_time: reading(open, cpu_time),
                 unix_calls: reading(open, p.unix_calls as u32),
                 mach_calls: reading(open, p.mach_calls as u32),
+                messages_sent: reading(open, p.messages_sent as u32),
+                messages_received: reading(open, p.messages_received as u32),
                 cpu_split: open.then_some(crate::process::CpuSplit {
                     user: cpu_time - kernel,
                     kernel,

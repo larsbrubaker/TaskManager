@@ -49,6 +49,7 @@ pub(super) fn selection() -> (&'static str, bool) {
         "sessions",
         "properties",
         "calls",
+        "messages",
         "faults",
         "switches",
         "startup",

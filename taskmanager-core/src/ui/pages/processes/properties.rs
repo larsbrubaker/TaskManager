@@ -31,7 +31,7 @@ impl Panel {
         }
         let mut h = EXTRA * f64::from(self.expanded.get());
         if let Some(t) = slide.as_mut() {
-            h = EXTRA * t.tick();
+            h = EXTRA * t.tick_with_motion(mode);
             if !t.is_animating() {
                 *slide = None;
             }
@@ -58,6 +58,7 @@ impl Details {
             .and_then(Transition::deadline)
             .into_iter()
             .chain(self.browser.calls.deadline())
+            .chain(self.browser.messages.deadline())
             .chain(self.browser.subset.deadline())
             .min()
     }
@@ -133,6 +134,7 @@ pub(super) fn details(browser: &Rc<Browser>, fonts: &Fonts) -> View {
                 key.ranking.advance(mode),
                 key.subset.advance(mode),
                 key.calls.advance(mode),
+                key.messages.advance(mode),
                 key.properties.height.get() > 0.,
                 key.properties.compact.get(),
             )
@@ -207,6 +209,9 @@ pub(super) fn append(
         return body;
     }
     let subset = p.fault_detail.filter(|_| b.subset.shown.get());
+    let has_messages = p.messages_sent.is_value() || p.messages_received.is_value();
+    let messages = has_messages && b.messages.shown.get();
+    let count = |n| display(n, |v: u32| format_count(v.into()));
     let mut values = vec![
         (
             "Architecture",
@@ -243,16 +248,32 @@ pub(super) fn append(
                 crate::format::format_duration_short(std::time::Duration::from_secs(secs))
             }),
         ),
-        (
-            "Total read",
-            "read",
-            display(p.disk_total_read, format_bytes),
-        ),
-        (
-            "Total written",
-            "written",
-            display(p.disk_total_written, format_bytes),
-        ),
+        if messages {
+            (
+                "Task messages received since launch",
+                "messages-received",
+                count(p.messages_received),
+            )
+        } else {
+            (
+                "Total read",
+                "read",
+                display(p.disk_total_read, format_bytes),
+            )
+        },
+        if messages {
+            (
+                "Task messages sent since launch",
+                "messages-sent",
+                count(p.messages_sent),
+            )
+        } else {
+            (
+                "Total written",
+                "written",
+                display(p.disk_total_written, format_bytes),
+            )
+        },
         (
             "Energy impact",
             "energy",
@@ -271,7 +292,6 @@ pub(super) fn append(
     ];
     let can_switch = p.cpu_split.is_some() && (p.unix_calls.is_value() || p.mach_calls.is_value());
     let columns = if can_switch && b.calls.shown.get() {
-        let count = |n| display(n, |v: u32| format_count(v.into()));
         values.insert(
             4,
             (
@@ -372,6 +392,8 @@ pub(super) fn append(
             };
             // Keep headings short enough for six cells in a compact panel.
             let caption = match *id {
+                "messages-sent" => "Msgs sent",
+                "messages-received" => "Msgs in",
                 "unix-calls" => "Unix calls",
                 "mach-calls" => "Mach calls",
                 "user-time" => "User CPU",
@@ -382,6 +404,11 @@ pub(super) fn append(
                 "idle-wakeups" => "Idle/s",
                 _ => title,
             };
+            let io_pair = has_messages
+                && matches!(
+                    *id,
+                    "read" | "written" | "messages-sent" | "messages-received"
+                );
             let pair = can_switch
                 && matches!(
                     *id,
@@ -393,7 +420,7 @@ pub(super) fn append(
                         .with_tooltip(f.tr(title))
                         .with_color(ink.with_alpha(0.62)),
                 );
-                if pair || (*id == "faults" && p.fault_detail.is_some()) {
+                if pair || io_pair || (*id == "faults" && p.fault_detail.is_some()) {
                     Box::new(
                         row()
                             .with_h_anchor(HAnchor::FIT)
@@ -480,7 +507,8 @@ pub(super) fn append(
                 (Some(detail), "faults" | "fault-rate") => {
                     faults::cell(b, f, detail.kind, id, cell)
                 }
-                _ if pair => call_toggle(b, f, id, cell),
+                _ if pair => pair_toggle(b, f, id, cell, |b| &b.calls),
+                _ if io_pair => pair_toggle(b, f, id, cell, |b| &b.messages),
                 _ => cell,
             };
             line = line.add_flex(
@@ -507,27 +535,51 @@ pub(super) fn append(
 }
 
 /// Both cells change together, without changing the height of the drawer.
-fn call_toggle(b: &Rc<Browser>, f: &Fonts, id: &str, child: View) -> View {
+fn pair_toggle(
+    b: &Rc<Browser>,
+    f: &Fonts,
+    id: &str,
+    child: View,
+    switch: fn(&Browser) -> &ranking::Switch,
+) -> View {
+    let (name, hint) = match id {
+        "read" | "written" | "messages-sent" | "messages-received" => (
+            if matches!(id, "read" | "messages-received") {
+                "property-read-toggle"
+            } else {
+                "property-write-toggle"
+            },
+            if switch(b).shown.get() {
+                "Show disk read and write totals"
+            } else {
+                "Show task messages sent and received"
+            },
+        ),
+        _ => (
+            if matches!(id, "user-time" | "unix-calls") {
+                "property-unix-toggle"
+            } else {
+                "property-mach-toggle"
+            },
+            if switch(b).shown.get() {
+                "Show user and kernel CPU time"
+            } else {
+                "Show Unix and Mach system calls"
+            },
+        ),
+    };
     let owner = b.clone();
-    let faded = agg_gui::widgets::Opacity::from_fn(move || owner.calls.level().abs(), child)
+    let faded = agg_gui::widgets::Opacity::from_fn(move || switch(&owner).level().abs(), child)
         .with_h_anchor(HAnchor::STRETCH);
     let click = b.clone();
     Box::new(
         Clickable::new(Box::new(faded))
             .with_v_anchor(VAnchor::STRETCH)
             .with_h_anchor(HAnchor::STRETCH)
-            .with_name(if matches!(id, "user-time" | "unix-calls") {
-                "property-unix-toggle"
-            } else {
-                "property-mach-toggle"
-            })
-            .with_tooltip(f.tr(if b.calls.shown.get() {
-                "Show user and kernel CPU time"
-            } else {
-                "Show Unix and Mach system calls"
-            }))
+            .with_name(name)
+            .with_tooltip(f.tr(hint))
             .on_click(move || {
-                click.calls.toggle(click.state.settings().motion);
+                switch(&click).toggle(click.state.settings().motion);
                 click.change();
             }),
     )

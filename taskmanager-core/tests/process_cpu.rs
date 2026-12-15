@@ -142,6 +142,24 @@ fn compact_spanish_cpu_properties_keep_their_values_inside_the_panel() {
         )
         .unwrap();
     }
+    h.click("property-write-toggle");
+    assert!(h.visible("property-unix-calls"));
+    assert_eq!(
+        h.tooltip("property-read-toggle").as_deref(),
+        Some("Ver totales de lectura y escritura en disco")
+    );
+    for id in ["property-messages-received", "property-messages-sent"] {
+        assert_eq!(h.property(id, "ellipsis_active"), "false");
+    }
+    if let Some(path) = std::env::var_os("TASKMANAGER_MESSAGES_PREVIEW") {
+        let mut fb = agg_gui::Framebuffer::new(800, 600);
+        h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+        std::fs::write(
+            path,
+            agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 800, 600).unwrap(),
+        )
+        .unwrap();
+    }
 }
 
 #[test]
@@ -245,4 +263,69 @@ fn long_process_names_keep_the_pid_and_executable_visible() {
     assert_ne!(executable, path);
     assert!(executable.ends_with("/Renderer"), "{executable}");
     assert_eq!(h.tooltip("process-path").as_deref(), Some(path));
+}
+
+#[test]
+fn task_messages_reverse_together_and_preserve_recorded_gaps() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _time = clock::scoped_virtual(None);
+    let key = ProcessKey::new(37, 123);
+    let state = AppState::new();
+    state.start_native(Default::default());
+    state.edit_settings(|p| p.motion = Motion::Fps60);
+    let mut row = ProcessRow::new(key, "Studio");
+    row.disk_total_read = Value(1234);
+    row.disk_total_written = Value(0);
+    let push = |row: &ProcessRow, generation| {
+        let json = serde_json::to_value(row).unwrap();
+        for (key, reading) in [
+            ("messages_sent", row.messages_sent),
+            ("messages_received", row.messages_received),
+        ] {
+            assert_eq!(json.get(key).is_some(), reading.is_value());
+        }
+        let restored: ProcessRow = serde_json::from_value(json).unwrap();
+        assert_eq!(restored, *row);
+        let mut s = Snapshot::new(clock::now());
+        s.generation = generation;
+        s.processes = Value(ProcessTable::new(vec![restored]));
+        state.ingest(s.into());
+    };
+    push(&row, 1);
+    state.show_process(key);
+    let mut h = Harness::with_state(state.clone());
+    h.click("process-properties");
+    let wait = |ms| clock::advance(Duration::from_millis(ms));
+    wait(300);
+    h.frame();
+    assert!(!h.visible("property-read-toggle"));
+    let height = h.rect("process-table").height;
+    row.messages_received = Value(0);
+    push(&row, 2);
+    h.frame();
+    h.click("property-read-toggle");
+    wait(70);
+    h.frame();
+    assert_eq!(h.tooltip("property-read").as_deref(), Some("1 234 B"));
+    h.click("property-write-toggle");
+    wait(90);
+    h.frame();
+    assert!(!h.visible("property-messages-sent"));
+    h.click("property-write-toggle");
+    wait(100);
+    h.frame();
+    assert!(h.visible("property-read"));
+    wait(17);
+    h.frame();
+    assert_eq!(h.label_text("property-messages-sent"), "Unavailable");
+    assert_eq!(h.label_text("property-messages-received"), "0");
+    row.messages_sent = Value(4729);
+    push(&row, 3);
+    wait(100);
+    h.frame();
+    assert_eq!(h.label_text("property-messages-sent"), "4 729");
+    assert_eq!(h.rect("process-table").height, height);
+    state.edit_settings(|p| p.motion = Motion::Off);
+    h.click("property-read-toggle");
+    assert_eq!(h.tooltip("property-written").as_deref(), Some("0 B"));
 }
