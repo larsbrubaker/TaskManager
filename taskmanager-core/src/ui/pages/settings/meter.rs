@@ -45,7 +45,7 @@ impl Frames {
             _ => {}
         }
         if let Some(fade) = &mut self.fade {
-            self.opacity = fade.tick();
+            self.opacity = fade.tick_with_motion(motion);
             if !fade.is_animating() {
                 self.fade = None;
             }
@@ -74,7 +74,7 @@ impl Frames {
         }
         self.tracks = destination;
         if let Some((from, slide)) = &mut self.resize {
-            let t = slide.tick();
+            let t = slide.tick_with_motion(motion);
             if slide.is_animating() {
                 for ((x, w), &(left, width)) in self.tracks.iter_mut().zip(from.iter()) {
                     *x = left + (*x - left) * t;
@@ -100,7 +100,7 @@ impl Frames {
                     .map(|(a, b)| Transition::new(a.into(), b.into(), motion));
             }
             self.shown[i] = match &mut self.movement[i] {
-                Some(t) => Some(t.tick() as f32),
+                Some(t) => Some(t.tick_with_motion(motion) as f32),
                 None => to,
             };
         }

@@ -31,6 +31,7 @@ pub(in crate::ui) struct Transition {
     from: f64,
     to: f64,
     fps: u32,
+    cadence_start: f64,
     active: bool,
     duration: f64,
     curve: Curve,
@@ -55,6 +56,7 @@ impl Transition {
             from,
             to,
             fps: mode.fps(),
+            cadence_start: 0.,
             active: from != to && mode != Motion::Off && duration > 0.,
         }
     }
@@ -147,6 +149,18 @@ impl Transition {
     pub fn deadline(&self) -> Option<Instant> {
         self.next
     }
+    /// Start the new frame grid here, keeping the original easing curve and
+    /// end time. Rounding to a slower grid from time zero would move backwards.
+    pub fn tick_with_motion(&mut self, mode: Motion) -> f64 {
+        if mode == Motion::Off {
+            return self.finish();
+        }
+        if self.active && self.fps != mode.fps() {
+            self.cadence_start = clock::since(self.start).as_secs_f64();
+            self.fps = mode.fps();
+        }
+        self.tick()
+    }
     pub fn tick(&mut self) -> f64 {
         self.next = None;
         if !self.active {
@@ -159,11 +173,12 @@ impl Transition {
             return self.to;
         }
         let rate = f64::from(self.fps);
-        let frame = (elapsed * rate + 1e-6).floor();
-        let next = ((frame + 1.) / rate).min(duration);
+        let origin = self.cadence_start;
+        let frame = ((elapsed - origin) * rate + 1e-6).floor();
+        let next = (origin + (frame + 1.) / rate).min(duration);
         self.next = Some(self.start + Duration::from_secs_f64(next));
         animation::request_draw_after(Duration::from_secs_f64((next - elapsed).max(0.)));
-        let t = (frame / rate / duration).min(1.);
+        let t = ((origin + frame / rate) / duration).min(1.);
         match self.curve {
             Curve::Smooth => self.from + (self.to - self.from) * t * t * (3. - 2. * t),
             Curve::EaseOut => self.to + (self.from - self.to) * (1. - t).powi(3),

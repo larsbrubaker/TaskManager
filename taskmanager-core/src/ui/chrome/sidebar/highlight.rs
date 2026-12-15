@@ -33,7 +33,10 @@ impl Highlight {
             self.fade = Some(Transition::drawer(self.opacity, to, motion));
         }
         self.selected = selected;
-        self.opacity = self.fade.as_mut().map_or(to, Transition::tick);
+        self.opacity = self
+            .fade
+            .as_mut()
+            .map_or(to, |fade| fade.tick_with_motion(motion));
         if self.fade.as_ref().is_some_and(|fade| !fade.is_animating()) {
             self.fade = None;
         }
@@ -95,7 +98,7 @@ impl Rows {
         }
         self.target = Some(y);
         if let Some(slide) = self.slide.as_mut() {
-            self.position = slide.tick();
+            self.position = slide.tick_with_motion(mode);
             if !slide.is_animating() {
                 self.slide = None;
             }

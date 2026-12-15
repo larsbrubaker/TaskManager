@@ -26,7 +26,7 @@ impl Slide {
         self.target = Some(shown);
         self.width = match self.progress.as_mut() {
             Some(slide) => {
-                let value = slide.tick();
+                let value = slide.tick_with_motion(mode);
                 if !slide.is_animating() {
                     self.progress = None;
                 }

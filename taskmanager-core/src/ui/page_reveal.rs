@@ -73,7 +73,7 @@ impl Widget for Reveal {
             self.fade = Some(Transition::page_reveal(mode, self.state.page_changed_at()));
         }
         let Some(fade) = &mut self.fade else { return };
-        let alpha = fade.tick();
+        let alpha = fade.tick_with_motion(mode);
         if !fade.is_animating() {
             self.fade = None;
             return;

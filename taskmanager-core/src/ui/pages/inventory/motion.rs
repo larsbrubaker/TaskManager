@@ -15,15 +15,12 @@ pub(super) struct Schedule {
 #[derive(Default)]
 pub(super) struct Frame {
     next: Cell<Option<Instant>>,
-    disabled: Cell<bool>,
+    motion: Cell<crate::settings::Motion>,
 }
 
 impl Frame {
     pub fn tick(&self, slide: &mut Transition) -> f64 {
-        if self.disabled.get() {
-            return slide.finish();
-        }
-        let value = slide.tick();
+        let value = slide.tick_with_motion(self.motion.get());
         if let Some(next) = slide.deadline() {
             self.next
                 .set(Some(self.next.get().map_or(next, |old| old.min(next))));
@@ -83,9 +80,9 @@ impl Widget for Panel {
     }
     fn layout(&mut self, size: Size) -> Size {
         let timing = &self.browser.schedule;
-        let off = self.browser.state.settings().motion == crate::settings::Motion::Off;
-        timing.layout.disabled.set(off);
-        timing.paint.disabled.set(off);
+        let mode = self.browser.state.settings().motion;
+        timing.layout.motion.set(mode);
+        timing.paint.motion.set(mode);
         timing.layout.next.set(None);
         let size = self.children[0].layout(size);
         self.children[0].set_bounds(Rect::new(0., 0., size.width, size.height));

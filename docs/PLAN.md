@@ -138,7 +138,7 @@ to test the real page against a paced local HTTP server. The animation in
 Use screenshot_pages for both themes and compare_refs for local reference comparisons.
 
 Desktop uses Cmd on macOS and Ctrl elsewhere with comma for Settings, B for the sidebar and F to select the active filter. Section jumps report their own frame deadlines even when the graph preview is idle. Settings accepts Page Up/Down and Home/End for section jumps. Escape dismisses menus before returning to the previous page. Search, sort, grouping, process scroll and the inspected scan survive Settings and appearance changes within a page visit. Switching pages or crossing between live and recorded data resets these choices. Settings has a fixed section bar with localized titles and a compact icon
-layout. Section jumps use the selected frame rate and yield to manual
+layout. Changing the frame rate during a section jump, preview fade, icon transition, sidebar slide, page reveal or inventory drawer animation preserves its progress and finish time. Section jumps yield to manual
 scrolling. The bar, cards and viewport share one eased transition (210–380 ms).
 Reversals start at the last painted position and shorten to as little as 100 ms. Cards at the same scroll limit crossfade in place. The page and
 floating panel keep independent positions during a session. Both sync preference changes in place. Switches and press rings follow the chosen frame rate, snap with motion off and reverse from the last painted frame and open menus defer external selections until they close. Changing theme

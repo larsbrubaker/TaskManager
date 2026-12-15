@@ -551,3 +551,124 @@ fn inventory_switching_motion_off_settles_an_opening_review_in_place() {
     h.click("app-cancel");
     assert!(h.visible("app-review"));
 }
+
+#[test]
+fn settings_rate_change_keeps_section_direction_and_finish_time() {
+    let _time = clock::scoped_virtual(None);
+    let run = |change: bool| {
+        ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+        let state = AppState::new();
+        state.edit_settings(|s| s.motion = Motion::Fps120);
+        state.set_page(Page::Settings);
+        let mut h = Harness::with_state(state);
+        clock::advance(Duration::from_secs(1));
+        h.frame();
+        let start = clock::now();
+        h.click("jump-graphs");
+        let initial = h.rect("pref-motion").y;
+        clock::advance(Duration::from_millis(50));
+        h.frame();
+        let middle = h.rect("pref-motion").y;
+        assert!(middle > initial);
+        if change {
+            for mode in [Motion::Fps30, Motion::Fps120] {
+                let before = h.rect("pref-motion").y;
+                h.state.edit_settings(|s| s.motion = mode);
+                h.frame();
+                assert!(h.rect("pref-motion").y >= before);
+                let step = Duration::from_secs_f64(1. / f64::from(mode.fps()));
+                assert_eq!(
+                    settings_panel(&h).next_draw_deadline(),
+                    Some(clock::now() + step)
+                );
+                clock::advance(step);
+                h.frame();
+                assert!(h.rect("pref-motion").y > before);
+            }
+        }
+        while let Some(next) = settings_panel(&h).next_draw_deadline() {
+            assert!(next > clock::now() && next <= start + Duration::from_millis(380));
+            clock::advance(next - clock::now());
+            h.frame();
+        }
+        clock::since(start)
+    };
+    assert_eq!(run(false), run(true));
+}
+
+#[test]
+fn inventory_rate_change_keeps_the_opening_drawer_on_schedule() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _time = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_demo();
+    state.edit_settings(|s| s.motion = Motion::Fps30);
+    state.set_page(Page::InstalledApps);
+    let mut h = Harness::with_state(state);
+    h.mark("inventory-search");
+    let start = clock::now();
+    h.click("app-review");
+    clock::advance(Duration::from_millis(45));
+    h.frame();
+    h.state.edit_settings(|s| s.motion = Motion::Fps120);
+    h.frame();
+    let next = |h: &Harness| {
+        find_panel(h.app.root(), "InventoryPanel")
+            .unwrap()
+            .next_draw_deadline()
+    };
+    assert_eq!(
+        next(&h),
+        Some(clock::now() + Duration::from_secs_f64(1. / 120.))
+    );
+    while let Some(deadline) = next(&h) {
+        assert!(deadline > clock::now() && deadline <= start + Duration::from_millis(210));
+        clock::advance(deadline - clock::now());
+        h.frame();
+    }
+    assert_eq!(clock::since(start), Duration::from_millis(210));
+    assert!(h.visible("app-confirm"));
+    assert!(h.is_marked("inventory-search"));
+}
+
+#[test]
+fn navigation_rate_change_keeps_page_and_sidebar_in_step() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _time = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.edit_settings(|s| s.motion = Motion::Fps120);
+    let mut h = Harness::with_state(state);
+    clock::advance(Duration::from_secs(1));
+    h.frame();
+    let start = clock::now();
+    h.state.set_page(Page::Settings);
+    h.state.toggle_sidebar();
+    h.frame();
+    clock::advance(Duration::from_millis(50));
+    h.frame();
+    h.state.edit_settings(|s| s.motion = Motion::Fps30);
+    h.frame();
+    for kind in ["PageReveal", "SidebarViewport"] {
+        let panel = find_panel(h.app.root(), kind).unwrap();
+        assert_eq!(
+            panel.next_draw_deadline(),
+            Some(clock::now() + Duration::from_secs_f64(1. / 30.)),
+            "{kind}"
+        );
+    }
+    clock::advance(start + Duration::from_millis(210) - clock::now());
+    h.frame();
+    assert!(find_panel(h.app.root(), "PageReveal")
+        .unwrap()
+        .next_draw_deadline()
+        .is_none());
+    // The fifth slow frame falls between the page and sidebar endpoints.
+    let fifth = start + Duration::from_millis(50) + Duration::from_secs_f64(5. / 30.);
+    assert_eq!(h.app.next_draw_deadline(), Some(fifth));
+    clock::advance(fifth - clock::now());
+    h.frame();
+    assert_eq!(
+        h.app.next_draw_deadline(),
+        Some(start + Duration::from_millis(240))
+    );
+}

@@ -123,10 +123,10 @@ impl Mix {
             self.choose(Plot::Cpu, Motion::Off);
         }
         let Some(fade) = &mut self.fade else { return };
-        let t = if mode == Motion::Off || !choices[self.shown as usize] {
+        let t = if !choices[self.shown as usize] {
             1.
         } else {
-            fade.tick()
+            fade.tick_with_motion(mode)
         };
         self.phase = t.abs();
         if t >= 0.

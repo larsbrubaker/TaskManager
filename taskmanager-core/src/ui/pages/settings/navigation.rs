@@ -247,11 +247,7 @@ impl Position {
             self.offset.set(stops[self.active].top.round().min(limit));
         }
         if let Some(slide) = &mut self.slide {
-            let t = if mode == Motion::Off {
-                1.
-            } else {
-                slide.tick()
-            };
+            let t = slide.tick_with_motion(mode);
             let mix = |start: f64, end: f64| start * (1. - t) + end * t;
             if self.pinned {
                 let target = stops[self.active].top.min(limit);
