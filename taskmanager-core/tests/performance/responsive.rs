@@ -248,3 +248,36 @@ fn network_packet_pairs_stay_together_and_leave_room_for_both_plots() {
         }
     }
 }
+
+#[test]
+fn stats_wait_for_viewport_then_paint_on_scroll_without_a_sample() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_demo();
+    let mut h = Harness::with_state(state);
+    h.size = Size::new(800., 600.);
+    h.state.set_page(Page::Performance);
+    h.frame();
+    clock::advance(Duration::from_millis(500));
+    h.frame();
+    let id = "stat-Virtualization";
+    let painted = |h: &mut Harness| {
+        agg_gui::widget::find_widget_by_id_mut(h.app.root_mut(), id)
+            .unwrap()
+            .backbuffer_cache_mut()
+            .unwrap()
+            .pixels
+            .is_some()
+    };
+    let r = h.rect(id);
+    assert!(r.y + r.height < 0., "{r:?}");
+    assert!(!painted(&mut h), "hidden value was rasterized");
+    h.app.on_mouse_wheel(640., 400., -2400.);
+    clock::advance(Duration::from_millis(500));
+    h.frame();
+    let r = h.rect(id);
+    assert!(r.y > 36. && r.y + r.height < 546., "{r:?}");
+    assert!(painted(&mut h));
+    assert_eq!(h.label_text(id), "Supported");
+}
