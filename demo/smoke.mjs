@@ -532,13 +532,14 @@ try {
   await waitForKey("disk-in-flight", [224, 106, 242], {x: 869, y: 118, width: 13, height: 10});
   await waitForKey("disk-activity", [60, 207, 174], {x: 378, y: 118, width: 13, height: 10});
   await page.screenshot({ path: `${output}/web-settings-disk.png` });
-  // Read and write latency share a scale and use the transfer colors.
+  // Read and write latency share a scale. Queue depth has its own scale.
   await page.mouse.click(620, 263);
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await page.mouse.move(920, 180);
-  await waitForKey("disk-write-latency", [255, 160, 76], {x: 746, y: 118, width: 13, height: 10});
+  await waitForKey("disk-write-latency", [255, 160, 76], {x: 623, y: 118, width: 13, height: 10});
   await waitForKey("disk-read-latency", [60, 207, 174], {x: 378, y: 118, width: 13, height: 10});
+  await waitForKey("disk-queue", [224, 106, 242], {x: 869, y: 118, width: 13, height: 10});
   await page.screenshot({ path: `${output}/web-settings-latency.png` });
   await page.mouse.click(1021, 263); // Energy
   await waitForKey("energy", [255, 208, 60]);
