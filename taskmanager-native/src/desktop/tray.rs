@@ -102,15 +102,13 @@ impl Tray {
         }
         result
     }
+    #[cfg(target_os = "macos")]
+    pub(super) fn status_item(&self) -> Option<objc2::rc::Retained<objc2_app_kit::NSStatusItem>> {
+        self.icon.ns_status_item()
+    }
+    #[cfg(windows)]
     pub(super) fn ready(&self) -> bool {
-        #[cfg(windows)]
-        {
-            windows_tray_ready(self.icon.rect())
-        }
-        #[cfg(not(windows))]
-        {
-            true
-        }
+        windows_tray_ready(self.icon.rect())
     }
     pub(super) fn failure(&mut self) -> Option<String> {
         #[cfg(windows)]

@@ -128,6 +128,10 @@ impl Desktop {
         self.window.focus_window();
         self.window.request_redraw();
     }
+    #[cfg(target_os = "macos")]
+    pub fn status_item(&self) -> Option<objc2::rc::Retained<objc2_app_kit::NSStatusItem>> {
+        self.tray.as_ref()?.status_item()
+    }
     fn can_restore(&self) -> bool {
         #[cfg(target_os = "linux")]
         {
@@ -136,6 +140,18 @@ impl Desktop {
                 return false;
             }
         }
+        #[cfg(target_os = "macos")]
+        {
+            // The status item can outlive its place in the menu bar. An
+            // auto-hidden menu bar still has an attached, usable button.
+            self.status_item()
+                .filter(|item| item.isVisible())
+                .and_then(|item| item.button(objc2::MainThreadMarker::new()?))
+                .is_some_and(|button| {
+                    button.isEnabled() && !button.isHidden() && button.window().is_some()
+                })
+        }
+        #[cfg(not(target_os = "macos"))]
         self.tray.as_ref().is_some_and(|t| t.ready())
     }
     pub fn close(&mut self, state: &AppState) -> bool {

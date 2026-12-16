@@ -48,6 +48,11 @@ fn raster(source: &CGImage, side: usize, rgb: &CGColorSpace) -> Vec<u8> {
     pixels
 }
 
+pub(super) fn check_menu_image(image: &NSImage, mode: MeterIcon) {
+    let pixels = raster(&read(image, 44), 44, &srgb());
+    check_channels(mode, 44, &pixels);
+}
+
 pub(super) struct Original {
     native_side: usize,
     icon: Capture,

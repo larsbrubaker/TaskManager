@@ -224,6 +224,46 @@ fn icons(window: &Window) -> (isize, isize) {
     (read(ICON_SMALL as usize), read(ICON_BIG as usize))
 }
 
+#[cfg(target_os = "macos")]
+fn check_status_item(desktop: &mut desktop::Desktop, app: &mut App, state: &AppState) {
+    use taskmanager_core::settings::MeterIcon;
+    let mut check = |action: &str| {
+        assert!(!desktop.sync(state));
+        frame(app);
+        let hint = agg_gui::widget::find_widget_by_id(app.root(), "close-hint")
+            .and_then(|w| w.as_any())
+            .and_then(|a| a.downcast_ref::<agg_gui::Label>())
+            .unwrap()
+            .text_str();
+        assert!(hint.contains(action), "expected {action}, got {hint}");
+        desktop.status_item()
+    };
+    state.edit_settings(|p| p.tray = MeterIcon::All);
+    let item = check("hides").unwrap();
+    let mtm = objc2::MainThreadMarker::new().unwrap();
+    let button = item.button(mtm).unwrap();
+    dock::check_menu_image(&button.image().unwrap(), MeterIcon::All);
+    assert!(button.toolTip().unwrap().to_string().contains("Memory"));
+    item.setVisible(false);
+    // No change in readings or preferences. Exercise the periodic host check.
+    std::thread::sleep(Duration::from_millis(1050));
+    check("minimizes");
+    item.setVisible(true);
+    state.edit_settings(|p| p.tray = MeterIcon::Cpu);
+    check("hides");
+    let button = item.button(mtm).unwrap();
+    dock::check_menu_image(&button.image().unwrap(), MeterIcon::Cpu);
+    button.setEnabled(false);
+    state.edit_settings(|p| p.tray = MeterIcon::Gpu);
+    check("minimizes");
+    button.setEnabled(true);
+    state.edit_settings(|p| p.tray = MeterIcon::Memory);
+    check("hides");
+    eprintln!("Verified menu bar meters and hidden, disabled and restored close actions");
+    state.edit_settings(|p| p.tray = MeterIcon::Off);
+    assert!(check("minimizes").is_none());
+}
+
 fn check_meter_and_close(app: &mut App, window: &Arc<Window>, state: &AppState) {
     use taskmanager_core::settings::MeterIcon;
     #[cfg(target_os = "macos")]
@@ -326,6 +366,8 @@ fn check_meter_and_close(app: &mut App, window: &Arc<Window>, state: &AppState) 
     let after = frame(app).pixels_flipped();
     assert!(after[..HEADER_BYTES] == before[..HEADER_BYTES]);
     save("Window", &after, 1100, 700);
+    #[cfg(target_os = "macos")]
+    check_status_item(&mut desktop, app, state);
     click(app, "pref-quit");
     #[cfg(any(windows, target_os = "macos"))]
     assert!(desktop.sync(state));

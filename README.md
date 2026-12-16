@@ -642,7 +642,9 @@ It checks the native window level on macOS and Windows, the title bar theme
 on macOS and the control state on Linux. On macOS it reads back all
 seven Dock meters from AppKit, checks their channel order and localized
 accessibility descriptions, and compares the original artwork and description
-after switching Off. Set `TASKMANAGER_SETTINGS_PREVIEW` to a directory to save
+after switching Off. It briefly adds a menu bar meter and checks that Settings
+switches to minimize when the item disappears or its button is disabled,
+then offers hide again when the button returns. Set `TASKMANAGER_SETTINGS_PREVIEW` to a directory to save
 the Settings screens and the meter images. Windows CI also reads back the
 title bar and taskbar icons as Settings switches from CPU to all meters
 and back to the original artwork.
