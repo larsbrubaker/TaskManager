@@ -225,10 +225,28 @@ fn apply(b: &Browser) {
     b.change();
 }
 
+// Reject further edits until a fresh inventory arrives. Leave the Editable
+// filter so the selected item and failure remain visible. On Windows the
+// same slot is the logon task source, which still describes the saved rows.
+pub(super) fn invalidate(b: &Browser) {
+    b.update(|d| {
+        d.stale = !d.report.rows.is_empty();
+        if d.report.startup_sources.is_none() && d.filter == 4 {
+            d.filter = 0;
+        }
+    });
+}
+
 pub(super) fn finish(b: &Browser, result: Result<Report, String>) {
     let mut d = b.data.borrow_mut();
     match result {
-        Err(error) => d.report.note = error,
+        Err(error) => {
+            // A failed verification can follow a successful host write.
+            // Keep the last confirmed values until a fresh inventory arrives.
+            d.report.note = error;
+            drop(d);
+            return invalidate(b);
+        }
         Ok(report) => {
             b.state.capture_report(Request::Startup, &report);
             let selected = d.selected.map(|i| &d.report.rows[i][3]);
@@ -375,11 +393,13 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
     let read_only = actions.is_empty() && b.pending.borrow().is_none();
     let copy_path = file.filter(|_| read_only && kind.is_some() && !b.state.replaying());
     let badge = || {
-        Box::new(
+        let status = if d.stale {
+            label(f, f.tr("Last known state"), 13.)
+                .with_tooltip(f.tr("Refresh to check the current state."))
+        } else {
             label(f, f.tr("Read only"), 13.)
-                .with_color(caption)
-                .with_name("startup-read-only"),
-        )
+        };
+        Box::new(status.with_color(caption).with_name("startup-read-only"))
     };
     if let Some(path) = copy_path {
         use crate::ui::SecondaryButton as _;

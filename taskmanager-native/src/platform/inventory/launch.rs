@@ -186,20 +186,22 @@ fn scan(
 pub fn change(change: StartupChange) -> Result<Report, String> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = LOCK.lock().map_err(|_| "Startup changes unavailable")?;
-    apply(change, read, |action, target| {
-        let result = Command::new("/bin/launchctl")
-            .args([action, target])
-            .output()
-            .map_err(|e| e.to_string())?;
-        if !result.status.success() {
-            return Err(format!(
-                "launchctl · {} · {}",
-                result.status,
-                String::from_utf8_lossy(&result.stderr).trim()
-            ));
-        }
-        Ok(())
-    })
+    apply(change, read, write_override)
+}
+
+fn write_override(action: &str, target: &str) -> Result<(), String> {
+    let result = Command::new("/bin/launchctl")
+        .args([action, target])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !result.status.success() {
+        return Err(format!(
+            "launchctl · {} · {}",
+            result.status,
+            String::from_utf8_lossy(&result.stderr).trim()
+        ));
+    }
+    Ok(())
 }
 
 fn apply(
@@ -213,11 +215,12 @@ fn apply(
     let verb = if change.enabled { "enable" } else { "disable" };
     write(verb, &format!("{}/{}", domain(), change.row[0]))?;
     let report = read();
+    // The override belongs to a label, so even a matching state can now
+    // refer to a different definition or to more than one agent.
     if !report.rows.contains(&change.row)
-        || report
-            .startup
-            .get(&change.row[3])
-            .is_none_or(|s| s.enabled != change.enabled)
+        || report.startup.get(&change.row[3]).is_none_or(|s| {
+            !s.editable || s.revision != change.revision || s.enabled != change.enabled
+        })
     {
         return Err("Could not verify startup change. Refresh to check.".into());
     }
@@ -260,6 +263,101 @@ mod tests {
         assert!(ambiguous.startup.values().all(|s| !s.editable));
         assert!(definition(PLIST.replace("org.example.sync", "bad/label").as_bytes()).is_none());
         assert!(definition(b"malformed").is_none());
+    }
+
+    #[test]
+    fn verified_state_must_still_belong_to_the_reviewed_agent() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("sync.plist");
+        for ambiguous in [false, true] {
+            fs::write(&path, PLIST).unwrap();
+            let enabled = std::cell::Cell::new(false);
+            let read = || {
+                let settings = HashMap::from([("org.example.sync".to_string(), enabled.get())]);
+                scan(
+                    vec![(root.path().to_owned(), "User", true, true)],
+                    Some(settings),
+                    None,
+                )
+            };
+            let before = read();
+            let row = before.rows[0].clone();
+            let request = StartupChange {
+                revision: before.startup[&row[3]].revision,
+                row,
+                enabled: true,
+            };
+            let result = apply(request, read, |_, _| {
+                enabled.set(true);
+                if ambiguous {
+                    fs::write(root.path().join("other.plist"), PLIST).unwrap();
+                } else {
+                    // Arguments are deliberately omitted from the visible row.
+                    fs::write(&path, PLIST.replace("--private", "--changed")).unwrap();
+                }
+                Ok(())
+            });
+            assert_eq!(
+                result.err().as_deref(),
+                Some("Could not verify startup change. Refresh to check.")
+            );
+        }
+    }
+
+    // An override can outlive the test even after restoring the default.
+    // Use only a disposable hosted machine and an unregistered label.
+    #[test]
+    fn hosted_macos_startup_override_round_trip() {
+        if std::env::var("TASKMANAGER_CHECK_MAC_OVERRIDE").as_deref() != Ok("1") {
+            return;
+        }
+        assert_eq!(
+            std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+            Ok("github-hosted")
+        );
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        let root = tempfile::Builder::new()
+            .prefix("override")
+            .tempdir()
+            .unwrap();
+        let label = format!(
+            "org.taskmanager.test.{}",
+            root.path().file_name().unwrap().to_str().unwrap()
+        );
+        let domain = domain();
+        assert!(!overrides(&domain).expect("GUI domain").contains_key(&label));
+        assert!(!read().rows.iter().any(|row| row[0] == label));
+        // The fixture stays outside every LaunchAgents directory. Nothing
+        // is installed or loaded. The reader uses the real GUI overrides.
+        let plist = PLIST
+            .replace("org.example.sync", &label)
+            .replace("<true/>", "<false/>");
+        let path = root.path().join("fixture.plist");
+        fs::write(&path, &plist).unwrap();
+        let scan_fixture = || {
+            scan(
+                vec![(root.path().to_owned(), "User", true, true)],
+                overrides(&domain),
+                None,
+            )
+        };
+        let mut report = scan_fixture();
+        let row = report.rows[0].clone();
+        let revision = report.startup[&row[3]].revision;
+        for enabled in [false, true] {
+            let request = StartupChange {
+                revision,
+                row: row.clone(),
+                enabled,
+            };
+            assert!(request.matches(&report));
+            report = apply(request, scan_fixture, write_override).unwrap();
+            let fresh = scan_fixture();
+            assert_eq!(fresh.startup[&row[3]].enabled, enabled);
+            assert_eq!(fresh.startup, report.startup);
+            assert_eq!(fs::read_to_string(&path).unwrap(), plist);
+            eprintln!("Verified macOS startup override, enabled = {enabled}");
+        }
     }
 
     #[test]

@@ -258,7 +258,10 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   while keeping your search. On macOS the switch changes
   the launchd setting for eligible login agents in your current login domain.
   Confirm the named item in the details pane. The setting applies to future launches
-  and leaves running jobs alone. System daemons, Apple agents, ambiguous labels
+  and leaves running jobs alone. Task Manager checks that the same definition
+  still has the requested state. After a failed change, **Last known state**
+  marks the previous readings. Choose **Refresh** before trying again.
+  System daemons, Apple agents, ambiguous labels
   and unavailable settings are read-only. The command column shows the program
   without arguments. On Linux, Startup apps shows the configured XDG preference.
   Desktop-specific conditions can still prevent a launch. Disabling a system entry

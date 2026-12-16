@@ -93,7 +93,7 @@ impl Listing {
                     (Request::Startup, 2) => status(i) == "Disabled",
                     (Request::Startup, 3) => status(i) == "Unavailable",
                     (Request::Startup, 4) => {
-                        self.report.startup.get(&r[3]).is_some_and(|s| s.editable)
+                        !self.stale && self.report.startup.get(&r[3]).is_some_and(|s| s.editable)
                     }
                     (Request::Services, 1) => r[1] == "Running",
                     (Request::Services, 2) => r[1] != "Running",
@@ -396,7 +396,12 @@ impl Browser {
                         } else {
                             note
                         };
-                        self.change();
+                        drop(d);
+                        if self.request.get() == Request::Startup {
+                            startup::invalidate(self);
+                        } else {
+                            self.change();
+                        }
                         return self.version.get();
                     }
                 };

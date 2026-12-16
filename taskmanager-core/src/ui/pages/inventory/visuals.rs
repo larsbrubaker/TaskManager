@@ -420,7 +420,7 @@ pub(super) fn overview(b: &Rc<Browser>, f: &Fonts) -> View {
                 ("Unavailable", total - enabled - disabled),
             ];
             if !b.state.replaying() && (editable > 0 || d.filter == 4) {
-                values.push(("Editable", editable));
+                values.push(("Editable", if d.stale { 0 } else { editable }));
             }
             values
         }

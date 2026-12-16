@@ -495,3 +495,96 @@ fn appearance_refresh_keeps_prior_results_and_rechecks_localized_search() {
     assert_eq!(h.label_text("inventory-count"), "1 of 1 shown");
     assert!(provider.0.lock().unwrap().is_none());
 }
+
+#[test]
+fn failed_startup_change_keeps_the_selection_read_only_until_refresh() {
+    use taskmanager_core::platform::inventory::StartupItem;
+    let _time = clock::scoped_virtual(None);
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let state = AppState::new();
+    state.start_demo();
+    let provider = Arc::new(Delayed::default());
+    state.set_services(provider.clone());
+    state.set_page(Page::StartupApps);
+    let mut h = Harness::with_state(state);
+    h.size = Size::new(1100., 700.);
+    let deliver = |enabled| {
+        let row = ["Sync", "User", "Sync Tool", "/startup/Sync.plist"].map(String::from);
+        let mut report = Report::default();
+        report.startup.insert(
+            row[3].clone(),
+            StartupItem {
+                enabled,
+                editable: true,
+                revision: [5; 32],
+            },
+        );
+        report.rows.push(row);
+        provider
+            .0
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap()
+            .send(Ok(report))
+            .unwrap();
+    };
+    deliver(true);
+    h.frame();
+    assert_eq!(h.label_text("Editable"), "1");
+    h.click("inventory-filter-4");
+    select(&mut h, 0);
+    h.click("startup-toggle");
+    h.click("startup-apply");
+    h.frame();
+    assert_eq!(
+        h.label_text("inventory-note"),
+        "Startup changes unavailable"
+    );
+    assert_eq!(h.label_text("startup-read-only"), "Last known state");
+    assert_eq!(h.label_text("Editable"), "0");
+    assert!(!h.visible("startup-toggle"));
+    assert!(h.label_text("startup-selection").starts_with("Sync"));
+    h.state
+        .edit_settings(|s| s.language = taskmanager_core::language::Language::Spanish);
+    h.size = Size::new(800., 600.);
+    clock::advance(Duration::from_millis(300));
+    h.frame();
+    assert_eq!(h.label_text("startup-read-only"), "Último estado conocido");
+    if let Some(path) = std::env::var_os("TASKMANAGER_STALE_STARTUP_PREVIEW") {
+        let mut fb = Framebuffer::new(800, 600);
+        h.app.paint(&mut GfxCtx::new(&mut fb));
+        std::fs::write(
+            path,
+            agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 800, 600).unwrap(),
+        )
+        .unwrap();
+    }
+    h.state
+        .edit_settings(|s| s.language = taskmanager_core::language::Language::English);
+    h.frame();
+    assert_eq!(h.label_text("startup-enabled"), "1");
+    service_click(&mut h, MouseButton::Left, 25.);
+    assert!(!h.visible("startup-apply"));
+    h.click("inventory-refresh");
+    deliver(false);
+    h.frame();
+    assert_eq!(h.property("startup-toggle", "label"), "Enable");
+    assert_eq!(h.label_text("startup-enabled"), "0");
+    assert_eq!(h.label_text("Editable"), "1");
+    h.click("inventory-filter-4");
+    h.click("inventory-refresh");
+    provider
+        .0
+        .lock()
+        .unwrap()
+        .take()
+        .unwrap()
+        .send(Err("Offline".into()))
+        .unwrap();
+    h.frame();
+    assert_eq!(h.label_text("Editable"), "0");
+    assert!(h.label_text("startup-selection").starts_with("Sync"));
+    h.click("inventory-filter-4");
+    assert_eq!(h.label_text("inventory-count"), "0 of 1 shown");
+}

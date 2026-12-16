@@ -623,6 +623,8 @@ impl Language {
             "System daemon" => "Demonio del sistema",
             "Launch settings · Changes apply at next sign-in" => "Los cambios se aplican al volver a iniciar sesión",
             "Updating startup settings…" => "Actualizando el inicio…",
+            "Last known state" => "Último estado conocido",
+            "Refresh to check the current state." => "Actualiza para comprobar el estado actual.",
             "Startup changes unavailable" => "Cambios de inicio no disponibles",
             "Startup entry changed. Refresh and try again." => "La entrada cambió. Actualiza e inténtalo de nuevo.",
             "Could not verify startup change. Refresh to check." => "No se pudo verificar el cambio. Actualiza para comprobarlo.",

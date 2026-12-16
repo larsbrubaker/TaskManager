@@ -89,6 +89,12 @@ jobs:
           TASKMANAGER_CHECK_DISK: "1"
         run: cargo test -p taskmanager-native linux_disk_reaches_performance -- --nocapture
 
+      - name: Verify a disposable macOS startup override without installing an agent
+        if: runner.os == 'macOS' && runner.environment == 'github-hosted'
+        env:
+          TASKMANAGER_CHECK_MAC_OVERRIDE: "1"
+        run: cargo test -p taskmanager-native --bin taskmanager hosted_macos_startup_override_round_trip -- --nocapture
+
       - name: Compare services, startup filters and packaged apps with Windows (read only)
         if: runner.os == 'Windows'
         env:
