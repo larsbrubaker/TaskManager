@@ -131,6 +131,11 @@ jobs:
           TASKMANAGER_SETTINGS_PREVIEW: target/settings-windows
         run: cargo run -p taskmanager-native --example window_settings
 
+      - name: Exercise visible Settings, native close and recovery on Windows
+        if: runner.os == 'Windows'
+        timeout-minutes: 3
+        run: cargo run -p taskmanager-native --example window_settings -- --visible --warp
+
       - name: Keep demo Settings and taskbar renders for visual review
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v7

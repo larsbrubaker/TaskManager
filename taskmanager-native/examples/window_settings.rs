@@ -1,4 +1,4 @@
-//! Exercise Settings against a hidden native window. Software rendering keeps
+//! Exercise Settings against a native window. By default, hidden software rendering keeps
 //! the checks independent of GPU availability and display refresh timing.
 #[cfg(any(windows, target_os = "macos"))]
 #[path = "../src/desktop/mod.rs"]
@@ -11,6 +11,9 @@ mod dock;
 mod raster;
 #[path = "../src/theme.rs"]
 mod theme;
+#[cfg(any(windows, target_os = "macos"))]
+#[path = "window_settings/visible.rs"]
+mod visible;
 use agg_gui::{
     clock, ui_thread, widget::find_widget_screen_rect, App, Framebuffer, GfxCtx, Key, Modifiers,
     MouseButton, Size,
@@ -197,16 +200,23 @@ fn verify_meter(window: &Window, state: &AppState, side: u32) -> Vec<u8> {
     image
 }
 
-fn click(app: &mut App, id: &str) {
+fn press(app: &mut App, id: &str) {
     let r = find_widget_screen_rect(app.root(), id).unwrap_or_else(|| panic!("missing {id}"));
     let x = r.x + r.width / 2.;
     let height = app.root().bounds().height;
     let y = height - (r.y + r.height / 2.);
     assert!(y > 0. && y < height, "{id} outside viewport: {r:?}");
+    let scale = agg_gui::ux_scale::effective_scale();
+    let (x, y) = (x * scale, y * scale);
     app.on_mouse_move(x, y);
     app.on_mouse_down(x, y, MouseButton::Left, Modifiers::default());
     app.on_mouse_up(x, y, MouseButton::Left, Modifiers::default());
-    render(app, app.root().bounds().width as u32, height as u32);
+}
+
+fn click(app: &mut App, id: &str) {
+    press(app, id);
+    let bounds = app.root().bounds();
+    render(app, bounds.width as u32, bounds.height as u32);
 }
 
 #[cfg(windows)]
@@ -224,18 +234,23 @@ fn icons(window: &Window) -> (isize, isize) {
     (read(ICON_SMALL as usize), read(ICON_BIG as usize))
 }
 
+#[cfg(any(windows, target_os = "macos"))]
+fn check_hint(app: &App, action: &str) {
+    let hint = agg_gui::widget::find_widget_by_id(app.root(), "close-hint")
+        .and_then(|w| w.as_any())
+        .and_then(|a| a.downcast_ref::<agg_gui::Label>())
+        .unwrap()
+        .text_str();
+    assert!(hint.contains(action), "expected {action}, got {hint}");
+}
+
 #[cfg(target_os = "macos")]
 fn check_status_item(desktop: &mut desktop::Desktop, app: &mut App, state: &AppState) {
     use taskmanager_core::settings::MeterIcon;
     let mut check = |action: &str| {
         assert!(!desktop.sync(state));
         frame(app);
-        let hint = agg_gui::widget::find_widget_by_id(app.root(), "close-hint")
-            .and_then(|w| w.as_any())
-            .and_then(|a| a.downcast_ref::<agg_gui::Label>())
-            .unwrap()
-            .text_str();
-        assert!(hint.contains(action), "expected {action}, got {hint}");
+        check_hint(app, action);
         desktop.status_item()
     };
     state.edit_settings(|p| p.tray = MeterIcon::All);
@@ -380,6 +395,17 @@ fn check_meter_and_close(app: &mut App, window: &Arc<Window>, state: &AppState) 
     assert!(desktop.close(state));
 }
 
+fn open_settings(app: &mut App) {
+    // Exercise the desktop shortcut through the widget tree on this host.
+    let mac = agg_gui::current_platform() == agg_gui::Platform::MacOS;
+    let command = Modifiers {
+        meta: mac,
+        ctrl: !mac,
+        ..Default::default()
+    };
+    app.on_key_down(Key::Char(','), command);
+}
+
 fn exercise(window: Arc<Window>) {
     ui_thread::mark_current_thread_as_ui_thread();
     let _time = clock::scoped_virtual(None);
@@ -392,14 +418,7 @@ fn exercise(window: Arc<Window>) {
     theme.sync(&state);
     let mut app = build_app(&state, &fonts);
     frame(&mut app);
-    // Exercise the desktop shortcut through the widget tree on this host.
-    let mac = agg_gui::current_platform() == agg_gui::Platform::MacOS;
-    let command = Modifiers {
-        meta: mac,
-        ctrl: !mac,
-        ..Default::default()
-    };
-    app.on_key_down(Key::Char(','), command);
+    open_settings(&mut app);
     frame(&mut app);
     assert_eq!(state.page(), Page::Settings);
     clock::advance(Duration::from_millis(300));
@@ -500,6 +519,10 @@ impl ApplicationHandler for Check {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(any(windows, target_os = "macos"))]
+    if std::env::args().any(|arg| arg == "--visible") {
+        return visible::run();
+    }
     let mut check = Check::default();
     EventLoop::new()?.run_app(&mut check)?;
     if let Err(error) = check.0.expect("window did not open") {
