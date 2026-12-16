@@ -2,6 +2,12 @@
 
 All notable changes to TaskManager are documented here.
 
+## 0.2.4
+
+- CPU charts spread drawing work across frames to reduce pauses when readings arrive. Idle cores reuse their graphs while the cursor keeps moving.
+- Hovering over a live graph now follows the nearest visible reading. Linked charts and CPU labels stay in sync as new samples arrive.
+- Settings → Graphs → Sample spacing explains how the selected scale and compression affect the preview.
+
 ## 0.2.3
 
 - Graphs give recent readings more room on the right. Choose Even spacing in Settings → Graphs → Pixels per update to use a uniform scale.
