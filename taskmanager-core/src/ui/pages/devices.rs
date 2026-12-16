@@ -286,7 +286,13 @@ pub fn devices(data: &TelemetryState, s: &Snapshot, style: Settings) -> Vec<Devi
         Id::CpuTotal,
         Channel::Cpu,
         "CPU",
-        count(m.cpu.brand.as_ref()),
+        if !m.cpu.brand.is_value() && m.cpu.logical_cores > 0 {
+            let n = m.cpu.logical_cores;
+            let unit = if n == 1 { "CPU" } else { "CPUs" };
+            format!("{n} {unit}")
+        } else {
+            count(m.cpu.brand.as_ref())
+        },
         s.cpu.total_pct,
     );
     cpu.traces.push((Id::CpuKernel, Channel::Kernel, "Kernel"));

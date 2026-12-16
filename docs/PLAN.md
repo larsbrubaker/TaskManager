@@ -184,7 +184,7 @@ Windows counts processor packages across groups and reports firmware virtualizat
 macOS reads package count, Hypervisor support and guest status independently. Windows still needs hardware verification.
 Run
 `TASKMANAGER_NUMA_PREVIEW="$PWD/target/numa.png" cargo test -p taskmanager-core --test performance numa_charts`
-to render the Spanish chart with a two-node test fixture.
+to render the Spanish chart with a two-node test fixture. Narrow CPU panes stack the NUMA and class charts and reserve a separate line for sample age during linked inspection. Membership tooltips group contiguous CPU numbers. If the CPU model is missing, the subtitle uses the measured logical processor count when available. Set TASKMANAGER_NODE_PREVIEW to a PNG path when running compact_numa for the 800 × 600 view with one missing reading among 80 logical CPUs.
 
 Processor compares CPU classes and opens their charts in Performance.
 Apple silicon cluster meters use non-idle IOReport state deltas. Demo clusters model independent core activity (`--processor --animation`).

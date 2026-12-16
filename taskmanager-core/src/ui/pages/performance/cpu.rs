@@ -158,6 +158,8 @@ impl Views {
         cursor: &LinkedCursor,
     ) -> View {
         let selection = state.cpu_mode();
+        let limit = column_limit(state);
+        let compact = limit < 5;
         let style = state.settings();
         let classes = &data.machine().cpu.core_classes;
         let mut body = FlexColumn::new()
@@ -190,10 +192,10 @@ impl Views {
                     })
                     .collect()
             };
-            body = charts(body, data, fonts, style, groups, cursor);
+            body = charts(body, data, fonts, style, groups, cursor, compact);
         } else if selection.get() == Mode::Logical {
             let count = data.latest().map_or(0, |s| s.cpu.per_cpu.len());
-            body = logical(body, data, fonts, style, count, column_limit(state), cursor);
+            body = logical(body, data, fonts, style, count, limit, cursor);
             if count == 0 {
                 body = body.add(line(
                     fonts,
@@ -208,7 +210,7 @@ impl Views {
                 &data.timeline,
                 data.history().get(&d.id),
             );
-            body = body.add(Grid::new(cursor, fonts, style, data).legend());
+            body = body.add(Grid::new(cursor, fonts, style, data).legend(compact));
             let both = demand::available(data) && load::available(data);
             let queue = demand::chart(
                 data,
@@ -271,6 +273,29 @@ fn row_height(data: &TelemetryState, rows: usize, minimum: f64) -> f64 {
     ((height + PLOT_GAP) / rows.max(1) as f64 - PLOT_GAP).max(minimum)
 }
 
+// Keep large contiguous processor sets readable in the membership tooltip.
+fn members(indices: &[usize]) -> String {
+    let mut runs = Vec::new();
+    let mut remaining = indices;
+    while let Some((&first, rest)) = remaining.split_first() {
+        let mut last = first;
+        remaining = rest;
+        while let Some((&next, rest)) = remaining.split_first() {
+            if last.checked_add(1) != Some(next) {
+                break;
+            }
+            last = next;
+            remaining = rest;
+        }
+        runs.push(match last - first {
+            0 => first.to_string(),
+            1 => format!("{first}, {last}"),
+            _ => format!("{first}–{last}"),
+        });
+    }
+    runs.join(", ")
+}
+
 fn charts(
     mut body: FlexColumn,
     data: &TelemetryState,
@@ -278,11 +303,17 @@ fn charts(
     style: Settings,
     groups: Vec<(String, String, &[usize])>,
     cursor: &LinkedCursor,
+    compact: bool,
 ) -> FlexColumn {
     let mut grid = Grid::new(cursor, fonts, style, data);
     let mut rows = Vec::new();
-    let height = row_height(data, groups.len().div_ceil(2), 155.);
-    for pair in groups.chunks(2) {
+    let columns = if compact { 1 } else { 2 };
+    let height = row_height(
+        data,
+        groups.len().div_ceil(columns),
+        if compact { 122. } else { 155. },
+    );
+    for pair in groups.chunks(columns) {
         let mut charts = row().with_v_anchor(VAnchor::STRETCH);
         for (name, id, indices) in pair {
             let usage = mean(data, indices, style, Id::CpuCore);
@@ -296,11 +327,7 @@ fn charts(
             let (graph, reading) = grid.add(graph, Some(&usage), name, id, false);
             let unit = if indices.len() == 1 { "CPU" } else { "CPUs" };
             let caption = format!("{name}   ·   {} {unit}", indices.len());
-            let members = indices
-                .iter()
-                .map(usize::to_string)
-                .collect::<Vec<_>>()
-                .join(", ");
+            let members = members(indices);
             let title = row()
                 .add_flex(
                     Box::new(
@@ -325,7 +352,7 @@ fn charts(
         }
         rows.push(fixed(height, Box::new(charts)));
     }
-    body = body.add(grid.legend());
+    body = body.add(grid.legend(compact));
     for charts in rows {
         body = body.add(charts);
     }
@@ -397,7 +424,7 @@ fn logical(
         }
         rows.push(fixed(height, Box::new(group)));
     }
-    body = body.add(grid.legend());
+    body = body.add(grid.legend(limit < 5));
     for row in rows {
         body = body.add(row);
     }
@@ -514,7 +541,7 @@ impl<'a> Grid<'a> {
         (graph, Box::new(title))
     }
 
-    fn legend(self) -> View {
+    fn legend(self, compact: bool) -> View {
         let Self {
             cursor,
             fonts,
@@ -523,7 +550,10 @@ impl<'a> Grid<'a> {
             ages,
             timeline,
         } = self;
-        let stacked = style.compress || style.spacing.pixels().is_some();
+        // Reserve the age line even at rest so missing readings and pointer
+        // movement cannot change the graph geometry during a transition.
+        let stacked = compact || style.compress || style.spacing.pixels().is_some();
+        let size = if compact { 11. } else { 13. };
         let (key, cursor, f) = (cursor.clone(), cursor.clone(), fonts.clone());
         let view = Rebuilder::new(
             move || {
@@ -540,7 +570,7 @@ impl<'a> Grid<'a> {
                         v.text_color
                     }
                 };
-                let mut group = row().with_gap(7.);
+                let mut group = row().with_gap(if compact { 5. } else { 7. });
                 let hit = cursor
                     .selection()
                     .and_then(|(i, slot)| Some((panels.get(i)?, slot, *ages.get(slot)?)));
@@ -548,19 +578,29 @@ impl<'a> Grid<'a> {
                     let usage = at(&panel.usage, slot);
                     let kernel = at(&panel.kernel, slot);
                     let kernel = format!("{}  {}", f.tr("Kernel"), f.tr(&kernel));
+                    let name = label(&f, &panel.name, size)
+                        .with_strong(true)
+                        .with_name("cpu-probe-name")
+                        .with_tooltip(&panel.name);
+                    group = if compact {
+                        group.add_flex(
+                            Box::new(
+                                name.with_h_anchor(HAnchor::STRETCH)
+                                    .with_ellipsis_if_clipped(true),
+                            ),
+                            1.,
+                        )
+                    } else {
+                        group.add(Box::new(name))
+                    };
                     group = group
                         .add(Box::new(
-                            label(&f, &panel.name, 13.)
-                                .with_strong(true)
-                                .with_name("cpu-probe-name"),
-                        ))
-                        .add(Box::new(
-                            readout(&f, style, f.tr(&usage), 13.)
+                            readout(&f, style, f.tr(&usage), size)
                                 .with_color(color(Channel::Cpu))
                                 .with_name("cpu-probe-usage"),
                         ))
                         .add(Box::new(
-                            readout(&f, style, &kernel, 13.)
+                            readout(&f, style, &kernel, size)
                                 .with_color(color(Channel::Kernel))
                                 .with_name("cpu-probe-kernel"),
                         ));

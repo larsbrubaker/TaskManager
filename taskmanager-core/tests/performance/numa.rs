@@ -139,3 +139,103 @@ fn numa_view_requires_a_complete_multi_node_mapping() {
     assert_eq!(cpu.numa_count(), 1);
     assert_eq!(cpu.numa_groups()[&3], [0, 1]);
 }
+
+#[test]
+fn compact_numa_preserves_node_names_and_probe_when_a_member_is_missing() {
+    use taskmanager_core::{
+        language::Language, settings::Motion, telemetry::CoreSample, MachineInfo, Reading, Snapshot,
+    };
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let state = AppState::new();
+    let mut machine = MachineInfo::default();
+    machine.cpu.logical_cores = 80;
+    machine.cpu.numa_nodes = [vec![2; 64], vec![9; 16]].concat();
+    state.start_native(machine.into());
+    state.edit_settings(|s| {
+        s.language = Language::Spanish;
+        s.motion = Motion::Off;
+    });
+    state.show_performance(SeriesId::CpuTotal);
+    for generation in 1..=60 {
+        let mut sample = Snapshot::new(clock::now());
+        sample.generation = generation;
+        sample.cpu.total_pct = Reading::Value(35.);
+        sample.cpu.per_cpu = (0..80)
+            .map(|i| {
+                if i == 12 && generation == 60 {
+                    return CoreSample::default();
+                }
+                let t = generation as f32;
+                let v = if i < 64 {
+                    38. + 18. * (t * 0.33).sin()
+                } else {
+                    62. + 25. * (t * 0.19).cos()
+                };
+                CoreSample {
+                    util_pct: Reading::Value(v),
+                    kernel_pct: Reading::Value(v * 0.23),
+                }
+            })
+            .collect();
+        state.ingest(sample.into());
+        clock::advance(Duration::from_secs(1));
+    }
+    let mut h = Harness::with_state(state);
+    h.size = Size::new(800., 600.);
+    h.frame();
+    h.click("cpu-numa");
+    let plot = h.rect("numa-rate-2-plot");
+    h.app
+        .on_mouse_move(plot.x + plot.width - 4., 600. - plot.y - plot.height / 2.);
+    h.frame();
+    if let Some(path) = std::env::var_os("TASKMANAGER_NODE_PREVIEW") {
+        let mut fb = agg_gui::Framebuffer::new(800, 600);
+        h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+        std::fs::write(
+            path,
+            agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 800, 600).unwrap(),
+        )
+        .unwrap();
+    }
+    assert_eq!(h.label_text("cpu-probe-name"), "Nodo 2");
+    for id in [
+        "numa-rate-2-caption",
+        "numa-rate-9-caption",
+        "cpu-probe-age",
+    ] {
+        assert_eq!(h.property(id, "ellipsis_active"), "false", "{id}");
+    }
+    assert!(h.tooltip("numa-rate-2-caption").unwrap().ends_with("0–63"));
+    assert_eq!(plot, h.rect("numa-rate-2-plot"));
+    assert_eq!(h.label_text("numa-rate-2"), "No disponible");
+    assert_eq!(h.label_text("cpu-probe-kernel"), "Núcleo  No disponible");
+    assert_eq!(h.label_text("cpu-probe-age"), "Última muestra");
+    assert_eq!(h.label_text("performance-subtitle"), "80 CPUs");
+    for font in [
+        taskmanager_core::settings::DisplayFont::NotoSans,
+        taskmanager_core::settings::DisplayFont::CascadiaCode,
+    ] {
+        h.state.edit_settings(|s| s.display_font = font);
+        h.frame();
+        assert_eq!(
+            h.property("cpu-probe-name", "ellipsis_active"),
+            "false",
+            "{font:?}"
+        );
+        let kernel = h.rect("cpu-probe-kernel");
+        assert!(
+            kernel.x + kernel.width <= plot.x + plot.width + 2.,
+            "{font:?} {kernel:?}"
+        );
+    }
+    h.app.on_mouse_move(10., 10.);
+    h.size = Size::new(1100., 700.);
+    h.frame();
+    let left = h.rect("numa-rate-2-plot");
+    let right = h.rect("numa-rate-9-plot");
+    assert!(left.x < right.x && left.y == right.y);
+    h.size = Size::new(800., 600.);
+    h.frame();
+    assert!(h.rect("numa-rate-2-plot").y > h.rect("numa-rate-9-plot").y);
+}

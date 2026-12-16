@@ -194,6 +194,7 @@ fn live(
                         (
                             mode,
                             (mode == Mode::Logical).then(|| cpu::column_limit(&key)),
+                            cpu::column_limit(&key) < 5,
                         )
                     }),
                     key.telemetry().map(|t| t.generation()),
