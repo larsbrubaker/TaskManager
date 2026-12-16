@@ -19,6 +19,9 @@ using System.Runtime.InteropServices;
 using System.Text;
 
 public static class InstallerPrompt {
+    [DllImport("msi.dll", CharSet=CharSet.Unicode)]
+    public static extern int MsiQueryProductState(string product);
+
     private delegate bool Visit(IntPtr hwnd, IntPtr context);
     [DllImport("user32.dll")] private static extern bool EnumWindows(Visit visit, IntPtr context);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
@@ -58,12 +61,11 @@ $nonce = $code.Trim('{}')
 $name = "TaskManager CI $nonce"
 $root = Join-Path $env:RUNNER_TEMP $nonce
 $marker = "HKCU:\Software\TaskManagerCI-$nonce"
-$registration = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$code"
 $msi = Join-Path $env:SystemRoot 'System32\msiexec.exe'
 $wix = if ($env:WIX) { Join-Path $env:WIX 'bin' } else {
     Join-Path ${env:ProgramFiles(x86)} 'WiX Toolset v3.14\bin'
 }
-if ((Test-Path -LiteralPath $marker) -or (Test-Path -LiteralPath $registration)) {
+if ((Test-Path -LiteralPath $marker) -or ([InstallerPrompt]::MsiQueryProductState($code) -eq 5)) {
     throw 'Fixture already exists'
 }
 New-Item -ItemType Directory -Path $root | Out-Null
@@ -73,7 +75,7 @@ try {
     $source = Join-Path $root 'fixture.wxs'
     @"
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
-  <Product Id="$code" Name="$name" Manufacturer="TaskManager CI" Version="1.0.0" Language="1033">
+  <Product Id="$code" UpgradeCode="$([guid]::NewGuid())" Name="$name" Manufacturer="TaskManager CI" Version="1.0.0" Language="1033">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited"/>
     <MediaTemplate EmbedCab="yes"/>
     <Directory Id="TARGETDIR" Name="SourceDir">
@@ -96,7 +98,7 @@ try {
     $installed = $true
     function Assert-Fixture {
         if ((Get-ItemPropertyValue -LiteralPath $marker -Name Fixture) -ne $code -or
-            (Get-ItemPropertyValue -LiteralPath $registration -Name DisplayName) -ne $name) {
+            [InstallerPrompt]::MsiQueryProductState($code) -ne 5) {
             throw 'Fixture identity mismatch'
         }
     }
@@ -130,7 +132,7 @@ try {
     }
     if (!$test.HasExited) { throw 'Timed out waiting for the fixture review' }
     if ($test.ExitCode -ne 0 -or $answered.Count -ne 2) { throw 'Expected cancellation followed by removal' }
-    if ((Test-Path -LiteralPath $registration) -or
+    if (([InstallerPrompt]::MsiQueryProductState($code) -eq 5) -or
         (Get-ItemProperty -LiteralPath $marker -Name Fixture -ErrorAction SilentlyContinue)) {
         throw 'Installer left the fixture registered or the marker present'
     }
@@ -138,7 +140,7 @@ try {
     Write-Host 'Verified fixture removal and refreshed Installed Apps'
 } finally {
     Remove-Item Env:TASKMANAGER_CI_PRODUCT -ErrorAction SilentlyContinue
-    if ($installed -and (Test-Path -LiteralPath $registration)) {
+    if ($installed -and ([InstallerPrompt]::MsiQueryProductState($code) -eq 5)) {
         Assert-Fixture
         Start-Process $msi -Wait -ArgumentList "/x $code /qn /norestart"
     }

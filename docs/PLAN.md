@@ -287,7 +287,7 @@ requests removal of that app only and verifies the updated listing. Ubuntu ARM c
 Set `TASKMANAGER_RPM_PREVIEW` or `TASKMANAGER_FLATPAK_PREVIEW` for the corresponding review test.
 
 Windows offers removal for unique, eligible MSI registrations matched by
-product code, name and version to Windows Installer. Confirmation rechecks
+product code, name, version and installation scope to Windows Installer. Include current-user InstallProperties records missing from Uninstall. Keep duplicates and restricted products read-only. Confirmation rechecks
 the registration on a worker before invoking the system msiexec interactively
 with the product code and /norestart. The reader never executes a registry
 command. Interrupted listings cannot establish uniqueness or confirm removal. Windows CI uses TASKMANAGER_CHECK_MSI=1 to look up a registered product, search by product code, confirm in the review panel and reread the registration. A callback returns cancellation in place of msiexec for existing products. A separate GitHub-hosted Windows check (scripts/check-installer.ps1) builds a unique per-user marker MSI, drives two reviews through the real native service, and checks cancellation, confirmed removal and the refreshed listing. Tests cover cancellation, failure, stale registrations, duplicate

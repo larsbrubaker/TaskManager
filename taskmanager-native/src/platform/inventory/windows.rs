@@ -55,14 +55,7 @@ fn desktop(request: Request) -> Result<Report, String> {
         Services => (SERVICE_QUERY, "Windows services"),
         Startup => (include_str!("windows/packaged.ps1"), ""),
         Applications => (
-            r#"Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*','HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName | ForEach-Object {
-    $scope = if ($_.PSPath -like '*HKEY_CURRENT_USER*') {'User'} else {'Shared'}
-    $row = WriteRow $_.DisplayName $_.DisplayVersion $scope $_.InstallLocation
-    $meta = WriteRow $_.Publisher $_.EstimatedSize $_.PSChildName $_.DisplayIcon
-    $kind = if ($_.WindowsInstaller -eq 1 -and -not $_.NoRemove -and -not $_.SystemComponent -and -not $_.ParentKeyName) {'MSI'} else {'-'}
-    $row + [char]9 + $meta + [char]9 + $kind
-}
-'TM-END'"#,
+            include_str!("windows/applications.ps1"),
             "Registered desktop applications · estimated sizes",
         ),
         Drivers => (

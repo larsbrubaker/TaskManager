@@ -95,7 +95,7 @@ fn installer_review_finds_the_product_even_when_install_locations_are_empty() {
     fn read() -> Result<Report, String> {
         let text = "First\t1\tShared\t\tOne\t\tFirst\t\t-\nSecond\t2\tUser\t\tTwo\t\t{A1234567-0000-1234-ABCD-1234567890AB}\t\tMSI";
         let mut report = super::super::application_rows(text, "test")?;
-        super::match_products(&mut report, |_, name, version| {
+        super::match_products(&mut report, |_, name, version, _| {
             name == "Second" && version == "2"
         });
         Ok(report)
@@ -127,6 +127,10 @@ fn hosted_interactive_installer() {
             .enumerate()
             .filter(|(_, a)| a.identifier.eq_ignore_ascii_case(&code));
         let (i, app) = matches.next().expect("disposable MSI");
+        eprintln!(
+            "Found fixture in {} scope, verified = {}",
+            report.rows[i][2], app.windows_installer
+        );
         assert!(matches.next().is_none() && app.windows_installer && app.revision.is_some());
         assert_eq!(app.publisher, "TaskManager CI");
         assert_eq!(report.rows[i][0], name);
@@ -183,4 +187,51 @@ fn hosted_interactive_installer() {
         .apps
         .iter()
         .any(|a| a.identifier.eq_ignore_ascii_case(&code)));
+}
+
+#[test]
+fn user_install_properties_supply_missing_products_without_overriding_restrictions() {
+    let Some(shell) = super::super::test_shell() else {
+        return;
+    };
+    let mocks = r#"
+function Get-ItemProperty {
+    param($Path)
+    if ($Path -is [array]) {
+        [pscustomobject]@{DisplayName='Existing';PSChildName='{12345678-ABCD-1234-5678-1234567890AB}';DisplayVersion='2';PSPath='HKEY_CURRENT_USER';WindowsInstaller=1;NoRemove=1}
+    } else {
+        if ($Path -notlike '*UserData\CurrentUser\Products\*\InstallProperties') { throw 'Wrong scope' }
+        foreach ($entry in '87654321DCBA432165872143658709BA','87654321DCBA432165872143658709BB','87654321DCBA432165872143658709BC','invalid') {
+            [pscustomobject]@{DisplayName='Fixture';DisplayVersion='1.0.0';Publisher='Example';PSParentPath="HKLM:\Products\$entry";WindowsInstaller=1;NoRemove=$entry.EndsWith('BC')}
+        }
+    }
+}
+"#;
+    let query = include_str!("../applications.ps1").replace(
+        "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
+        "'CurrentUser'",
+    );
+    let script = format!("{}\n{mocks}\n{query}", super::super::PRELUDE);
+    let out = std::process::Command::new(shell)
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report =
+        super::super::application_listing(&String::from_utf8(out.stdout).unwrap(), "fixture")
+            .unwrap();
+    assert_eq!(report.rows.len(), 3);
+    assert_eq!(report.rows[0][0], "Existing");
+    assert!(!report.apps[0].windows_installer);
+    assert_eq!(
+        report.apps[1].identifier,
+        "{12345678-ABCD-1234-5678-1234567890BB}"
+    );
+    assert_eq!(report.rows[1][2], "User");
+    assert!(report.apps[1].windows_installer);
+    assert!(!report.apps[2].windows_installer);
 }

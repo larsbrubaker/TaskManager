@@ -330,7 +330,9 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   choose Uninstall for an eligible bundle, check any related files you want
   to include, then review and choose Move to Trash. Only the selected app and
   explicitly checked files are included. Quit the app first. On Windows,
-  verified MSI products offer **Uninstall…**. Review the product, then
+  Installed Apps also checks Windows Installer records for the current user.
+  Products registered in multiple scopes stay read-only. Unique, verified
+  MSI products offer **Uninstall…**. Review the product, then
   choose **Continue in Windows Installer** to open the interactive removal
   dialog. For eligible Store or enterprise MSIX and AppX packages with one Start
   menu entry, check the full package ID before choosing **Remove app**. This

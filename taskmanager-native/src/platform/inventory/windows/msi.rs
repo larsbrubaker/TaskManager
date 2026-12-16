@@ -14,7 +14,10 @@ fn valid_code(id: &str) -> bool {
         })
 }
 
-pub(super) fn match_products(report: &mut Report, registered: impl Fn(&str, &str, &str) -> bool) {
+pub(super) fn match_products(
+    report: &mut Report,
+    registered: impl Fn(&str, &str, &str, &str) -> bool,
+) {
     let mut counts = std::collections::HashMap::new();
     for app in &report.apps {
         *counts
@@ -28,7 +31,7 @@ pub(super) fn match_products(report: &mut Report, registered: impl Fn(&str, &str
             && counts.get(&id) == Some(&1)
             && row[0] != "—"
             && row[1] != "—"
-            && registered(&id, &row[0], &row[1]);
+            && registered(&id, &row[0], &row[1], &row[2]);
         if app.windows_installer {
             let mut digest = Sha256::new();
             for field in [&id, &row[0], &row[1], &row[2], &row[3], &app.publisher] {
@@ -86,17 +89,67 @@ fn remove(
 }
 
 #[cfg(windows)]
-pub(super) fn registered(id: &str, name: &str, version: &str) -> bool {
-    use windows_sys::Win32::System::ApplicationInstallationAndServicing::{
-        MsiGetProductInfoW, INSTALLPROPERTY_INSTALLEDPRODUCTNAME, INSTALLPROPERTY_VERSIONSTRING,
+pub(super) fn registered(id: &str, name: &str, version: &str, scope: &str) -> bool {
+    use windows_sys::Win32::{
+        Foundation::{ERROR_NO_MORE_ITEMS, ERROR_SUCCESS},
+        System::ApplicationInstallationAndServicing::{
+            MsiEnumProductsExW, MsiGetProductInfoExW, INSTALLPROPERTY_INSTALLEDPRODUCTNAME,
+            INSTALLPROPERTY_VERSIONSTRING, MSIINSTALLCONTEXT_MACHINE,
+            MSIINSTALLCONTEXT_USERMANAGED, MSIINSTALLCONTEXT_USERUNMANAGED,
+        },
     };
     let code: Vec<_> = id.encode_utf16().chain([0]).collect();
+    // /x accepts a product code without a scope. Reject any ambiguous
+    // registration even if one copy is absent from the Uninstall keys.
+    let contexts =
+        MSIINSTALLCONTEXT_MACHINE | MSIINSTALLCONTEXT_USERMANAGED | MSIINSTALLCONTEXT_USERUNMANAGED;
+    let instance = |index| {
+        let mut context = 0;
+        // SAFETY: code is NUL-terminated. A null SID restricts user
+        // installations to the current account. Only context is requested.
+        let result = unsafe {
+            MsiEnumProductsExW(
+                code.as_ptr(),
+                std::ptr::null(),
+                contexts as u32,
+                index,
+                std::ptr::null_mut(),
+                &mut context,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        (result, context)
+    };
+    let (ERROR_SUCCESS, context) = instance(0) else {
+        return false;
+    };
+    if !matches!(
+        (scope, context),
+        (
+            "User",
+            MSIINSTALLCONTEXT_USERMANAGED | MSIINSTALLCONTEXT_USERUNMANAGED
+        ) | ("Shared", MSIINSTALLCONTEXT_MACHINE)
+    ) || instance(1).0 != ERROR_NO_MORE_ITEMS
+    {
+        return false;
+    }
     let property = |field| {
         let mut text = [0u16; 1024];
         let mut len = text.len() as u32;
         // SAFETY: code and both SDK field names are NUL-terminated, len
         // gives the UTF-16 buffer capacity. Reject errors and short buffers.
-        if unsafe { MsiGetProductInfoW(code.as_ptr(), field, text.as_mut_ptr(), &mut len) } != 0 {
+        if unsafe {
+            MsiGetProductInfoExW(
+                code.as_ptr(),
+                std::ptr::null(),
+                context,
+                field,
+                text.as_mut_ptr(),
+                &mut len,
+            )
+        } != 0
+        {
             return None;
         }
         String::from_utf16(text.get(..len as usize)?).ok()
@@ -141,8 +194,8 @@ mod tests {
     fn listing(code: &str, extra: &str) -> Report {
         let text = format!("Studio\t3\tUser\t\tExample\t123\t{code}\t\tMSI\n{extra}");
         let mut report = super::super::application_rows(&text, "test").unwrap();
-        match_products(&mut report, |id, name, version| {
-            id == CODE && name == "Studio" && version == "3"
+        match_products(&mut report, |id, name, version, scope| {
+            scope == "User" && id == CODE && name == "Studio" && version == "3"
         });
         report
     }
@@ -194,7 +247,7 @@ mod tests {
     #[test]
     fn unverified_metadata_and_unrelated_files_cannot_trigger_a_launch() {
         let mut report = listing(CODE, "");
-        match_products(&mut report, |_, _, _| false);
+        match_products(&mut report, |_, _, _, _| false);
         assert!(report.apps[0].revision.is_none());
         assert!(remove(
             choice(),
@@ -222,7 +275,7 @@ mod tests {
             "test",
         )
         .unwrap();
-        match_products(&mut unmarked, |_, _, _| panic!("ineligible product"));
+        match_products(&mut unmarked, |_, _, _, _| panic!("ineligible product"));
         assert!(unmarked.apps[0].revision.is_none());
     }
     #[test]
