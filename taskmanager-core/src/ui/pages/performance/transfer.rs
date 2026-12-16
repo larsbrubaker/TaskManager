@@ -178,9 +178,9 @@ pub(super) fn charts(
         ) as View
     };
     let mut timing = disk_timing(data, f, style, id, cursor);
-    let mut split = paired(data, f, style, Pair::Latency(id), cursor);
+    let mut split = disk_latency(data, f, style, id, cursor);
     // Drives without busy and queue counters have room beside the mean.
-    if timing.len() <= 1 {
+    if timing.len() + split.len() <= 3 {
         timing.append(&mut split);
     }
     let lower_row = !timing.is_empty();
@@ -293,6 +293,50 @@ pub(in crate::ui::pages) fn disk_timing(
                 .with_scale(ch, Some(h), previous, current)
                 .inspect(f, &data.timeline, Some(h))
                 .link_cursor(cursor, 4, Some(Box::new(count)), None),
+        });
+    }
+    plots
+}
+
+/// Keep interval averages beside completed-request latency. The instantaneous
+/// in-flight count uses a separate integer scale and can be zero during bursts.
+pub(in crate::ui::pages) fn disk_latency(
+    data: &TelemetryState,
+    f: &Fonts,
+    style: Settings,
+    id: &str,
+    cursor: &LinkedCursor,
+) -> Vec<DevicePlot> {
+    let mut plots = paired(data, f, style, Pair::Latency(id), cursor);
+    if let Some(h) = data
+        .history()
+        .get(&Id::DiskQueueDepth(id.into()))
+        .filter(|h| h.values().rev().any(f32::is_finite))
+    {
+        let old = ceiling(h.previous_window(style.columns(), style.regions()).0);
+        let new = ceiling(style.visible(h));
+        let channel = Channel::Memory;
+        let depth = |v: Reading<f32>| {
+            display(v, |n| {
+                if n > 0. && n < 0.005 {
+                    "<0.01".into()
+                } else {
+                    format!("{n:.2}")
+                }
+            })
+        };
+        plots.push(DevicePlot {
+            title: "Avg queue depth",
+            name: "disk-queue-plot",
+            channel,
+            reading: depth(h.latest().unwrap_or_default()),
+            graph: TraceGraph::new(channel)
+                .styled(style)
+                .sampled(data.sampled_at)
+                .event_rate_axes(f, old, new)
+                .with_scale(channel, Some(h), old, new)
+                .inspect(f, &data.timeline, Some(h))
+                .link_cursor(cursor, 7, Some(Box::new(depth)), None),
         });
     }
     plots

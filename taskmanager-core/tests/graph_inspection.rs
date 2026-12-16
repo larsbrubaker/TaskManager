@@ -234,6 +234,7 @@ fn check_linked_plots<const N: usize>(device: taskmanager_core::SeriesId, names:
                 "disk-response-plot",
                 "disk-read-latency-plot",
                 "disk-write-latency-plot",
+                "disk-queue-plot",
             ],
         );
     }
@@ -668,6 +669,15 @@ fn disk_preview(language: taskmanager_core::language::Language, preview: &str) {
         assert!(label.text_str().ends_with(" ms"));
         assert_eq!(label.shown_text(), label.text_str());
     }
+    assert!(
+        h.label_text("settings-disk-queue")
+            .split_whitespace()
+            .last()
+            .unwrap()
+            .parse::<f32>()
+            .unwrap()
+            >= 0.
+    );
     if let Some(prefix) = std::env::var_os("TASKMANAGER_LATENCY_PREVIEW") {
         let mut fb = agg_gui::Framebuffer::new(800, 600);
         h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
@@ -684,6 +694,7 @@ fn disk_preview(language: taskmanager_core::language::Language, preview: &str) {
         [
             "settings-disk-read-latency-plot",
             "settings-disk-write-latency-plot",
+            "settings-disk-queue-plot",
         ],
     );
 }

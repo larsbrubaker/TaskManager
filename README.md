@@ -129,8 +129,8 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   Both disk and network charts expand to use extra window height.
   Mean response time covers completed reads and writes. Idle intervals leave
   gaps. The activity chart requires a separate busy-time measurement.
-  Linux uses whole-device sysfs counters and Windows uses PDH PhysicalDisk
-  for throughput, IOPS, response time and active time. If discovery fails,
+  Linux (sysfs) and Windows (PDH) show average queue depth across each interval
+  alongside the in-flight count at the sampling instant. If discovery fails,
   Performance falls back to mounted volumes. Summary and Performance meters
   share the activity scale when available and otherwise show transfer rates.
   Disk Space continues to scan mounted volumes and folders.
@@ -521,7 +521,7 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   Scrolling manually interrupts a jump. In Graphs, switch the
   live preview between CPU activity, GPU activity and memory, NPU active time,
   RAM, disk activity, network traffic, Energy and Thermals. Under Disk,
-  switch from throughput to timing, latency or average request size.
+  switch from throughput to timing, latency and queue depth, or average request size.
   Network also offers average packet size for adapters with packet counts.
   Hover over either chart to compare both directions at the same instant.
   Idle intervals leave a gap when no requests or packets were counted.

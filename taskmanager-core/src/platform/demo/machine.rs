@@ -280,6 +280,7 @@ impl DemoMachine {
         // mean equal to the response time used by the simulated queue.
         let write_share = (iops[1] / (iops[0] + iops[1])) as f32;
         let read_ms = load.disk_response_ms / (1. + write_share);
+        let queue = (iops[0] + iops[1]) * f64::from(load.disk_response_ms) / 1000.;
         s.disks.push(DiskSample {
             latency_ms: Some([read_ms, 2. * read_ms].map(|ms| reading(rates, ms))),
             id: DISK_ID.to_string(),
@@ -288,9 +289,8 @@ impl DemoMachine {
             active_pct: reading(rates, load.disk_active_pct),
             response_ms: reading(rates, load.disk_response_ms),
             // Approximate concurrent requests in the simulated workload.
-            in_flight: Some(
-                ((iops[0] + iops[1]) * f64::from(load.disk_response_ms) / 1000.).round() as u64,
-            ),
+            in_flight: Some(queue.round() as u64),
+            avg_queue: rates.then_some(queue as f32),
             iops: Some(iops.map(|rate| reading(rates, rate))),
             operations: Some(self.disk_operations.map(|n| Reading::Value(n as u64))),
             // The simulated drive completes its requests without faults.

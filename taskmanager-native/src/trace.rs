@@ -242,6 +242,7 @@ mod tests {
             .push(taskmanager_core::telemetry::DiskSample {
                 id: "disk0".into(),
                 in_flight: Some(11),
+                avg_queue: Some(2.625),
                 latency_ms: Some([Reading::Unavailable, Reading::Value(1.25)]),
                 errors: Some([Reading::Value(0), Reading::Unavailable]),
                 retries: Some([Reading::Value(u64::MAX), Reading::Value(12)]),

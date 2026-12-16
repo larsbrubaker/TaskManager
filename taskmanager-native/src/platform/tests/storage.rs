@@ -245,6 +245,7 @@ fn physical_disk_raw_counts_match_windows_rate_activity() {
         let old = first.disk(&drive.id).expect("initial disk sample");
         let disk = second.disk(&drive.id).expect("second disk sample");
         assert!(old.in_flight.is_some() && disk.in_flight.is_some());
+        assert!(disk.avg_queue.is_some_and(|n| n.is_finite() && n >= 0.));
         let before = old.operations.expect("initial physical request counts");
         let after = disk.operations.expect("second physical request counts");
         let rates = disk.iops.expect("physical disk rates");

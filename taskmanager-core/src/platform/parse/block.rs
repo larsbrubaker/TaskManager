@@ -11,6 +11,7 @@ pub struct BlockStats {
     wait_ms: [u64; 2],
     in_flight: u64,
     busy_ms: u64,
+    weighted_ms: u64,
 }
 
 /// Both sysfs size and the kernel's sector counters use 512-byte units
@@ -36,6 +37,7 @@ impl BlockStats {
             wait_ms: [values[3], values[7]],
             in_flight: values[8],
             busy_ms: values[9],
+            weighted_ms: values[10],
         })
     }
 
@@ -79,6 +81,12 @@ impl BlockStats {
         let rate = |now: u64, before| {
             Reading::from(now.checked_sub(before).map(|delta| delta as f64 / seconds))
         };
+        // Field 11 accumulates one millisecond per outstanding request per ms.
+        // Overlap can legitimately produce an average above one.
+        disk.avg_queue = self
+            .weighted_ms
+            .checked_sub(old.weighted_ms)
+            .map(|ms| (ms as f64 / (1000. * seconds)) as f32);
         disk.read_bps = rate(self.bytes[0], old.bytes[0]);
         disk.write_bps = rate(self.bytes[1], old.bytes[1]);
         disk.iops = Some(std::array::from_fn(|i| {
@@ -101,6 +109,25 @@ impl BlockStats {
 mod tests {
     use super::*;
     const FIRST: &str = "10 0 100 22 5 0 200 10 7 90 350";
+    #[test]
+    fn average_queue_counts_overlapping_requests_even_when_idle_at_sample_time() {
+        let old = BlockStats::parse(FIRST).unwrap();
+        let sample = |weighted, elapsed| {
+            let now =
+                BlockStats::parse(&format!("15 0 210 70 6 0 300 45 0 160 {weighted}")).unwrap();
+            let disk = now.sample(
+                "sda".into(),
+                Some(old),
+                Some(Duration::from_millis(elapsed)),
+            );
+            assert_eq!(disk.in_flight, Some(0));
+            disk.avg_queue
+        };
+        assert_eq!(sample(975, 500), Some(1.25));
+        assert_eq!(sample(350, 500), Some(0.));
+        assert_eq!(sample(349, 500), None);
+        assert_eq!(sample(975, 0), None);
+    }
     #[test]
     fn directional_latency_preserves_zero_and_skips_idle_or_reset_directions() {
         let old = BlockStats::parse(FIRST).unwrap();

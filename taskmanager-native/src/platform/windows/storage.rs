@@ -21,7 +21,7 @@ use windows_sys::Win32::{
     System::{Ioctl::*, IO::DeviceIoControl},
 };
 
-const PATHS: [&str; 9] = [
+const PATHS: [&str; 10] = [
     r"\PhysicalDisk(*)\Disk Read Bytes/sec",
     r"\PhysicalDisk(*)\Disk Write Bytes/sec",
     r"\PhysicalDisk(*)\Disk Reads/sec",
@@ -30,19 +30,20 @@ const PATHS: [&str; 9] = [
     r"\PhysicalDisk(*)\Avg. Disk sec/Transfer",
     r"\PhysicalDisk(*)\Avg. Disk sec/Read",
     r"\PhysicalDisk(*)\Avg. Disk sec/Write",
+    r"\PhysicalDisk(*)\Avg. Disk Queue Length",
     r"\PhysicalDisk(*)\Current Disk Queue Length",
 ];
 
 #[derive(Default)]
 pub(crate) struct Sampler {
-    query: Option<Query<9>>,
+    query: Option<Query<10>>,
     instances: Vec<(String, String)>,
 }
 
-fn totals(q: &Query<9>) -> Counters {
+fn totals(q: &Query<10>) -> Counters {
     Counters {
         // The raw queue length is instantaneous, even on the first collection.
-        in_flight: q.totals(8).into_iter().collect(),
+        in_flight: q.totals(9).into_iter().collect(),
         totals: std::array::from_fn(|i| q.totals(i).into_iter().collect()),
         ..Default::default()
     }

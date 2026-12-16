@@ -159,6 +159,8 @@ fn chart_captions_fit_with_live_values_and_return_to_pairs_on_resize() {
                         }
                         full_label(&h, "disk-in-flight-caption");
                         full_label(&h, "disk-in-flight");
+                        full_label(&h, "disk-queue-caption");
+                        full_label(&h, "disk-queue");
                         for id in [
                             "stat-Read",
                             "stat-Write",

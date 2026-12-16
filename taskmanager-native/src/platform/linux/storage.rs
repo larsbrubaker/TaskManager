@@ -320,7 +320,13 @@ fn linux_disk_reaches_performance() {
             .find(|row| row.get(2) == Some(&id.as_str()))
             .expect("diskstats row");
         let field = |n: usize| fields[n].parse::<u64>().unwrap();
-        [field(5) * 512, field(9) * 512, field(3), field(7)]
+        [
+            field(5) * 512,
+            field(9) * 512,
+            field(3),
+            field(7),
+            field(13),
+        ]
     };
     ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
     let state = AppState::new();
@@ -330,6 +336,8 @@ fn linux_disk_reaches_performance() {
     let mut previous = None;
     let mut last_busy = 0.;
     let mut last_pending = None;
+    let mut weighted_bounds = None;
+    let mut last_depth = None;
     let mut requests = [Reading::Unavailable; 2];
     let mut timed = 0;
     // Optional bounded test traffic for an otherwise idle disposable VM.
@@ -363,6 +371,16 @@ fn linux_disk_reaches_performance() {
         let sample = snapshot.disk(&id).unwrap();
         assert!(sample.in_flight.is_some());
         last_pending = sample.in_flight;
+        last_depth = sample.avg_queue;
+        if let Some((low, high)) = weighted_bounds.replace((before[4], after[4])) {
+            // Bracket the weighted milliseconds for both interval endpoints.
+            let ms = elapsed.unwrap().as_secs_f64() * 1000.;
+            let min = (before[4].saturating_sub(high) as f64 / ms) as f32;
+            let max = (after[4].saturating_sub(low) as f64 / ms) as f32;
+            assert!((min..=max).contains(&last_depth.unwrap()));
+        } else {
+            assert!(last_depth.is_none());
+        }
         requests = sample.operations.unwrap();
         for (i, total) in [sample.total_read, sample.total_written]
             .into_iter()
@@ -391,6 +409,16 @@ fn linux_disk_reaches_performance() {
     std::thread::sleep(Duration::from_millis(380));
     app.layout(Size::new(1100., 700.));
     app.paint(&mut GfxCtx::new(&mut fb));
+    let depth = find_widget_by_id(app.root(), "disk-queue")
+        .and_then(|w| w.as_any())
+        .and_then(|a| a.downcast_ref::<Label>())
+        .unwrap();
+    let average = last_depth.unwrap();
+    if average > 0. && average < 0.005 {
+        assert_eq!(depth.text_str(), "<0.01");
+    } else {
+        assert_eq!(depth.text_str(), format!("{average:.2}"));
+    }
     let pending = find_widget_by_id(app.root(), "disk-in-flight")
         .and_then(|w| w.as_any())
         .and_then(|a| a.downcast_ref::<Label>())

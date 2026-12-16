@@ -66,6 +66,8 @@ pub enum SeriesId {
     DiskWriteLatency(String),
     /// Requests outstanding at the sampling instant.
     DiskInFlight(String),
+    /// Time-weighted queue depth, including fractional requests.
+    DiskQueueDepth(String),
     /// Bytes per second.
     DiskRead(String),
     /// Bytes per second.
@@ -292,6 +294,9 @@ pub fn snapshot_series(s: &Snapshot) -> Vec<(SeriesId, Reading<f32>)> {
         if let Some([read, write]) = d.latency_ms {
             out.push((SeriesId::DiskReadLatency(d.id.clone()), read));
             out.push((SeriesId::DiskWriteLatency(d.id.clone()), write));
+        }
+        if let Some(n) = d.avg_queue.filter(|n| n.is_finite() && *n >= 0.) {
+            out.push((SeriesId::DiskQueueDepth(d.id.clone()), Reading::Value(n)));
         }
         if let Some(n) = d.in_flight {
             out.push((

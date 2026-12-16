@@ -33,6 +33,7 @@ fn disk_request_sizes_follow_the_selected_sample_and_leave_idle_directions_empty
             read_bps: Value(6144.),
             write_bps: Value(0.),
             iops,
+            avg_queue: (generation == 2).then_some(1.25),
             latency_ms: iops.map(|_| {
                 if generation == 2 {
                     [Value(0.25), Unavailable]
@@ -56,11 +57,13 @@ fn disk_request_sizes_follow_the_selected_sample_and_leave_idle_directions_empty
     assert!(!h.visible("stat-Read requests"));
     assert!(!h.visible("stat-Read errors"));
     assert!(!h.visible("disk-read-latency-plot"));
+    assert!(!h.visible("disk-queue-plot"));
     sample(2, Some([Value(1.5), Value(0.)]));
     h.frame();
     assert_eq!(h.label_text("stat-Avg read size"), "4.0 KB");
     assert_eq!(h.label_text("stat-Avg write size"), "Unavailable");
     assert_eq!(h.label_text("stat-Read errors"), "2");
+    assert_eq!(h.label_text("disk-queue"), "1.25");
     assert_eq!(h.label_text("disk-read-latency"), "0.25 ms");
     assert_eq!(h.label_text("disk-write-latency"), "Unavailable");
     assert_eq!(h.label_text("stat-Write errors"), "Unavailable");
@@ -84,6 +87,7 @@ fn disk_request_sizes_follow_the_selected_sample_and_leave_idle_directions_empty
     assert_eq!(h.label_text("transfer-size-second"), "0 B");
     h.click("status-stop");
     h.click("status-play");
+    assert_eq!(h.label_text("disk-queue"), "1.25");
     assert_eq!(h.label_text("disk-read-latency"), "0.25 ms");
     assert_eq!(h.label_text("disk-write-latency"), "Unavailable");
     assert_eq!(h.label_text("stat-Read requests"), "10 000");
@@ -93,6 +97,7 @@ fn disk_request_sizes_follow_the_selected_sample_and_leave_idle_directions_empty
     state.tick_recorder();
     h.frame();
     assert_eq!(h.label_text("stat-Read requests"), "15 000");
+    assert_eq!(h.label_text("disk-queue"), "Unavailable");
     assert_eq!(h.label_text("disk-read-latency"), "Unavailable");
     assert_eq!(h.label_text("disk-write-latency"), "1.50 ms");
     assert_eq!(h.label_text("stat-Read errors"), "3");
@@ -171,6 +176,7 @@ fn transfer_graphs_grow_together_and_restore_their_original_size_without_a_tick(
                 "disk-in-flight-plot",
                 "disk-read-latency-plot",
                 "disk-write-latency-plot",
+                "disk-queue-plot",
             ][..],
         ),
         (

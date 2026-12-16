@@ -42,6 +42,9 @@ pub(super) fn spanish(original: &str) -> &str {
         "Maximum transmission unit configured for this interface" => {
             "Unidad máxima de transmisión configurada para esta interfaz"
         }
+        "Avg queue" => "Cola media",
+        "Avg queue depth" => "Cola media",
+        "Latency and queue depth" => "Latencia y cola",
         "In flight" => "En curso",
         "Read latency" => "Latencia de lectura",
         "Write latency" => "Latencia de escritura",

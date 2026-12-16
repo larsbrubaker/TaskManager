@@ -393,7 +393,7 @@ fn panel(
             let charts = match &d.id {
                 SeriesId::DiskRead(id) => match transfer_view {
                     Some(disk::ViewKind::Latency) => {
-                        paired(data, f, prefs, Pair::Latency(id), cursor)
+                        performance::transfer::disk_latency(data, f, prefs, id, cursor)
                     }
                     Some(disk::ViewKind::Size) => {
                         paired(data, f, prefs, Pair::Requests(id), cursor)
@@ -429,7 +429,9 @@ fn panel(
             if detail {
                 plots = plots.with_name("settings-preview-graph");
             }
-            // Keep both units visible in a narrow three-chart GPU preview.
+            // Reserve both lines for GPU units. Abbreviate the three
+            // disk headings instead so the latency plots retain their height.
+            let queue = charts.iter().any(|p| p.name == "disk-queue-plot");
             let stack = charts
                 .iter()
                 .any(|p| matches!(p.name, "gpu-dedicated-plot" | "gpu-shared-plot"));
@@ -442,7 +444,20 @@ fn panel(
                 };
                 let title = if primary { &d.name } else { f.tr(plot.title) };
                 let caption = format!("{title}  {}", f.tr(&plot.reading));
-                let value = if stack { f.tr(&plot.reading) } else { &caption };
+                let short;
+                let value = if stack {
+                    f.tr(&plot.reading)
+                } else if queue {
+                    let key = match plot.name {
+                        "disk-read-latency-plot" => "Read",
+                        "disk-write-latency-plot" => "Write",
+                        _ => "Avg queue",
+                    };
+                    short = format!("{}  {}", f.tr(key), f.tr(&plot.reading));
+                    &short
+                } else {
+                    &caption
+                };
                 let heading = readout(f, prefs, value, reading_size)
                     .with_color(color(plot.channel))
                     .with_name(key)

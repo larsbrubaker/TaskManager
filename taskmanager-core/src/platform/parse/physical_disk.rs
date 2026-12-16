@@ -26,7 +26,7 @@ pub struct Counters {
     /// Raw bytes read/written followed by completed reads/writes, in PDH path order.
     pub totals: [BTreeMap<String, u64>; 4],
     pub in_flight: BTreeMap<String, u64>,
-    pub rates: [BTreeMap<String, f64>; 8],
+    pub rates: [BTreeMap<String, f64>; 9],
 }
 
 impl Counters {
@@ -61,6 +61,7 @@ impl Counters {
             total_written: self.totals[1].get(name).copied().into(),
             read_bps: rate(0).into(),
             write_bps: rate(1).into(),
+            avg_queue: rate(8).map(|v| v as f32).filter(|v| v.is_finite()),
             in_flight: self.in_flight.get(name).copied(),
             operations: Some([2, 3].map(|i| self.totals[i].get(name).copied().into())),
             iops: Some(ops.map(Reading::from)),
@@ -78,6 +79,21 @@ impl Counters {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn queue_average_is_fractional_and_instance_specific() {
+        let mut data = Counters::default();
+        let key = "0 C:";
+        let read = |data: &Counters| data.sample("id".into(), key).avg_queue.map(f64::from);
+        data.rates.last_mut().unwrap().insert("1 D:".into(), 99.);
+        assert_eq!(read(&data), None);
+        for n in [1.25, 0., -1., f64::NAN, f64::INFINITY, f64::MAX] {
+            data.rates.last_mut().unwrap().insert(key.into(), n);
+            assert_eq!(
+                read(&data),
+                (0.0..=f64::from(f32::MAX)).contains(&n).then_some(n)
+            );
+        }
+    }
     #[test]
     fn multiple_mounts_one_device_and_numeric_order() {
         let mut counters = Counters::default();

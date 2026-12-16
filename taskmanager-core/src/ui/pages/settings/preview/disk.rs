@@ -39,6 +39,7 @@ fn observed(data: &TelemetryState) -> impl Iterator<Item = &SeriesId> {
             SeriesId::DiskActive(_)
                 | SeriesId::DiskResponse(_)
                 | SeriesId::DiskInFlight(_)
+                | SeriesId::DiskQueueDepth(_)
                 | SeriesId::DiskReadErrors(_)
                 | SeriesId::DiskWriteErrors(_)
                 | SeriesId::DiskReadRetries(_)
@@ -73,7 +74,7 @@ impl Sources {
             }) {
                 entries.push((format!("timing:{}", d.id), d.name.clone()));
             }
-            if measured.iter().any(|key| matches!(key, SeriesId::DiskReadLatency(id) | SeriesId::DiskWriteLatency(id) if id == &d.id)) {
+            if measured.iter().any(|key| matches!(key, SeriesId::DiskReadLatency(id) | SeriesId::DiskWriteLatency(id) | SeriesId::DiskQueueDepth(id) if id == &d.id)) {
                 entries.push((format!("latency:{}", d.id), d.name.clone()));
             }
             if measured.iter().any(|key| matches!(key, SeriesId::DiskReadSize(id) | SeriesId::DiskWriteSize(id) if id == &d.id)) {
@@ -103,7 +104,14 @@ impl Sources {
         } else if view == "size" {
             f.tr("Average request size").to_owned()
         } else if view == "latency" {
-            f.tr("Read / write latency").to_owned()
+            let queue = self.measured.contains(&SeriesId::DiskQueueDepth(id.into()));
+            let latency = self.measured.iter().any(|key| matches!(key, SeriesId::DiskReadLatency(k) | SeriesId::DiskWriteLatency(k) if k == id));
+            f.tr(match (queue, latency) {
+                (true, true) => "Latency and queue depth",
+                (true, false) => "Avg queue depth",
+                _ => "Read / write latency",
+            })
+            .to_owned()
         } else if view == "timing" {
             let mut titles = Vec::new();
             if self.measured.contains(&SeriesId::DiskActive(id.into())) {

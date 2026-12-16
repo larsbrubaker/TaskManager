@@ -227,3 +227,51 @@ fn retry_only_disk_does_not_require_iops_or_offer_unmeasured_tabs() {
     h.frame();
     assert_eq!(h.label_text("stat-Read retries/s"), "0.0");
 }
+
+#[test]
+fn queue_only_drive_distinguishes_idle_light_traffic_and_missing_samples() {
+    let _time = clock::scoped_virtual(None);
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let state = AppState::new();
+    state.start_native(
+        MachineInfo {
+            disks: vec![DiskInfo {
+                id: "drive:1".into(),
+                name: "SSD".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+        .into(),
+    );
+    state.set_page(Page::Settings);
+    state.edit_settings(|s| s.motion = Motion::Off);
+    let mut h = Harness::with_state(state.clone());
+    for (generation, value, expected) in [
+        (1, Some(0.), "0.00"),
+        (2, Some(0.001), "<0.01"),
+        (3, None, "Unavailable"),
+    ] {
+        clock::advance(Duration::from_secs(1));
+        let mut s = Snapshot::new(clock::now());
+        s.generation = generation;
+        s.disks.push(DiskSample {
+            id: "drive:1".into(),
+            read_bps: Value(0.),
+            avg_queue: value,
+            ..Default::default()
+        });
+        state.ingest(s.into());
+        h.frame();
+        if generation == 1 {
+            h.click("jump-graphs");
+            h.click("preview-disk");
+            next(&mut h, 1);
+        }
+        assert_eq!(
+            h.label_text("settings-disk-queue"),
+            format!("Avg queue  {expected}")
+        );
+        assert!(!h.visible("settings-disk-read-latency-plot"));
+    }
+}

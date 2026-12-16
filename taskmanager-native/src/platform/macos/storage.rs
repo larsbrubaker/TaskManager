@@ -188,6 +188,7 @@ impl Drive {
             })),
             active_pct: Reading::Unsupported,
             in_flight: None,
+            avg_queue: None,
         }
     }
 }

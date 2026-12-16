@@ -315,6 +315,9 @@ pub struct DiskSample {
     /// Outstanding requests at sample time. A gauge, available before any rate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_flight: Option<u64>,
+    /// Time-weighted outstanding requests over the sample interval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avg_queue: Option<f32>,
     /// Completed operations per second [read, write] when the driver exposes counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub iops: Option<[Reading<f64>; 2]>,
@@ -560,6 +563,8 @@ mod tests {
         assert_eq!(disk.in_flight, None);
         assert_eq!(disk.latency_ms, None);
         disk.latency_ms = Some([Reading::Value(0.125), Reading::Unavailable]);
+        assert_eq!(disk.avg_queue, None);
+        disk.avg_queue = Some(1.25);
         disk.in_flight = Some(0);
         disk.operations = Some([Reading::Value((1 << 54) + 1), Reading::Unavailable]);
         disk.iops = Some([Reading::Value(0.), Reading::Unavailable]);
