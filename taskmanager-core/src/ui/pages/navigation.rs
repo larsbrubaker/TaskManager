@@ -452,24 +452,33 @@ pub(super) fn tabs(
     mode: Motion,
     id: &str,
 ) -> View {
+    live_tabs(row, move || (active, mode), slide, id)
+}
+
+/// Inventory filters stay mounted across selection changes so keyboard
+/// focus survives while the marker, text and results update together.
+pub(super) fn live_tabs(
+    row: FlexRow,
+    selection: impl Fn() -> (usize, Motion) + 'static,
+    slide: Rc<RefCell<TabSlide>>,
+    id: &str,
+) -> View {
     let marker = Container::new()
         .with_background(current_visuals().accent)
         .with_corner_radius(1.)
         .with_name(id);
     Box::new(Tabs {
         children: vec![Box::new(row.with_fit_width(true)), Box::new(marker)],
-        active,
+        selection: Box::new(selection),
         slide,
-        mode,
         bounds: Rect::default(),
     })
 }
 
 struct Tabs {
     children: Vec<View>,
-    active: usize,
+    selection: Box<dyn Fn() -> (usize, Motion)>,
     slide: Rc<RefCell<TabSlide>>,
-    mode: Motion,
     bounds: Rect,
 }
 impl Widget for Tabs {
@@ -500,11 +509,12 @@ impl Widget for Tabs {
         };
         let size = row.layout(available);
         row.set_bounds(Rect::new(0., 4., size.width, size.height));
-        if let Some(button) = row.children().get(self.active) {
+        let (active, mode) = (self.selection)();
+        if let Some(button) = row.children().get(active) {
             let [x, width] =
                 self.slide
                     .borrow_mut()
-                    .track(self.active, self.mode, size.width, button.bounds());
+                    .track(active, mode, size.width, button.bounds());
             let w = (width - 10.).max(0.);
             marker.layout(Size::new(w, 2.));
             marker.set_bounds(Rect::new(x + 5., 0., w, 2.));

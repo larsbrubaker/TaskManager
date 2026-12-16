@@ -78,7 +78,10 @@ pub fn visuals(dark: bool) -> Visuals {
 /// Keep the alternating rows visible under translucent usage bars. The
 /// continuation below short lists is decorative and never receives input.
 pub(crate) fn data_table() -> agg_gui::TableBuilder {
-    let v = agg_gui::current_visuals();
+    data_table_on(&agg_gui::current_visuals())
+}
+
+pub(crate) fn data_table_on(v: &Visuals) -> agg_gui::TableBuilder {
     let fills = if v.is_dark() {
         [
             v.window_fill.lerp(v.text_color, 0.055),

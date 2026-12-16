@@ -239,7 +239,7 @@ fn table(b: &Rc<Browser>, f: &Fonts) -> View {
     let (rows, click, sort, header, paint) =
         (b.clone(), b.clone(), b.clone(), b.clone(), b.clone());
     let lang = f.language;
-    let table = Table::builder()
+    let table = agg_gui::Table::builder()
         .columns(vec![
             TableColumn::exact(33.).clip(true),
             TableColumn::remainder().at_least(105.).clip(true),

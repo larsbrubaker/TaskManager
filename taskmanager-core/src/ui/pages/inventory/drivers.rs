@@ -370,8 +370,18 @@ pub(super) fn detail(b: &Rc<Browser>, f: &Fonts) -> View {
     let mut body = FlexColumn::new()
         .with_h_anchor(HAnchor::STRETCH)
         .with_gap(3.)
-        .add(Box::new(line(f, &r[0], 18.).with_name("driver-title")))
-        .add(Box::new(line(f, &r[3], 12.).with_color(muted())));
+        .add(split::identity(
+            f,
+            crate::fonts::fa::MICROCHIP,
+            if r[1] == "Loaded" {
+                ChannelPalette::for_look(true).color(Channel::Cpu)
+            } else {
+                muted()
+            },
+            "driver-icon",
+            line(f, &r[0], 17.).with_name("driver-title"),
+            line(f, &r[3], 12.).with_color(muted()),
+        ));
     let mut text = format!("{}\n{}", r[0], r[3]);
     let bytes = wired(info);
     for (k, v) in [

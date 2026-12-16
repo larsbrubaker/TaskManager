@@ -74,6 +74,18 @@ fn state(row: &[String; 4]) -> String {
     }
 }
 
+fn symbol(row: &[String; 4]) -> (char, Channel) {
+    if row[1] == "UNIX" {
+        (fa::PLUG, Channel::Memory)
+    } else if sockets::matches(row, 2) {
+        (fa::CIRCLE, Channel::Cpu)
+    } else if row[1] == "UDP" {
+        (fa::PAPER_PLANE, Channel::Thermals)
+    } else {
+        (fa::GLOBE, Channel::Network)
+    }
+}
+
 pub(super) fn paint(
     b: &Browser,
     d: &Listing,
@@ -97,15 +109,7 @@ pub(super) fn paint(
     };
     let mut r = cell.rect;
     let listening = sockets::matches(row, 2);
-    let (glyph, ch) = if row[1] == "UNIX" {
-        (fa::PLUG, Channel::Memory)
-    } else if listening {
-        (fa::CIRCLE, Channel::Cpu)
-    } else if row[1] == "UDP" {
-        (fa::PAPER_PLANE, Channel::Thermals)
-    } else {
-        (fa::GLOBE, Channel::Network)
-    };
+    let (glyph, ch) = symbol(row);
     let accent = if selected { fg } else { ink(ch) };
     match cell.col {
         0 | 1 => {
@@ -178,11 +182,16 @@ pub(super) fn detail(b: &Rc<Browser>, f: &Fonts) -> View {
     };
     let r = &d.report.rows[i];
     let (local, remote) = endpoints(r);
+    let (glyph, channel) = symbol(r);
     let mut body = FlexColumn::new()
         .with_gap(4.)
         .with_h_anchor(HAnchor::STRETCH)
-        .add(Box::new(line(f, owner(r).0, 18.).with_name("socket-title")))
-        .add(Box::new(
+        .add(split::identity(
+            f,
+            glyph,
+            ink(channel),
+            "socket-icon",
+            line(f, owner(r).0, 17.).with_name("socket-title"),
             line(f, &identity(&d.report, i), 13.).with_dim(true),
         ));
     let protocol = format!("{}  ·  {}", r[1], family(&d.report, i));
@@ -267,6 +276,39 @@ fn aggregate(store: &HistoryStore, rx: bool) -> History {
     history
 }
 
+fn traffic_graph(
+    rx: &History,
+    tx: &History,
+    prefs: crate::settings::Settings,
+    sampled_at: Option<crate::telemetry::state::SampleTime>,
+) -> TraceGraph {
+    // Both directions must start at the previously painted scale,
+    // including the frame a peak scrolls out of the history window.
+    let limit = |prior| {
+        let peak = [rx, tx]
+            .into_iter()
+            .flat_map(|h| {
+                if prior {
+                    h.previous_window(prefs.columns(), prefs.regions()).0
+                } else {
+                    prefs.visible(h)
+                }
+            })
+            .filter_map(Reading::into_value)
+            .fold(0f32, f32::max);
+        devices::transfer_ceiling(f64::from(peak))
+    };
+    let (old, new) = (limit(true), limit(false));
+    TraceGraph::new(Channel::Network)
+        .styled(prefs)
+        .sampled(sampled_at)
+        .with_scale(Channel::Network, Some(rx), old, new)
+        .with_scale(Channel::Thermals, Some(tx), old, new)
+        .with_name("traffic-plot")
+}
+
+pub(super) const HEIGHT: f64 = 88.;
+
 pub(super) fn traffic(b: &Rc<Browser>, f: &Fonts) -> View {
     let (key, state, fonts) = (b.state.clone(), b.state.clone(), f.clone());
     let live = Rebuilder::new(
@@ -277,50 +319,63 @@ pub(super) fn traffic(b: &Rc<Browser>, f: &Fonts) -> View {
             };
             let (rx, tx) = (aggregate(t.history(), true), aggregate(t.history(), false));
             let prefs = state.settings();
-            let peak = [&rx, &tx]
-                .into_iter()
-                .flat_map(|h| prefs.visible(h))
-                .filter_map(Reading::into_value)
-                .fold(1f32, f32::max);
-            let chart = TraceGraph::new(Channel::Network)
-                .styled(prefs)
-                .sampled(t.sampled_at)
-                .with_trace(Channel::Network, Some(&rx), f64::from(peak) * 1.08)
-                .with_trace(Channel::Thermals, Some(&tx), f64::from(peak) * 1.08);
+            let chart = traffic_graph(&rx, &tx, prefs, t.sampled_at);
             let rate = |h: &History| {
                 h.latest()
                     .and_then(Reading::into_value)
                     .map_or_else(|| "—".into(), |v| format_rate(v.into()))
             };
-            let tip = format!(
-                "{} {} · {} {}",
-                fonts.tr("Received"),
-                rate(&rx),
-                fonts.tr("Sent"),
-                rate(&tx)
-            );
-            let title = line(&fonts, fonts.tr("System traffic"), 13.)
-                .with_dim(true)
+            let (received, sent) = (rate(&rx), rate(&tx));
+            let title = line(&fonts, fonts.tr("System traffic"), 12.)
+                .with_color(crate::theme::caption_color(&current_visuals()))
                 .with_name("system-traffic")
-                .with_tooltip(tip);
-            let legend = row()
-                .with_gap(3.)
-                .add_flex(Box::new(title), 1.)
-                .add(Box::new(
-                    label(&fonts, fa::ARROW_DOWN.to_string(), 12.)
-                        .with_color(ink(Channel::Network))
-                        .with_tooltip(fonts.tr("Received")),
-                ))
-                .add(Box::new(
-                    label(&fonts, fa::ARROW_UP.to_string(), 12.)
-                        .with_color(ink(Channel::Thermals))
-                        .with_tooltip(fonts.tr("Sent")),
+                .with_tooltip(format!(
+                    "{} {received} · {} {sent}",
+                    fonts.tr("Received"),
+                    fonts.tr("Sent")
                 ));
-            card(
+            let mut legend = row().with_gap(3.);
+            for (value, name, channel, icon, id) in [
+                (
+                    received,
+                    "Received",
+                    Channel::Network,
+                    fa::ARROW_DOWN,
+                    "traffic-receive",
+                ),
+                (
+                    sent,
+                    "Sent",
+                    Channel::Thermals,
+                    fa::ARROW_UP,
+                    "traffic-send",
+                ),
+            ] {
+                let color = ink(channel);
+                let tip = format!("{} {value}", fonts.tr(name));
+                legend = legend
+                    .add(Box::new(
+                        label(&fonts, icon.to_string(), 11.)
+                            .with_color(color)
+                            .with_tooltip(&tip),
+                    ))
+                    .add_flex(
+                        Box::new(
+                            line(&fonts, &value.replace("/sec", "/s"), 11.)
+                                .with_color(color)
+                                .with_name(id)
+                                .with_tooltip(tip),
+                        ),
+                        1.,
+                    );
+            }
+            padded_card(
                 column()
-                    .with_gap(3.)
-                    .add(fixed(18., Box::new(legend)))
-                    .add_flex(Box::new(chart), 1.),
+                    .with_gap(2.)
+                    .add(Box::new(title))
+                    .add_flex(Box::new(chart), 1.)
+                    .add(fixed(16., Box::new(legend))),
+                7.,
             )
         },
     )
@@ -368,5 +423,37 @@ mod tests {
             aggregate(&store, false).iter().collect::<Vec<_>>(),
             [Unavailable, Value(0.), Unavailable]
         );
+    }
+
+    #[test]
+    fn traffic_peak_does_not_jump_when_a_burst_arrives_or_leaves() {
+        use agg_gui::{clock, Framebuffer, GfxCtx};
+        let _clock = clock::scoped_virtual(None);
+        let mut rx = History::new(200);
+        let mut tx = History::new(200);
+        let mut previous = Vec::new();
+        for i in 0..122 {
+            rx.push(Reading::Value(if i == 60 { 16384. } else { 1024. }));
+            tx.push(Reading::Value(512.));
+            if !matches!(i, 59 | 60 | 119 | 120) {
+                continue;
+            }
+            let mut chart = traffic_graph(&rx, &tx, Default::default(), Some(clock::now().into()));
+            chart.set_bounds(Rect::new(0., 0., 200., 40.));
+            let mut pixels = || {
+                let mut fb = Framebuffer::new(200, 40);
+                chart.paint(&mut GfxCtx::new(&mut fb));
+                fb.pixels_flipped()
+            };
+            if matches!(i, 60 | 120) {
+                assert!(pixels() == previous, "traffic plot jumped on sample {i}");
+            }
+            clock::advance(std::time::Duration::from_secs(1));
+            let settled = pixels();
+            if matches!(i, 60 | 120) {
+                assert!(settled != previous);
+            }
+            previous = settled;
+        }
     }
 }

@@ -1,3 +1,4 @@
+//! Socket filtering, live traffic and detail layout on the Connections page.
 mod common;
 use agg_gui::{clock, ui_thread, Size};
 use common::Harness;
@@ -79,4 +80,117 @@ fn recording_preserves_socket_metadata_and_filters_without_live_refresh() {
     assert_eq!(h.label_text("inventory-count"), "1 of 6 shown");
     assert_eq!(h.label_text("socket-title"), "Web Browser");
     assert!(h.label_text("socket-remote").ends_with(":443"));
+}
+
+#[test]
+fn traffic_readings_and_counts_fit_both_languages_and_survive_filtering() {
+    use taskmanager_core::{language::Language, settings::Motion};
+    let _time = clock::scoped_virtual(None);
+    let mut h = open();
+    for lang in [Language::English, Language::Spanish] {
+        h.state.edit_settings(|s| {
+            s.language = lang;
+            s.motion = Motion::Off;
+        });
+        for width in [800, 1100, 1280] {
+            h.size = Size::new(width as f64, 600.);
+            h.frame();
+            h.frame();
+            if let Some(prefix) = std::env::var_os("TASKMANAGER_CONNECTIONS_PREVIEW") {
+                let mut fb = agg_gui::Framebuffer::new(width, 600);
+                h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+                std::fs::write(
+                    format!("{}-{width}-{lang:?}.png", prefix.to_string_lossy()),
+                    agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), width, 600).unwrap(),
+                )
+                .unwrap();
+            }
+            for id in (0..4).map(|n| format!("inventory-caption-{n}")).chain(
+                [
+                    "inventory-count",
+                    "system-traffic",
+                    "traffic-receive",
+                    "traffic-send",
+                ]
+                .map(String::from),
+            ) {
+                assert_eq!(
+                    h.property(&id, "ellipsis_active"),
+                    "false",
+                    "{lang:?} {width} {id}"
+                );
+            }
+            let time = h.rect("connections-time");
+            assert!(time.x + time.width <= width as f64 - 13., "{time:?}");
+            assert!(h.label_text("connections-time").ends_with(" UTC"));
+            assert_eq!(h.property("connections-time", "ellipsis_active"), "false");
+            assert!(h.rect("traffic-plot").height >= 27.);
+            assert!(
+                h.rect("connections-filter-5").x + h.rect("connections-filter-5").width
+                    <= width as f64
+            );
+        }
+    }
+    let rates = |h: &Harness| ["traffic-receive", "traffic-send"].map(|name| h.label_text(name));
+    assert_eq!(rates(&h), ["—", "—"]);
+    h.size = Size::new(800., 600.);
+    h.frame();
+    let plot = h.rect("traffic-plot");
+    h.mark("socket-title");
+    clock::advance(Duration::from_secs(1));
+    h.state.tick_demo();
+    h.frame();
+    let current = rates(&h);
+    for id in ["traffic-receive", "traffic-send"] {
+        assert_eq!(h.property(id, "ellipsis_active"), "false");
+    }
+    assert!(current.iter().all(|s| s.ends_with("/s")));
+    assert!(h.is_marked("socket-title"));
+    h.click("connections-filter-5");
+    assert_eq!(rates(&h), current);
+    assert_eq!(h.rect("traffic-plot"), plot);
+    assert_eq!(h.label_text("socket-title"), "Media Server");
+    assert_eq!(
+        h.label_text("socket-icon"),
+        taskmanager_core::fonts::fa::PLUG.to_string()
+    );
+}
+
+#[test]
+fn snapshot_filters_slide_from_the_visible_position_without_remounting_buttons() {
+    use taskmanager_core::settings::Motion;
+    let _time = clock::scoped_virtual(None);
+    for (page, prefix, last) in [
+        (Page::Connections, "connections", 5),
+        (Page::Drivers, "drivers", 4),
+    ] {
+        let mut h = open();
+        h.state.set_page(page);
+        h.state.edit_settings(|s| s.motion = Motion::Fps60);
+        h.frame();
+        let button = |i| format!("{prefix}-filter-{i}");
+        let marker = "inventory-filter-marker";
+        let first = h.rect(marker);
+        h.mark(&button(0));
+        h.click_before_frame(&button(last));
+        clock::advance(Duration::from_millis(60));
+        h.frame();
+        let mid = h.rect(marker);
+        assert!(mid.x > first.x && mid.x < h.rect(&button(last)).x);
+        h.click(&button(0));
+        assert_eq!(mid, h.rect(marker));
+        assert!(h.is_marked(&button(0)));
+        clock::advance(Duration::from_millis(40));
+        h.frame();
+        let back = h.rect(marker);
+        assert!(back.x < mid.x && back.x > first.x);
+        h.state.set_theme(ThemeChoice::Light);
+        h.frame();
+        assert_eq!(h.rect(marker), back);
+        h.state.edit_settings(|s| s.motion = Motion::Off);
+        h.frame();
+        assert_eq!(h.rect(marker), first);
+        h.click(&button(last));
+        assert!((h.rect(marker).x - h.rect(&button(last)).x - 5.).abs() < 0.01);
+    }
 }

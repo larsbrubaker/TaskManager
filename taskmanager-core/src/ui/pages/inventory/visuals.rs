@@ -73,21 +73,30 @@ pub(super) fn overview(b: &Rc<Browser>, f: &Fonts) -> View {
         } else {
             crate::theme::caption_color(&current_visuals())
         };
-        // In the Startup strip the caption needs the entire top
-        // line. Keep the count and animated share together underneath.
-        let stacked = req == Startup;
+        // Five-card strips need the entire top line for localized captions.
+        let stacked = matches!(req, Startup | Connections | Drivers);
         let title = |text: &str| -> View {
             Box::new(
-                label(f, text, if stacked { 12. } else { 13. })
-                    .with_name(format!("inventory-caption-{slot}"))
-                    .with_color(caption_color)
-                    .with_h_anchor(HAnchor::STRETCH)
-                    .with_ellipsis_if_clipped(true)
-                    .with_tooltip(match id {
-                        "socket-public" => f.tr("Sockets with a public remote address"),
-                        "socket-owners" => f.tr("Distinct process IDs reported by the system"),
-                        _ => caption,
-                    }),
+                label(
+                    f,
+                    text,
+                    if req == Connections {
+                        11.5
+                    } else if stacked {
+                        12.
+                    } else {
+                        13.
+                    },
+                )
+                .with_name(format!("inventory-caption-{slot}"))
+                .with_color(caption_color)
+                .with_h_anchor(HAnchor::STRETCH)
+                .with_ellipsis_if_clipped(true)
+                .with_tooltip(match id {
+                    "socket-public" => f.tr("Sockets with a public remote address"),
+                    "socket-owners" => f.tr("Distinct process IDs reported by the system"),
+                    _ => caption,
+                }),
             )
         };
         let heading = match (windows_startup, name) {
@@ -133,18 +142,29 @@ pub(super) fn overview(b: &Rc<Browser>, f: &Fonts) -> View {
             detail = format!("{text} · {}", f.tr(reason));
             &detail
         };
-        let number = label(f, text, size)
-            .with_name(id)
-            .with_color(accent)
-            .with_h_anchor(HAnchor::STRETCH)
-            .with_ellipsis_if_clipped(true)
-            .with_tooltip(hint);
-        // Share two aligned rows across all Startup sources. The localized
+        let value = |s: &str| -> View {
+            Box::new(
+                label(f, s, size)
+                    .with_name(id)
+                    .with_color(accent)
+                    .with_h_anchor(HAnchor::STRETCH)
+                    .with_ellipsis_if_clipped(true)
+                    .with_tooltip(hint),
+            )
+        };
+        let number = if slot == 0 && matches!(req, Connections | Drivers) {
+            ranking::caption(
+                value(text),
+                value(&format!("{} / {total}", d.visible.len())),
+            )
+        } else {
+            value(text)
+        };
+        // Share two aligned rows across compact summary cards. The localized
         // total needs the full lower row, so its ring sits by the title.
         let full_row = |child: View| -> View {
             Box::new(row().with_v_anchor(VAnchor::STRETCH).add_flex(child, 1.))
         };
-        let number: View = Box::new(number);
         let (top, main, bottom) = if !stacked {
             let both: View = Box::new(column().with_gap(4.).add(heading).add(number));
             (None, both, None)
@@ -244,12 +264,14 @@ pub(super) fn overview(b: &Rc<Browser>, f: &Fonts) -> View {
                         click.update(|d| d.filter = if d.filter == slot { 0 } else { slot })
                     }),
             )
+        } else if req == Connections {
+            padded_card(body, 7.)
         } else {
             card(body)
         }
     };
     let mut strip = row().with_v_anchor(VAnchor::STRETCH);
-    if windows_startup {
+    if windows_startup || req == Connections {
         strip = strip.with_gap(6.);
     }
     let data = &d.report.rows;
@@ -269,7 +291,7 @@ pub(super) fn overview(b: &Rc<Browser>, f: &Fonts) -> View {
                 "inventory-count",
                 Channel::Network,
                 Some(d.visible.len()),
-                1.35,
+                1.62,
             ),
             (
                 "Listening",
@@ -277,7 +299,7 @@ pub(super) fn overview(b: &Rc<Browser>, f: &Fonts) -> View {
                 "socket-listening",
                 Channel::Cpu,
                 Some(listening),
-                1.,
+                1.22,
             ),
             (
                 "Public",
@@ -297,7 +319,7 @@ pub(super) fn overview(b: &Rc<Browser>, f: &Fonts) -> View {
                 "socket-owners",
                 Channel::Memory,
                 None,
-                0.84,
+                1.09,
             ),
         ]
         .into_iter()
@@ -306,8 +328,8 @@ pub(super) fn overview(b: &Rc<Browser>, f: &Fonts) -> View {
             strip = strip.add_flex(metric(slot, name, &text, id, ch, n), weight);
         }
         return fixed(
-            76.,
-            Box::new(strip.add_flex(connections::traffic(b, f), 1.38)),
+            connections::HEIGHT,
+            Box::new(strip.add_flex(connections::traffic(b, f), 2.44)),
         );
     }
     if req == Drivers {
@@ -351,7 +373,7 @@ pub(super) fn overview(b: &Rc<Browser>, f: &Fonts) -> View {
         {
             strip = strip.add_flex(
                 metric(slot, name, &value, id, ch, n),
-                if slot == 0 { 1.23 } else { 1. },
+                if slot == 0 { 1.36 } else { 1. },
             );
         }
         return fixed(76., Box::new(strip));

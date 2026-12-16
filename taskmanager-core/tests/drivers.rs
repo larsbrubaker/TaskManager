@@ -1,3 +1,4 @@
+//! Driver inventory, selection and detail rendering.
 mod common;
 use agg_gui::{clock, ui_thread, Size};
 use common::Harness;
@@ -95,11 +96,14 @@ fn live_reveal_is_bound_to_row_and_unavailable_in_replay() {
         fn request_inventory(&self, _: Request, reply: Reply) {
             reply
                 .send(Ok(Report {
-                    rows: vec![["Example", "Loaded", "1", "org.example"].map(String::from)],
-                    drivers: vec![DriverInfo {
-                        path: Some("/fixture/Example.kext".into()),
-                        ..Default::default()
-                    }],
+                    rows: vec![["Example", "Loaded", "1", "org.example"].map(String::from); 10000],
+                    drivers: vec![
+                        DriverInfo {
+                            path: Some("/fixture/Example.kext".into()),
+                            ..Default::default()
+                        };
+                        10000
+                    ],
                     ..Default::default()
                 }))
                 .unwrap();
@@ -140,6 +144,12 @@ fn live_reveal_is_bound_to_row_and_unavailable_in_replay() {
     h.frame();
     h.click("status-stop");
     assert_eq!(h.label_text("driver-title"), "Example");
+    h.state
+        .edit_settings(|s| s.language = taskmanager_core::language::Language::Spanish);
+    h.size = Size::new(800., 600.);
+    h.frame();
+    assert_eq!(h.property("inventory-count", "ellipsis_active"), "false");
+    assert_eq!(h.label_text("inventory-count"), "10000 / 10000");
     assert!(!h.visible("driver-reveal"));
     assert!(!h.visible("inventory-refresh"));
     assert!(h.visible("driver-copy"));
@@ -299,4 +309,31 @@ fn linked_rows_expand_and_reverse_from_the_last_frame() {
     let end = h.rect("driver-share").y;
     assert!(end < mid && mid < start);
     assert!(h.visible("driver-link-3"));
+}
+
+#[test]
+fn compact_driver_breakdown_keeps_all_labels_and_counts_visible() {
+    use taskmanager_core::language::Language;
+    let _time = clock::scoped_virtual(None);
+    let mut h = drivers();
+    h.size = Size::new(800., 600.);
+    for lang in [Language::English, Language::Spanish] {
+        h.state.edit_settings(|s| s.language = lang);
+        h.frame();
+        h.frame();
+        for id in (0..4).map(|n| format!("inventory-caption-{n}")).chain(
+            [
+                "inventory-count",
+                "drivers-loaded",
+                "drivers-third",
+                "drivers-wired",
+                "driver-time",
+            ]
+            .map(String::from),
+        ) {
+            assert_eq!(h.property(&id, "ellipsis_active"), "false", "{lang:?} {id}");
+        }
+        assert!(h.rect("driver-time").x + h.rect("driver-time").width <= 787.);
+        assert!(h.visible("driver-icon"));
+    }
 }

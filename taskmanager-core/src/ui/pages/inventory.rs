@@ -18,7 +18,7 @@ use crate::{
     platform::inventory::{Report, Request, StartupSource},
     Page,
 };
-use agg_gui::{Button, EventResult, Rebuilder, Table, TableColumn, TableRows};
+use agg_gui::{Button, EventResult, Rebuilder, TableColumn, TableRows};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -217,6 +217,7 @@ struct Browser {
     apps: apps::Control,
     drivers: drivers::Control,
     selection: split::Selection,
+    filter_slide: Rc<RefCell<navigation::TabSlide>>,
     reveal: split::FilterReveal,
     highlights: [RefCell<Option<crate::ui::instruments::transition::Transition>>;
         StartupSource::ALL.len() + 1],
@@ -466,6 +467,7 @@ fn listing(state: &AppState, request: Request) -> Rc<Browser> {
         apps: Default::default(),
         drivers: Default::default(),
         selection: Default::default(),
+        filter_slide: Default::default(),
         reveal: Default::default(),
         highlights: Default::default(),
         rings: Default::default(),
@@ -591,17 +593,13 @@ fn table(b: Rc<Browser>, fonts: &Fonts) -> View {
     let split_view = matches!(b.request.get(), Request::Drivers | Request::Connections);
     let host = b.clone();
     let drivers_page = b.request.get() == Request::Drivers;
-    let builder = if split_view {
-        Table::builder().striped(drivers_page)
+    let palette = if drivers_page {
+        crate::theme::visuals(true)
     } else {
-        crate::theme::data_table()
+        current_visuals()
     };
-    let table = builder
-        .fade_color(if drivers_page {
-            crate::theme::visuals(true).window_fill
-        } else {
-            current_visuals().window_fill
-        })
+    let table = crate::theme::data_table_on(&palette)
+        .fade_color(palette.window_fill)
         .columns(if b.request.get() == Request::Connections {
             connections::columns()
         } else if b.request.get() == Request::Drivers {

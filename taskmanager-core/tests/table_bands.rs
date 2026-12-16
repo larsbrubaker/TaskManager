@@ -27,6 +27,8 @@ fn short_tables_continue_the_pattern_to_the_bottom() {
         Page::Services,
         Page::Processes,
         Page::Users,
+        Page::Connections,
+        Page::Drivers,
     ] {
         h.state.set_page(page);
         for theme in [ThemeChoice::Light, ThemeChoice::Dark] {
@@ -48,6 +50,8 @@ fn short_tables_continue_the_pattern_to_the_bottom() {
                 }
                 let (header, pitch) = if matches!(page, Page::StartupApps | Page::Services) {
                     (35, 31)
+                } else if matches!(page, Page::Connections | Page::Drivers) {
+                    (35, 49)
                 } else {
                     (33, 26)
                 };

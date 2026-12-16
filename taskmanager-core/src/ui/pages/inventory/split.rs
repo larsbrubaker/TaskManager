@@ -286,6 +286,54 @@ pub(super) fn header(
     );
 }
 
+/// Repeat the row symbol beside the selected identity. Both lines
+/// keep their own tooltip when a long process name or bundle ID clips.
+pub(super) fn identity(
+    f: &Fonts,
+    icon: char,
+    color: Color,
+    id: &str,
+    title: Label,
+    sub: Label,
+) -> View {
+    let glyph = label(f, icon.to_string(), 20.)
+        .with_color(color)
+        .with_name(id)
+        .with_align(agg_gui::LabelAlign::Center)
+        .with_h_anchor(HAnchor::STRETCH)
+        .with_v_anchor(VAnchor::CENTER);
+    let badge = Container::new()
+        .with_corner_radius(8.)
+        .with_background(color.with_alpha(0.12))
+        .with_h_anchor(HAnchor::STRETCH)
+        .with_v_anchor(VAnchor::STRETCH)
+        .add(Box::new(
+            row()
+                .with_v_anchor(VAnchor::STRETCH)
+                .add_flex(Box::new(glyph), 1.),
+        ));
+    let tile = SizedBox::new()
+        .with_width(34.)
+        .with_height(34.)
+        .with_v_anchor(VAnchor::CENTER)
+        .with_child(Box::new(badge));
+    let lines = column()
+        .with_gap(2.)
+        .with_v_anchor(VAnchor::CENTER)
+        .add(Box::new(title))
+        .add(Box::new(sub));
+    fixed(
+        46.,
+        Box::new(
+            row()
+                .with_gap(7.)
+                .with_v_anchor(VAnchor::STRETCH)
+                .add(Box::new(tile))
+                .add_flex(Box::new(lines), 1.),
+        ),
+    )
+}
+
 pub(super) fn build(b: Rc<Browser>, f: &Fonts, toolbar: View, stats: View) -> View {
     let sockets = b.request.get() == Request::Connections;
     let filters: &[&str] = if sockets {
@@ -294,14 +342,14 @@ pub(super) fn build(b: Rc<Browser>, f: &Fonts, toolbar: View, stats: View) -> Vi
         &drivers::FILTERS
     };
     let prefix = if sockets { "connections" } else { "drivers" };
-    let mut buttons = row().with_gap(3.);
+    let mut buttons = agg_gui::FlexRow::new().with_gap(3.);
     for (i, name) in filters.iter().enumerate() {
-        let (active, click, available) = (b.clone(), b.clone(), b.clone());
+        let (click, available) = (b.clone(), b.clone());
         buttons = buttons.add(Box::new(
             Button::new(f.tr(name), f.ui.clone())
                 .with_font_size(13.)
-                .with_subtle()
-                .with_outlined()
+                .with_ghost()
+                .with_compact()
                 .with_enabled_fn(move || {
                     let d = available.data.borrow();
                     sockets
@@ -312,45 +360,52 @@ pub(super) fn build(b: Rc<Browser>, f: &Fonts, toolbar: View, stats: View) -> Vi
                             _ => true,
                         }
                 })
-                .with_active_fn(move || active.data.borrow().filter == i)
+                .with_active_fn(|| false)
                 .with_name(format!("{prefix}-filter-{i}"))
-                .on_click(move || click.update(|d| d.filter = i)),
+                .on_click(move || {
+                    if click.category.get() != i {
+                        click.filter_slide.borrow_mut().changed();
+                        click.update(|d| d.filter = i);
+                    }
+                }),
         ));
     }
+    let active = b.clone();
+    let tabs = navigation::live_tabs(
+        buttons,
+        move || (active.category.get(), active.state.settings().motion),
+        b.filter_slide.clone(),
+        "inventory-filter-marker",
+    );
     let (key, time, fonts) = (b.clone(), b.clone(), f.clone());
     let stamp = Rebuilder::new(
         move || key.version.get(),
         move || {
-            let text = time
-                .data
-                .borrow()
-                .report
-                .updated_utc
-                .map_or_else(String::new, |s| {
-                    format!(
-                        "{} {:02}:{:02}:{:02} UTC",
-                        fonts.tr("Updated"),
-                        s / 3600 % 24,
-                        s / 60 % 60,
-                        s % 60
-                    )
-                });
-            Box::new(
-                row()
-                    .add_flex(Box::new(agg_gui::Spacer::new()), 1.)
-                    .add(Box::new(
-                        label(&fonts, &text, 12.)
-                            .with_dim(true)
-                            .with_name(if sockets {
-                                "connections-time"
-                            } else {
-                                "driver-time"
-                            }),
-                    )),
-            )
+            let Some(s) = time.data.borrow().report.updated_utc else {
+                return Box::new(agg_gui::Spacer::new());
+            };
+            let short = format!("{:02}:{:02}:{:02} UTC", s / 3600 % 24, s / 60 % 60, s % 60);
+            let full = format!("{} {short}", fonts.tr("Updated"));
+            let stamp = |text: &str| -> View {
+                Box::new(
+                    label(&fonts, text, 12.)
+                        .with_color(crate::theme::caption_color(&current_visuals()))
+                        .with_name(if sockets {
+                            "connections-time"
+                        } else {
+                            "driver-time"
+                        })
+                        .with_h_anchor(HAnchor::STRETCH)
+                        .with_align(agg_gui::LabelAlign::Right)
+                        .with_ellipsis_if_clipped(true)
+                        .with_tooltip(&full),
+                )
+            };
+            ranking::caption_with_reserve(stamp(&full), stamp(&short), 1.)
         },
     )
-    .with_h_anchor(HAnchor::STRETCH);
+    .with_h_anchor(HAnchor::STRETCH)
+    .with_v_anchor(VAnchor::CENTER);
     let (key, info, fonts) = (b.clone(), b.clone(), f.clone());
     let details = Rebuilder::new(
         move || key.version.get(),
@@ -377,8 +432,14 @@ pub(super) fn build(b: Rc<Browser>, f: &Fonts, toolbar: View, stats: View) -> Vi
         column()
             .with_padding(14.)
             .add(fixed(36., toolbar))
-            .add(fixed(76., stats))
-            .add(fixed(27., Box::new(buttons.add_flex(Box::new(stamp), 1.))))
+            .add(fixed(
+                if sockets { connections::HEIGHT } else { 76. },
+                stats,
+            ))
+            .add(fixed(
+                28.,
+                Box::new(row().add(tabs).add_flex(Box::new(stamp), 1.)),
+            ))
             .add_flex(Box::new(split), 1.),
     )
 }

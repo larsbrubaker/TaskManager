@@ -160,13 +160,17 @@ fn focus_card(
 }
 
 fn card(body: FlexColumn) -> View {
+    padded_card(body, 10.)
+}
+
+fn padded_card(body: FlexColumn, padding: f64) -> View {
     let v = current_visuals();
     Box::new(
         Container::new()
             .with_background(v.window_fill)
             .with_border(v.separator, 1.0)
             .with_corner_radius(10.0)
-            .with_padding(10.0)
+            .with_padding(padding)
             .with_h_anchor(HAnchor::STRETCH)
             .with_v_anchor(VAnchor::STRETCH)
             .add(Box::new(body)),

@@ -639,6 +639,14 @@ pub fn devices(data: &TelemetryState, s: &Snapshot, style: Settings) -> Vec<Devi
     list
 }
 
+// Round up in quarter steps within each power of two so nearby
+// peaks share a stable scale on device and system traffic charts.
+pub(super) fn transfer_ceiling(peak: f64) -> f64 {
+    let target = (peak * 1.05).max(1024.);
+    let step = 2_f64.powi(target.log2().floor() as i32 - 2);
+    (target / step).ceil() * step
+}
+
 fn transfer(
     data: &TelemetryState,
     d: &mut Device,
@@ -648,13 +656,7 @@ fn transfer(
     (left, right): (&'static str, &'static str),
     style: Settings,
 ) {
-    // Leave space for the tip and round up in quarter steps within each
-    // power of two. Nearby peaks then share a stable, readable byte scale.
-    let ceiling = |prior| {
-        let target = (peak(data, &[&d.id, &second], 0., style, prior) * 1.05).max(1024.);
-        let step = 2_f64.powi(target.log2().floor() as i32 - 2);
-        (target / step).ceil() * step
-    };
+    let ceiling = |prior| transfer_ceiling(peak(data, &[&d.id, &second], 0., style, prior));
     let limit = ceiling(false);
     d.prior_ceiling = Some(ceiling(true));
     d.scaled(a.and_then(|a| b.map(|b| a.max(b))), limit, format_rate);
