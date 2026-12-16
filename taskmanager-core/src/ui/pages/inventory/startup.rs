@@ -1,4 +1,5 @@
 //! Startup changes use the selected definition, never a filtered row number.
+mod command;
 use super::*;
 use crate::platform::inventory::StartupChange;
 use agg_gui::{CellInfo, DrawCtx};
@@ -606,35 +607,38 @@ pub(super) fn paint_file(
     }
     let name = name(&d.report, i);
     let command = &d.report.rows[i][2];
-    let text = if matches!(
-        source(&d.report, i),
-        Some(StartupSource::LogonTask | StartupSource::PackagedApp)
-    ) || definition_file(&d.report, i)
-    {
-        if cell.col == 1 {
-            name
-        } else {
-            command.as_str()
-        }
-    } else if source(&d.report, i) != Some(StartupSource::Folder) {
-        return false;
-    } else if cell.col == 1 {
-        if let Some(path) = matched_file(&d.report, i) {
-            path.rsplit('\\').next().unwrap_or(name)
-        } else if direct_path(name, command).is_some() {
-            name
-        } else {
-            return false;
-        }
-    } else if let Some(path) = direct_path(name, command) {
-        path
+    let source = source(&d.report, i);
+    let value = if cell.col == 1 {
+        name
     } else {
-        return false;
+        command.as_str()
+    };
+    let (text, resolved) = match (cell.col, source) {
+        (1, Some(StartupSource::Folder)) => {
+            if let Some(path) = matched_file(&d.report, i) {
+                (path.rsplit('\\').next().unwrap_or(name), false)
+            } else if direct_path(name, command).is_some() {
+                (name, false)
+            } else {
+                return false;
+            }
+        }
+        (3, Some(StartupSource::Folder | StartupSource::Registry)) => {
+            match direct_path(name, command) {
+                Some(path) => (path, false),
+                None => (command.as_str(), true),
+            }
+        }
+        (_, Some(StartupSource::LogonTask | StartupSource::PackagedApp)) => (value, false),
+        _ if definition_file(&d.report, i) => (value, false),
+        _ => return false,
     };
     ctx.set_font_size(13.);
     let width = cell.rect.width - 18.;
     let measure = |s: &str| ctx.measure_text(s).map_or(0., |m| m.width);
-    let shown = if cell.col == 1 && source(&d.report, i) == Some(StartupSource::PackagedApp) {
+    let shown = if resolved {
+        command::label(text, width, measure)
+    } else if cell.col == 1 && source == Some(StartupSource::PackagedApp) {
         package_label(text, width, measure)
     } else {
         compact(text, width, measure)

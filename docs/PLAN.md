@@ -605,7 +605,7 @@ text or ordered JSON pairs. Reload and appearance changes preserve the category 
 
 ### 5.5 Startup apps — `app/05-startup-apps.png`
 Filter field and count cards with a separate line for status labels. Table with state switches, name, source and command. Rounded rows continue through unused space on Startup apps, Services, Users and Processes without adding click targets or scroll range.
-The bottom details area prompts for a selection when none is active.
+In narrow Windows folder and Registry rows, elide a recognizable program path before its filename. Mark omitted arguments and keep the complete command in the details tooltip. The bottom details area prompts for a selection when none is active.
 The switch enables or disables editable items (with confirmation for system items).
 
 ### 5.6 Users — `app/06-users.png`
