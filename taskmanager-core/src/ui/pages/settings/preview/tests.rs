@@ -29,3 +29,64 @@ fn resource_fade_gives_both_graphs_equal_time_and_reverses_without_a_jump() {
     tick(&mut mix, 60);
     assert_eq!(mix.opacity(), 1.);
 }
+
+#[test]
+fn losing_a_pending_resource_restores_the_visible_graph_without_a_flash() {
+    let _clock = clock::scoped_virtual(None);
+    let mut mix = Mix::default();
+    let mut choices = [true; CHOICES.len()];
+    mix.choose(Plot::Memory, Motion::Off);
+    mix.advance(choices, Motion::Off);
+    mix.choose(Plot::Disk, Motion::Fps60);
+    clock::advance(Duration::from_millis(50));
+    mix.advance(choices, Motion::Fps60);
+    let before = mix.opacity();
+    choices[Plot::Disk as usize] = false;
+    mix.advance(choices, Motion::Fps60);
+    assert!(mix.selected == Plot::Memory && mix.shown == Plot::Memory);
+    assert!((mix.opacity() - before).abs() < 1e-6);
+    clock::advance(Duration::from_millis(60));
+    mix.advance(choices, Motion::Fps60);
+    assert_eq!(mix.opacity(), 1.);
+    assert!(mix.fade.is_none());
+}
+
+#[test]
+fn a_removed_outgoing_drive_leaves_only_the_incoming_half_of_the_fade() {
+    use crate::{telemetry::DiskInfo, MachineInfo};
+    let _clock = clock::scoped_virtual(None);
+    let mut machine = MachineInfo {
+        disks: ["A", "B", "C"]
+            .map(|id| DiskInfo {
+                id: id.into(),
+                ..Default::default()
+            })
+            .into(),
+        ..Default::default()
+    };
+    let mut data = TelemetryState::with_default_capacity(machine.clone().into());
+    let mut mix = Mix::default();
+    let mode = Motion::Fps60;
+    let choices = [true; CHOICES.len()];
+    mix.refresh(&data, || false, mode);
+    mix.choose(Plot::Disk, Motion::Off);
+    mix.advance(choices, Motion::Off);
+    mix.selected_ids[Plot::Disk as usize] = Some("overview:C".into());
+    mix.transition(mode);
+    clock::advance(Duration::from_millis(50));
+    mix.advance(choices, mode);
+    assert_eq!(mix.shown_id.as_deref(), Some("overview:A"));
+    machine.disks.remove(0);
+    data.set_machine(machine.into());
+    mix.refresh(&data, || false, mode);
+    mix.advance(choices, mode);
+    assert_eq!(mix.shown_id.as_deref(), Some("overview:C"));
+    assert_eq!(mix.opacity(), 0.);
+    clock::advance(Duration::from_millis(50));
+    mix.advance(choices, mode);
+    assert!((0.4..0.6).contains(&mix.opacity()));
+    clock::advance(Duration::from_millis(55));
+    mix.advance(choices, mode);
+    assert_eq!(mix.opacity(), 1.);
+    assert!(mix.fade.is_none());
+}

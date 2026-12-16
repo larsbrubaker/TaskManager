@@ -2,6 +2,8 @@
 mod common;
 #[path = "settings/gpu.rs"]
 mod gpu;
+#[path = "settings/removal.rs"]
+mod removal;
 use agg_gui::{clock, ui_thread, Key, Modifiers, Size};
 use common::Harness;
 use std::time::Duration;

@@ -212,17 +212,24 @@ impl Mix {
             .map(|(_, name)| if name.is_empty() { id } else { name.as_str() })
     }
 
-    pub(super) fn refresh(&mut self, data: &TelemetryState, menu_open: impl FnOnce() -> bool) {
+    pub(super) fn refresh(
+        &mut self,
+        data: &TelemetryState,
+        menu_open: impl FnOnce() -> bool,
+        mode: Motion,
+    ) {
         if !self.inventory.update(data, menu_open) {
             return;
         }
         self.revision = self.revision.wrapping_add(1);
+        let mut lost_target = false;
         for (plot, ..) in CHOICES {
             let choice = &mut self.selected_ids[plot as usize];
             if choice
                 .as_ref()
                 .is_some_and(|key| !self.inventory.entries(plot).iter().any(|(id, _)| id == key))
             {
+                lost_target |= plot == self.selected;
                 // Losing a counter should keep the same drive or adapter.
                 *choice = if matches!(plot, Plot::Gpu | Plot::Disk | Plot::Network) {
                     choice
@@ -240,15 +247,39 @@ impl Mix {
                 };
             }
         }
+        let shown = self.shown_id.as_ref().filter(|key| {
+            self.inventory
+                .entries(self.shown)
+                .iter()
+                .any(|(id, _)| id == *key)
+        });
+        if let Some(id) = shown {
+            if lost_target && self.selected == self.shown {
+                // A pending device disappeared. Prefer the still-visible device
+                // over the first entry, unless the same-device overview survived.
+                let target =
+                    self.selected_ids[self.selected as usize].get_or_insert_with(|| id.clone());
+                if target == id {
+                    self.transition(mode);
+                }
+            }
+            self.pin_device();
+            return;
+        }
+
         self.pin_device();
-        let entries = self.inventory.entries(self.shown);
-        if !entries
-            .iter()
-            .any(|(id, _)| Some(id) == self.shown_id.as_ref())
-        {
-            self.shown_id = self.selected_ids[self.shown as usize]
-                .clone()
-                .or_else(|| entries.first().map(|(id, _)| id.clone()));
+        if self.fade.is_some() && self.shown_id.is_some() {
+            // The outgoing source is gone. Start the incoming half now
+            // instead of filling the remaining frames with another device.
+            self.phase = 0.;
+            self.transition(mode);
+        } else {
+            self.shown_id = self.selected_ids[self.shown as usize].clone().or_else(|| {
+                self.inventory
+                    .entries(self.shown)
+                    .first()
+                    .map(|(id, _)| id.clone())
+            });
         }
     }
     fn has_controls(&self) -> bool {

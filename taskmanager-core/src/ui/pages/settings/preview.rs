@@ -117,7 +117,13 @@ impl Mix {
     fn advance(&mut self, choices: [bool; CHOICES.len()], mode: Motion) {
         self.choices = choices;
         if !choices[self.selected as usize] {
-            self.choose(Plot::Cpu, Motion::Off);
+            // If the destination vanished before the handoff, brighten
+            // the graph already on screen from its current opacity.
+            if choices[self.shown as usize] {
+                self.choose(self.shown, mode);
+            } else {
+                self.choose(Plot::Cpu, Motion::Off);
+            }
         }
         let Some(fade) = &mut self.fade else { return };
         let t = if !choices[self.shown as usize] {
@@ -164,7 +170,7 @@ impl Preview {
             mix.compact_source = compact;
         }
         if let Some(data) = s.telemetry() {
-            mix.refresh(&data, || *open);
+            mix.refresh(&data, || *open, s.settings().motion);
         }
         let choices = available(s, &mix.inventory);
         mix.advance(choices, s.settings().motion);
