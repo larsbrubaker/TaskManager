@@ -3,7 +3,7 @@
 A native task manager and system monitor for macOS, Windows and Linux, built in Rust on
 [agg-gui](https://github.com/larsbrubaker/agg-gui). The native app samples your machine
 in the background. Missing readings appear as unavailable or a dash. The WebAssembly
-[demo](#browser-demo) and native `--demo` mode open with a minute of simulated
+[demo](https://larsbrubaker.github.io/TaskManager/) and native `--demo` mode open with a minute of simulated
 activity and continue sampling once per second by default.
 
 ![TaskManager in dark mode showing CPU, process, memory and device activity on the simulated machine](docs/summary.png)
@@ -789,9 +789,10 @@ Set `BROWSER_HEADED=1` to run with a visible window. Linux CI uses
 `LIBGL_ALWAYS_SOFTWARE=1 BROWSER_ENGINE=firefox BROWSER_HEADED=1 xvfb-run -a -s "-screen 0 1600x1000x24" node smoke.mjs`
 to give Firefox a virtual display for WebGL 2.
 
-To deploy, select GitHub Actions as the Pages source, then run CI manually
-on `main` with **Publish the verified demo** selected. Deployment waits for
-the desktop and browser checks. Normal pushes and pull requests only run checks.
+Run CI manually on `main` with **Publish the verified demo** selected to publish
+after the desktop and browser checks pass. Normal pushes only run checks.
+From `demo/`, run `node smoke.mjs --published` to repeat the browser checks
+against [the public demo](https://larsbrubaker.github.io/TaskManager/).
 
 ## License
 

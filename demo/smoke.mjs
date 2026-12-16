@@ -1,4 +1,4 @@
-// Test the production bundle at the same nested path as GitHub Pages.
+// Exercise a local production build or the published GitHub Pages demo.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { chromium, firefox, webkit } from "playwright";
@@ -9,10 +9,13 @@ const launcher = [chromium, webkit, firefox].find(browser => browser.name() === 
 assert(launcher, "BROWSER_ENGINE must be chromium, webkit or firefox");
 const output = engine === "chromium" ? "../target" : `../target/${engine}`;
 
-const server = await preview({
+const published = process.argv.includes("--published");
+const server = published ? null : await preview({
   base: "/TaskManager/",
   preview: { host: "127.0.0.1", port: 0 },
 });
+const demoUrl = server ? server.resolvedUrls.local[0] : "https://larsbrubaker.github.io/TaskManager/";
+console.log("Testing", demoUrl);
 let browser;
 try {
   const options = { headless: process.env.BROWSER_HEADED !== "1" };
@@ -41,7 +44,7 @@ try {
   }
   watchErrors(page);
   const ready = () => page.waitForSelector("canvas[data-ready=true]");
-  await page.goto(server.resolvedUrls.local[0]);
+  await page.goto(demoUrl);
   await ready();
   await page.screenshot({ path: `${output}/web-summary.png` });
 
@@ -696,7 +699,7 @@ try {
     reducedMotion: "reduce",
   });
   watchErrors(reduced);
-  await reduced.goto(server.resolvedUrls.local[0]);
+  await reduced.goto(demoUrl);
   const openAppearance = async () => {
     await reduced.waitForSelector("canvas[data-ready=true]");
     await reduced.mouse.click(65, 773);
@@ -767,7 +770,7 @@ try {
       get() { throw new DOMException("Storage disabled", "SecurityError"); },
     });
   });
-  await fallback.goto(server.resolvedUrls.local[0]);
+  await fallback.goto(demoUrl);
   await fallback.waitForSelector("canvas[data-ready=true]");
   assert.deepEqual(await fallback.locator("canvas").evaluate(c => [c.width, c.height]), [2200, 1400]);
   await fallback.mouse.click(60, 682);
@@ -777,5 +780,5 @@ try {
   console.log("All pages, system exports, sampling, replay stepping, preference reload, reduced motion and high-DPI WebGL2 fallback passed.");
 } finally {
   await browser?.close();
-  server.httpServer.close();
+  await server?.close();
 }

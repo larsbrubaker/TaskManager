@@ -788,8 +788,8 @@ animation and input still use the frame clock. Live native sampling starts cold.
 The web build uses wasm-pack and Vite with relative asset URLs. CI serves the
 production bundle under `/TaskManager/` and checks navigation, live updates and
 Settings persistence in Chromium and Firefox. Firefox reloads during Settings navigation with the console check active across documents. The web shell checks for exceptions at the frame boundary so nested microtasks during a WebGL call cannot stop a live frame. A fresh profile follows prefers-reduced-motion live, including with blocked storage. Browser checks compare the live caption, restore a saved 30 fps override and switch back to Match System. They also cover service and startup selections across refresh, CPU load averages, queue and I/O counts and the GPU tiler preview. The README hero comes from this test.
-A manual CI run on main can deploy the verified bundle to Pages. Deployment
-and physical device checks remain open. The production demo passed all 16 destinations in Chrome and Playwright WebKit on macOS and Playwright Firefox under Xvfb on Ubuntu ARM, including reduced motion, a saved 30 fps override and double-density WebGL2 fallback.
+The [public demo](https://larsbrubaker.github.io/TaskManager/) deploys from main after a manual CI run passes. Use `node smoke.mjs --published` from `demo/` to check the live site.
+Physical device checks remain open. The production demo passed all 16 destinations in Chrome and Playwright WebKit on macOS and Playwright Firefox under Xvfb on Ubuntu ARM, including reduced motion, a saved 30 fps override and double-density WebGL2 fallback.
 
 ## 10. Open questions
 
