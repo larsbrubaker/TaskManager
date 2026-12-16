@@ -48,7 +48,7 @@ fn transfer_units_and_destinations_survive_samples_mid_press() {
             SeriesId::DiskRead("disk0".into()),
             "disk-size-plot",
             "storage-details",
-            Page::DiskSpace,
+            Page::Performance,
         ),
         (
             SeriesId::NetRx("en0".into()),
@@ -63,7 +63,11 @@ fn transfer_units_and_destinations_survive_samples_mid_press() {
         let mut h = Harness::with_state(state);
         hold(&mut h, "transfer-sizes");
         assert!(h.visible(plot));
-        hold(&mut h, link);
+        if page == Page::Performance {
+            assert!(!h.visible(link));
+        } else {
+            hold(&mut h, link);
+        }
         assert_eq!(h.state.page(), page);
     }
 }

@@ -1,4 +1,4 @@
-//! The app's destinations (PLAN §2): the fifteen pages listed in the sidebar, in sidebar
+//! The app's destinations (PLAN §2): the fourteen pages listed in the sidebar, in sidebar
 //! order and split into the main group and the "MORE" group, plus Settings, reached from the
 //! sidebar's footer. Each page has a title (the title row), a sidebar label, a Font Awesome
 //! icon and a stable id used by `TASKMANAGER_PAGE`, settings and the tests.
@@ -47,7 +47,6 @@ pub enum Page {
     Connections,
     InstalledApps,
     Drivers,
-    DiskSpace,
     Benchmarks,
     Settings,
 }
@@ -57,7 +56,7 @@ pub const MORE_LABEL: &str = "MORE";
 
 impl Page {
     /// The sidebar rows, top to bottom.
-    pub const SIDEBAR: [Page; 15] = [
+    pub const SIDEBAR: [Page; 14] = [
         Page::Summary,
         Page::Performance,
         Page::Processes,
@@ -71,12 +70,11 @@ impl Page {
         Page::Connections,
         Page::InstalledApps,
         Page::Drivers,
-        Page::DiskSpace,
         Page::Benchmarks,
     ];
 
     /// Every page: the sidebar rows, then Settings.
-    pub const ALL: [Page; 16] = [
+    pub const ALL: [Page; 15] = [
         Page::Summary,
         Page::Performance,
         Page::Processes,
@@ -90,7 +88,6 @@ impl Page {
         Page::Connections,
         Page::InstalledApps,
         Page::Drivers,
-        Page::DiskSpace,
         Page::Benchmarks,
         Page::Settings,
     ];
@@ -111,7 +108,6 @@ impl Page {
             Page::Connections => "connections",
             Page::InstalledApps => "installed-apps",
             Page::Drivers => "drivers",
-            Page::DiskSpace => "disk-space",
             Page::Benchmarks => "benchmarks",
             Page::Settings => "settings",
         }
@@ -150,7 +146,6 @@ impl Page {
             Page::Connections => "Connections",
             Page::InstalledApps => "Installed Apps",
             Page::Drivers => "Drivers",
-            Page::DiskSpace => "Disk Space",
             Page::Benchmarks => "Benchmarks",
             Page::Settings => "Settings",
         }
@@ -178,7 +173,6 @@ impl Page {
             Page::Connections => fa::GLOBE,
             Page::InstalledApps => fa::TH_LARGE,
             Page::Drivers => fa::CUBE,
-            Page::DiskSpace => fa::PIE_CHART,
             Page::Benchmarks => fa::CLOCK_O,
             Page::Settings => fa::COG,
         }
@@ -206,8 +200,8 @@ mod tests {
 
     #[test]
     fn sidebar_is_every_page_but_settings_in_order() {
-        assert_eq!(&Page::ALL[..15], &Page::SIDEBAR[..]);
-        assert_eq!(Page::ALL[15], Page::Settings);
+        assert_eq!(&Page::ALL[..14], &Page::SIDEBAR[..]);
+        assert_eq!(Page::ALL[14], Page::Settings);
         assert_eq!(Page::default(), Page::Summary);
     }
 

@@ -2,6 +2,12 @@
 
 All notable changes to TaskManager are documented here.
 
+## 0.2.3
+
+- Graphs give recent readings more room on the right. Choose Even spacing in Settings → Graphs → Pixels per update to use a uniform scale.
+- CPU, disk and network controls keep working while live readings refresh.
+- Removed Disk Space and folder scanning. Disk activity and benchmarks remain available. Older profiles that opened Disk Space now open Summary. Older recordings retain their scan data.
+
 ## 0.2.2
 
 - CPU graphs reuse matching history across samples to reduce pauses as new readings arrive.

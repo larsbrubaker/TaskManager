@@ -171,13 +171,18 @@ fn disk_events_keep_the_cursor_aligned_and_fit_narrow_views() {
     assert_linked(&mut h, ["disk-throughput-plot", "disk-retries-plot"]);
     compact(&mut h, "performance");
     let subtitle = h.rect("performance-subtitle");
-    let link = h.rect("storage-details");
-    assert!((subtitle.y + subtitle.height / 2. - link.y - link.height / 2.).abs() < 5.);
+    assert!(!h.visible("storage-details"));
+    let first = h.rect("transfer-rates");
+    let tab = h.rect("transfer-retries");
+    assert_eq!(first.y, tab.y);
+    assert!(
+        subtitle.y >= tab.y + tab.height,
+        "tabs must wrap below the disk name: {subtitle:?} {tab:?}"
+    );
     assert_eq!(
         h.property("performance-subtitle", "ellipsis_active"),
         "false"
     );
-    let tab = h.rect("transfer-retries");
     assert!(tab.x + tab.width <= 780., "{tab:?}");
     assert!(h.rect("disk-retries-plot").y > 30.);
 }

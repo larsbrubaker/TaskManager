@@ -7,20 +7,15 @@ pub(super) mod drivers;
 pub(super) mod jobs;
 #[cfg(target_os = "macos")]
 pub(super) mod launch;
-pub(super) mod scan;
 #[cfg(windows)]
 mod scm;
 #[cfg(windows)]
 mod sessions;
-use scan::downloads as scan;
 #[cfg(any(test, target_os = "linux"))]
 use std::fs;
 #[cfg(any(test, target_os = "linux", windows))]
 use std::path::PathBuf;
-use taskmanager_core::{
-    format::format_bytes,
-    platform::inventory::{Report, Request},
-};
+use taskmanager_core::platform::inventory::{Report, Request};
 
 /// Each table owns the request sender. Closing the page drops it and the
 /// reply receiver, allowing this worker to exit even with lookups queued.
@@ -78,27 +73,7 @@ pub fn read(request: Request) -> Result<Report, String> {
                 ..Default::default()
             })
         }
-        Request::Volumes => {
-            let mut report = Report {
-                note: "Mounted volumes · shared containers may report the same space".into(),
-                ..Report::default()
-            };
-            for d in &sysinfo::Disks::new_with_refreshed_list() {
-                let path = d.mount_point().display().to_string();
-                let total = d.total_space();
-                let free = d.available_space();
-                let used = total.saturating_sub(free);
-                report.capacity.insert(path.clone(), (used, total));
-                report.rows.push([
-                    d.name().to_string_lossy().into_owned(),
-                    format_bytes(used),
-                    format_bytes(free),
-                    path,
-                ]);
-            }
-            Ok(report)
-        }
-        Request::Downloads => scan(dirs::download_dir().ok_or("Downloads folder unavailable")?),
+        Request::Volumes | Request::Downloads => Err("Only available in older recordings".into()),
         Request::Drivers | Request::Connections => {
             let mut report = local(request)?;
             report.updated_utc = std::time::SystemTime::now()
@@ -197,20 +172,6 @@ mod tests {
             assert!(windows::local(req).is_err());
         }
     }
-    #[test]
-    fn scan_sorts_largest_first_and_skips_links() {
-        let root = std::env::temp_dir().join(format!("taskmanager-scan-{}", std::process::id()));
-        fs::create_dir(&root).unwrap();
-        fs::write(root.join("small.txt"), b"a").unwrap();
-        fs::write(root.join("large.txt"), b"hello").unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&root, root.join("loop")).unwrap();
-        let report = scan(root.clone()).unwrap();
-        fs::remove_dir_all(root).unwrap();
-        assert_eq!(report.rows.len(), 2);
-        assert_eq!(report.rows[0][0], "large.txt");
-    }
-
     // Real inventory access is opt-in. Print counts only, never paths or endpoints.
     #[cfg(target_os = "macos")]
     #[test]
@@ -224,7 +185,6 @@ mod tests {
             Startup,
             Services,
             Applications,
-            Volumes,
             Drivers,
             Connections,
         ] {

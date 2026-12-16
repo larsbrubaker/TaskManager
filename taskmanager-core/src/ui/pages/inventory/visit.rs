@@ -6,7 +6,6 @@ use std::cell::OnceCell;
 #[derive(Default)]
 pub(in crate::ui) struct Visit {
     browser: OnceCell<Rc<Browser>>,
-    disk: OnceCell<Rc<disk::Disk>>,
     language: Cell<Option<Language>>,
 }
 
@@ -40,11 +39,8 @@ impl Visit {
             Page::Drivers => Drivers,
             Page::InstalledApps => Applications,
             Page::Connections => Connections,
-            _ => Volumes,
+            _ => unreachable!("inventory browser requires an inventory page"),
         };
-        if request == Volumes {
-            return disk::build(self.disk.get_or_init(|| disk::new(state)).clone(), fonts);
-        }
         let b = self
             .browser
             .get_or_init(|| {

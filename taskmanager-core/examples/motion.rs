@@ -1,4 +1,4 @@
-//! Exercise the animated recorder or disk map (--disk) or sidebar (--nav) with a virtual 60 Hz clock. Timing excludes
+//! Exercise the animated recorder or sidebar (--nav) with a virtual 60 Hz clock. Timing excludes
 //! PNG encoding and includes layout and software painting, with no real window.
 //! Pass --frames to save individual frames or --animation for a looping PNG.
 #[path = "motion/frames.rs"]
@@ -27,9 +27,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let device_scroll = scene == "device-scroll";
     let compressed = scene == "compressed";
     let benchmarks = scene == "benchmarks";
-    let disk = scene == "disk";
-    let filter = scene == "disk-filter";
-    let list = scene == "disk-list";
     let sidebar = scene == "sidebar";
     let nav = scene == "nav";
     let pages = scene == "pages";
@@ -92,8 +89,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         59
     } else if nav_settings
         || benchmarks
-        || list
-        || filter
         || selection
         || connections
         || settings
@@ -132,7 +127,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         previews.len()
     } else if faults || wakeups || desktop || scene == "network-events" {
         4
-    } else if scene == "settings" || list {
+    } else if scene == "settings" {
         3
     } else if classes {
         cpu_views.len()
@@ -223,8 +218,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Page::Users
     } else if power {
         Page::PowerFreq
-    } else if disk || filter || list {
-        Page::DiskSpace
     } else {
         Page::Recorder
     });
@@ -495,8 +488,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             || system
             || classes
             || devices
-            || list
-            || filter
             || selection
             || wakeups
             || faults
@@ -545,10 +536,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 } else {
                     "bench-review-0"
                 }
-            } else if list {
-                "disk-expand"
-            } else if filter {
-                "disk-type-0"
             } else if selection {
                 "inventory-search"
             } else if connections {
@@ -627,27 +614,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         if pages || nav_settings || nav {
             navigation::click(&mut app, &state, scene, tick)?;
-        }
-        if disk {
-            use agg_gui::{widget::find_widget_screen_rect, Key, Modifiers, MouseButton};
-            app.layout(Size::new(1100., 700.));
-            app.paint(&mut GfxCtx::new(&mut fb));
-            let r =
-                find_widget_screen_rect(app.root(), "disk-view").ok_or("missing disk selector")?;
-            let (x, y) = (r.x + r.width / 2., 700. - r.y - r.height / 2.);
-            app.on_mouse_move(x, y);
-            app.on_mouse_down(x, y, MouseButton::Left, Modifiers::default());
-            app.on_mouse_up(x, y, MouseButton::Left, Modifiers::default());
-            app.layout(Size::new(1100., 700.));
-            app.on_key_down(
-                if tick % 2 == 0 {
-                    Key::ArrowDown
-                } else {
-                    Key::ArrowUp
-                },
-                Modifiers::default(),
-            );
-            app.on_key_down(Key::Enter, Modifiers::default());
         }
         for frame in 0..=last {
             navigation::reverse(&mut app, scene, tick, frame)?;

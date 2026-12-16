@@ -10,5 +10,4 @@ mod gauge;
 pub(super) mod transition;
 pub use gauge::{Gauge, Needle};
 
-pub mod file_map;
 pub mod indicator;

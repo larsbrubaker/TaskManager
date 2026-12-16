@@ -22,7 +22,7 @@
 //! line. The theme (choice, OS appearance, installing the look) is in `state/theme.rs`.
 
 mod browse;
-pub(crate) use browse::{Browse, DiskScope};
+pub(crate) use browse::Browse;
 pub(crate) mod diagnostics;
 mod monitor;
 mod preferences;

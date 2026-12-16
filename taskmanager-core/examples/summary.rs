@@ -30,9 +30,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ("-settings-mono", None),
             ("-benchmarks", None),
             ("-result", None),
-            ("-space", None),
-            ("-treemap", None),
-            ("-scan", None),
             ("-drivers", None),
             ("-apps", None),
             ("-connections", None),
@@ -74,7 +71,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "-system" => Page::SystemInfo,
                     "-settings" | "-settings-mono" => Page::Settings,
                     "-benchmarks" | "-result" => Page::Benchmarks,
-                    "-space" | "-treemap" | "-scan" => Page::DiskSpace,
                     "-drivers" => Page::Drivers,
                     "-apps" => Page::InstalledApps,
                     "-connections" => Page::Connections,
@@ -104,18 +100,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Ok(())
                 };
             match view {
-                "-space" if theme == ThemeChoice::Dark => click(&mut app, "disk-start")?,
-                "-treemap" => {
-                    use agg_gui::{Key, Modifiers};
-                    click(&mut app, "disk-view")?;
-                    app.on_key_down(Key::ArrowDown, Modifiers::default());
-                    app.on_key_down(Key::Enter, Modifiers::default());
-                    app.layout(Size::new(width.into(), height.into()));
-                    clock::advance(Duration::from_millis(400));
-                    app.layout(Size::new(width.into(), height.into()));
-                    click(&mut app, "disk-expand")?;
-                }
-                "-scan" => click(&mut app, "Scan Downloads")?,
                 "-result" => click(&mut app, "bench-start")?,
                 "-replay" => {
                     state.tick_demo();

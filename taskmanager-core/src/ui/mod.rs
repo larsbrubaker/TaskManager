@@ -193,8 +193,7 @@ fn page_host(
         | Page::Services
         | Page::Drivers
         | Page::InstalledApps
-        | Page::Connections
-        | Page::DiskSpace => host.add(visit.inventory.build(state, fonts)),
+        | Page::Connections => host.add(visit.inventory.build(state, fonts)),
         Page::Benchmarks => host.add(visit.benchmarks.build(state, fonts)),
         Page::Settings => host.add(pages::settings::build(state, fonts, settings)),
     };

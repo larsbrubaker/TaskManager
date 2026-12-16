@@ -121,58 +121,6 @@ fn report(name: &str, times: &mut [f64]) {
     );
 }
 
-// Read back only between timed frames. The map must actually move on the
-// GPU, then return to its original pixels without shifting the search field.
-fn drawer(
-    app: &mut App,
-    state: &AppState,
-    target: &mut HeadlessFrame,
-    original: &[u8],
-    scale: usize,
-    directory: &str,
-) -> Result<()> {
-    let rect = |app: &App, id| {
-        find_widget_screen_rect(app.root(), id).ok_or_else(|| format!("Missing {id}"))
-    };
-    let field = rect(app, "inventory-search")?;
-    let map = rect(app, "disk-map")?;
-    let stride = WIDTH as usize * scale * 4;
-    let top = (f64::from(HEIGHT) - map.y - map.height).ceil() as usize * scale;
-    let left = map.x.ceil() as usize * scale * 4;
-    let right = (map.x + map.width).floor() as usize * scale * 4;
-    let changed = |pixels: &[u8]| {
-        pixels
-            .chunks_exact(stride)
-            .zip(original.chunks_exact(stride))
-            .skip(top)
-            .take(map.height.floor() as usize * scale)
-            .filter(|(a, b)| a[left..right] != b[left..right])
-            .count()
-    };
-    let mut times = Vec::new();
-    press(app, "disk-expand")?;
-    for frame in 0..24 {
-        if frame == 6 {
-            let moving = target.read_rgba()?;
-            assert!(rect(app, "disk-map")?.height < map.height);
-            assert!(changed(&moving) > 30 * scale, "stationary disk map");
-            fs::write(
-                format!("{directory}/drawer.png"),
-                encode_png_rgba(&moving, WIDTH * scale as u32, HEIGHT * scale as u32)?,
-            )?;
-            press(app, "disk-expand")?;
-        }
-        times.push(draw(app, state, target)?);
-        assert_eq!(rect(app, "inventory-search")?, field);
-        clock::advance(Duration::from_nanos(16_666_667));
-    }
-    assert_eq!(rect(app, "disk-map")?, map);
-    assert_eq!(changed(&target.read_rgba()?), 0, "disk map did not return");
-    report("drawer reversal", &mut times);
-    Ok(())
-}
-
-// A repeatable high-core-count workload, independent of the host topology.
 // Time sample rebuilds separately from the following six animation frames.
 // Each new sample changes the readouts while the viewport stays fixed.
 fn many_cores(fonts: &taskmanager_core::Fonts, target: &mut HeadlessFrame) -> Result<()> {
@@ -330,9 +278,6 @@ fn main() -> Result<()> {
                 format!("{directory}/{}.png", page.id()),
                 encode_png_rgba(&pixels, width, height)?,
             )?;
-            if page == Page::DiskSpace {
-                drawer(&mut app, &state, &mut target, &pixels, scale, &directory)?;
-            }
             previous = pixels;
         }
         // Reverse an active jump while preserving the mounted controls.

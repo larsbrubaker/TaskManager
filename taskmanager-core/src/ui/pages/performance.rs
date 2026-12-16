@@ -424,24 +424,15 @@ fn detail(
             state.settings().motion,
         ));
     }
-    let destination = match &d.id {
-        Id::DiskRead(_) => Some(("Disk Space", "storage-details", crate::Page::DiskSpace)),
-        Id::NetRx(_) => Some((
-            "Connections",
-            "connection-details",
-            crate::Page::Connections,
-        )),
-        _ => None,
-    };
-    if let Some((title, id, page)) = destination {
+    if matches!(d.id, Id::NetRx(_)) {
         let open = state.clone();
         subtitle.add_child(Box::new(
-            agg_gui::Button::new(fonts.tr(title), fonts.ui.clone())
+            agg_gui::Button::new(fonts.tr("Connections"), fonts.ui.clone())
                 .with_subtle()
                 .with_outlined()
                 .with_margin(agg_gui::Insets::from_sides(8., 0., 0., 0.))
-                .with_name(id)
-                .on_click(move || open.set_page(page)),
+                .with_name("connection-details")
+                .on_click(move || open.set_page(crate::Page::Connections)),
         ));
     }
     if let Some(tabs) = pane.transfer.controls(data, fonts, state.settings(), d) {

@@ -6,7 +6,7 @@ implementation of the design of TMOG** (Task Manager OG, tmog.org, by Dave Plumm
 reproduce its screens closely by looking at them, and nothing else. We never read,
 decompile or reuse TMOG code, and we ship under our own name, logo and copy.
 
-**Status · 2026-12-16** — All 15 sidebar destinations have initial working views.
+**Status · 2026-12-16** — All 14 sidebar destinations have initial working views.
 Native sampling runs on a worker with bounded delivery. The browser and native demo
 step a seeded sampler on the UI clock. Live traces scroll at constant speed for the full sample interval.
 Dashboard meters ease over 360 ms. Uncompressed live charts keep moving during inspection. The default Recent detail time axis gradually expands the most recent intervals on the right. Even spacing and fixed pixel pitches are available in Graphs.
@@ -31,8 +31,8 @@ theme changes and playback when the topology supports it. Older recordings
 open without a NUMA mapping. Device labels and backgrounds change together as the marker crosses them. Thumbnails stay live. Performance, System Info and Benchmarks start the row marker and detail fade at selection time. Rapid switches share the running fade. After a delayed first frame the marker, automatic scroll and details catch up together. Long device jumps ease in and out while the
 detail pane fades in. Automatic scrolling follows the marker, clears the edge fades and yields to wheel input.
 Disk, network and power plots ease between scales as peaks change. Disks with
-active-time data get a separate percentage plot. Disk and network details link
-to Disk Space and Connections. Transfer charts round their scales up in
+active-time data get a separate percentage plot. Network details link
+to Connections. Transfer charts round their scales up in
 quarter steps within each power of two, with 5% headroom and synchronized rate ticks.
 
 Summary shows the higher of receive and send utilization when the interface
@@ -83,15 +83,6 @@ Performance uses whole drives via macOS IOKit, Linux sysfs and Windows PDH. Disk
 Active time requires a busy or idle counter. Both meters share that percentage. Hover links disk throughput, IOPS, activity, latency, average queue depth and in-flight requests by sample index (`--iops --animation`). Settings groups all three timing plots under Disk timing when available. Read / write latency compares the two directions on a shared scale with a linked cursor. TASKMANAGER_LATENCY_PREVIEW sets the filename prefix for compact English and Spanish graph_inspection previews. Set TASKMANAGER_DISK_SPANISH to a PNG path for the compact_spanish_disk_preview test.
 Set `TASKMANAGER_CHECK_DISK=1` and optionally `TASKMANAGER_DISK_PREVIEW` to a PNG path. Use `TASKMANAGER_STORAGE_STATS` for the tall layout.
 Run `cargo test -p taskmanager-native storage_reaches_performance` on macOS or Windows (Windows cross-compiled only), or `linux_disk_reaches_performance` on Linux (verified on ARM VirtIO).
-Disk Space supports native volume and folder scans, a bounded Downloads shortcut,
-session history, reversible hover lighting, and animated circle-to-treemap transitions.
-The filter bar reserves room for both drawer captions and fades menu labels in as space permits. Both maps show up to 100 files or group the full scan by type or top-level folder.
-Folder colors indicate the largest file category by bytes. Sidebar shares
-use the entire scan. Choosing a type or folder narrows the map and table to
-matching tracked files without rescanning. Group selection also offers Show
-files. The map retains positions through selection and animates filtering
-and the reversible Largest files drawer. Drawer height drives tile placement on each frame, including short reversals and window resizes. Restoring a scan or replaying one
-selects its deepest matching mount when volume data is available.
 Benchmarks measures single-thread and parallel CPU throughput on desktop, single-thread
 average and peak in the browser, and memory copy speed on both. Summary adjusts the
 process count to the window height. Settings supports a page or floating panel,
@@ -220,7 +211,7 @@ a system definition. Other minimal overrides are read-only. File revisions are
 checked again on both macOS and Linux before writing and excluded from recordings.
 Linux write tests use temporary directories. Startup, Services, Connections,
 Installed Apps and Drivers keep the old rows during refresh and preserve an
-unchanged selection. Theme and language changes keep pending requests, selection fades, scans and the file drawer in motion. They dismiss unsubmitted confirmations. Localized searches and scan progress update immediately. Failed reads preserve prior results. Startup and Services cards filter rows, with the
+unchanged selection. Theme and language changes keep pending requests, selection fades and active filters in motion. They dismiss unsubmitted confirmations. Localized searches and scan progress update immediately. Failed reads preserve prior results. Startup and Services cards filter rows, with the
 filter ring tracking the visible fraction. Changed row labels brighten over 210 ms while stationary rows and switches stay opaque. Switches follow each unique job or definition across refreshes and reverse from the current position. Selection text fades in over 210 ms while controls and confirmation prompts stay opaque. Rapid filter or selection changes share the current fade’s original deadline so labels keep brightening without flashing. Use `--service-selection` and `--startup-selection` with `--animation`. Turn off motion to snap to each result.
 
 Connections separates a manually refreshed socket list from the live receive
@@ -300,14 +291,13 @@ Live load averages matched macOS vm.loadavg and Ubuntu 24.04 ARM /proc/loadavg t
 **Remaining work** includes physical Windows GPU and multi-group CPU checks, physical Windows desktop checks for taskbar icons and Settings, live Windows logon task switches, remaining Windows startup sources, additional counters, macOS login agent behavior across an actual sign-in, physical desktop and system service checks and interactive package authorization. Classic non-MSI uninstallers still use Settings.
 The detailed sections below describe targets. Run `cargo run -p taskmanager-core --example summary`
 for the current views in both themes and `cargo run -p taskmanager-core --example motion`
-for animated layout and paint timings. The native `gpu_pages` example exercises both themes at 1× and optionally 2× on an offscreen GPU target. The separate drawer reversal check compares map pixels before, during and after a partial opening and verifies that search stays fixed. On Apple M5 Metal the 1× mean fell from 5.67 to 2.84 ms and p95 from 22.40 to 6.28 ms over 1,020 frames. The renderer separates grid directions, skips offscreen plot geometry, draws chords for rises up to one physical pixel and reuses immutable dot-matrix headings. These timings exclude presentation. With `--switches --2x`, repeated first frames on the same M5 averaged 9 ms for Summary, 12 ms for Performance and 7.4 ms for Settings after switching native page labels to shared text masks, skipping clipped device faces and batching dot-matrix circles. Performance now defers painting fully clipped static statistic cards until they enter the viewport. On M5 Metal at 2× the first visit took 17.08–17.94 ms in three runs before and 15.16–16.08 ms in five runs after. Light and dark Performance captures matched byte for byte. The full 1,020-frame mean varied from 2.74 to 2.82 ms. Use `--many-cores --2x` for 128 simulated logical CPUs, with 20 sample frames and 120 intervening frames per page. Deferring hidden titles reduced mean sample frames from 50–56 to 43 ms on Performance and from 55–56 to 44–46 ms on Processor across two alternating M5 runs. With eight or more CPUs, full fixed-scale histories with solid lines and fitted spacing can reuse the moving interior of each small GPU chart. A pool of 64 textures bounds memory use. The two ends and the settled frame are drawn from the readings. At 2× on M5 Metal the mean between samples dropped from 32.89 to 8.26 ms on Performance and from 39.34 to 8.54 ms on Processor. Sample frames still averaged 47 ms in that run. For segments up to six physical pixels wide, a chord now replaces curves with up to two pixels of rise (under 0.29 px of vertical deviation). In a separate 2× comparison this reduced mean sample frames from 43.87 to 13.65 ms and from 45.22 to 14.52 ms respectively. Add `--bursty` to mix idle cores, variable loads and spikes. Across two comparisons with that workload, sample frames fell from 44–46 to 36–43 ms and from 48–50 to 38–45 ms. Set `TASKMANAGER_GRID_FRAMES` to a directory to save five frames per page outside the timing loop. Compared with the same curves drawn directly, moving frames differ slightly from fractional texture sampling and settled frames match exactly. This exercises rendering only. Windows processor groups require separate hardware verification. Use `-- --summary --animation` for
+for animated layout and paint timings. The native `gpu_pages` example exercises both themes at 1× and optionally 2× on an offscreen GPU target. On Apple M5 Metal the 1× mean fell from 5.67 to 2.84 ms and p95 from 22.40 to 6.28 ms over 1,020 frames. The renderer separates grid directions, skips offscreen plot geometry, draws chords for rises up to one physical pixel and reuses immutable dot-matrix headings. These timings exclude presentation. With `--switches --2x`, repeated first frames on the same M5 averaged 9 ms for Summary, 12 ms for Performance and 7.4 ms for Settings after switching native page labels to shared text masks, skipping clipped device faces and batching dot-matrix circles. Performance now defers painting fully clipped static statistic cards until they enter the viewport. On M5 Metal at 2× the first visit took 17.08–17.94 ms in three runs before and 15.16–16.08 ms in five runs after. Light and dark Performance captures matched byte for byte. The full 1,020-frame mean varied from 2.74 to 2.82 ms. Use `--many-cores --2x` for 128 simulated logical CPUs, with 20 sample frames and 120 intervening frames per page. Deferring hidden titles reduced mean sample frames from 50–56 to 43 ms on Performance and from 55–56 to 44–46 ms on Processor across two alternating M5 runs. With eight or more CPUs, full fixed-scale histories with solid lines and fitted spacing can reuse the moving interior of each small GPU chart. A pool of 64 textures bounds memory use. The two ends and the settled frame are drawn from the readings. At 2× on M5 Metal the mean between samples dropped from 32.89 to 8.26 ms on Performance and from 39.34 to 8.54 ms on Processor. Sample frames still averaged 47 ms in that run. For segments up to six physical pixels wide, a chord now replaces curves with up to two pixels of rise (under 0.29 px of vertical deviation). In a separate 2× comparison this reduced mean sample frames from 43.87 to 13.65 ms and from 45.22 to 14.52 ms respectively. Add `--bursty` to mix idle cores, variable loads and spikes. Across two comparisons with that workload, sample frames fell from 44–46 to 36–43 ms and from 48–50 to 38–45 ms. Set `TASKMANAGER_GRID_FRAMES` to a directory to save five frames per page outside the timing loop. Compared with the same curves drawn directly, moving frames differ slightly from fractional texture sampling and settled frames match exactly. This exercises rendering only. Windows processor groups require separate hardware verification. Use `-- --summary --animation` for
 a minute of history or `-- --compressed --animation` for four minutes of
 simulated activity with the bucket transitions visible. Append `-- --animation` for a looping Flight
 Recorder PNG in `target/motion`. Add `--sidebar --animation` for the Settings sidebar slide, `--nav` for page navigation, `--power` for sensor readings or
-`--disk` for the disk map transition. Use `--devices` for CPU and memory, `--device-scroll` for a jump from CPU to Fan 1,
+Use `--devices` for CPU and memory, `--device-scroll` for a jump from CPU to Fan 1,
 `--classes` for the CPU cycle through Core classes, Logical CPUs and Overall, `--energy` for process demand, `--thermals` for sensor history or `--storage` for disk and network
-activity. Use `--disk-filter` to toggle Media or
-`--disk-list` to open, close and reverse the largest-files table. Use `--users` for owner usage bars, `--sessions` for login records, `--startup` for startup switches, `--startup-filters` for animated category changes
+activity. Use `--users` for owner usage bars, `--sessions` for login records, `--startup` for startup switches, `--startup-filters` for animated category changes
 or `--properties` for the process details pane. Use `--services` to exercise a
 confirmed stop and start on the demo machine. Use `--apps` to toggle a size mark
 and open and cancel the demo uninstall review. Use `--app-selection` to
@@ -372,7 +362,6 @@ Reference: every `reference/app/*.png`.
 │ Connections│                                                              │
 │ Installed  │                                                              │
 │ Drivers    │                                                              │
-│ Disk Space │                                                              │
 │ Benchmarks │                                                              │
 │            │                                                              │
 │  ~logo~    │                                                              │
@@ -408,7 +397,7 @@ headless test and a screenshot example.
 
 | Widget | Look (references) | Used by |
 |---|---|---|
-| **SegmentBar** | Row (or column) of rounded LED cells; lit cells in the channel colour with a soft glow ("bloom"), unlit cells dim (dark grey in Light, channel colour at ~15 % in Dark). Optional colour ramp across the bar (green → yellow → red for CPU on Performance). Value text to the right in the channel colour (`32.8%`). | Summary tiles, Performance headers, Summary column meters (vertical), Flight Recorder, Disk Space scan bar, Benchmarks |
+| **SegmentBar** | Row (or column) of rounded LED cells; lit cells in the channel colour with a soft glow ("bloom"), unlit cells dim (dark grey in Light, channel colour at ~15 % in Dark). Optional colour ramp across the bar (green → yellow → red for CPU on Performance). Value text to the right in the channel colour (`32.8%`). | Summary tiles, Performance headers, Summary column meters (vertical), Flight Recorder, Benchmarks |
 | **ColumnMeters** | 4 vertical SegmentBars under small coloured labels (CPU, Power/Clock, Temp, GPU) with readings below. Optional VFD header (`SYS 14.8W`). | Summary |
 | **TraceGraph** | Scrolling time series on a fine grid (major + minor lines), border in the channel colour, line in the channel colour with glow, optional filled area, left-pointing ▸ marker at the newest sample on the right edge. Several series per graph (utilisation green, kernel red, temperature orange) with independent axes (left %, right °). Gaps where samples are missing. Optional "compress older history" x-scale (1x/2x/4x/8x regions). Min/max labels in a corner (`20.5 GB` / `18.5 GB`). | Everywhere |
 | **MiniGraph** | Small TraceGraph without labels, rounded border, for list thumbnails (Performance device list, per-core grid cells with a `CPU 4` caption). | Performance, Processor page |
@@ -416,7 +405,6 @@ headless test and a screenshot example.
 | **MetricTile** | Card: icon + title (large) + headline value in channel colour, subtitle line, SegmentBar along the bottom. Pale channel-tinted background in Light. | Summary bottom row |
 | **StatGrid** | Label (small grey) over value (bold) cells in 4 columns, and a two-column "key: value" spec table. | Performance detail areas |
 | **Gauge** | Round analogue dial: chrome bezel, dark carbon face, white ticks and numerals, red needle with hub, embedded VfdText readout and unit label (`Mops/sec`). Animated needle. | Benchmarks |
-| **BubbleMap** | Circle-packing of files and folders by size, coloured by file type (media red, documents green, code blue, archives yellow, apps purple, system grey), on a dark panel. | Disk Space |
 | **UsageCell** | Table cell whose background is a horizontal fill proportional to the value, tinted green for CPU and memory, orange for high memory (Users), red rows for exited processes. | Processes, Users |
 
 Every instrument reads its colours from the theme's **ChannelPalette** (Light/Dark
@@ -569,8 +557,8 @@ line, then the graph area and a StatGrid. Readings, link meters, GPU engines and
 - **GPU**: linked utilisation, engine and memory graphs with separate dedicated and shared histories where reported (`--gpu --animation` and `--gpu-memory --animation`), model and cores. GPU and NPU histories share spare window height across their plot rows and leave room for wrapped statistics.
 - **NPU**: active residency, average and peak, hardware block count and linked power for single-NPU captures with an ANE power sensor (`--npu --animation`). Settings shares the two scales and cursor behavior with Performance. Run graph_inspection with TASKMANAGER_NPU_SETTINGS_PREVIEW set to a directory for wide English and compact Spanish captures. Performance and System Info read physical Neural Engine cores from IOKit on supported Macs. Run TASKMANAGER_CHECK_ANE=1 cargo test -p taskmanager-native live_neural_core_count to compare the panel with ioreg (16 on the M5). Live powered block counts remain outstanding. On the tested M5, ANE timing buckets stayed empty and the energy counter did not advance.
 - **Disk**: "% Active time" graph and "Disk transfer rate" graph; read/write speed,
-  totals, active time, response time, capacity, formatted, system disk, type; "Storage
-  details…" button. Performance and System Info show logical device block size alongside capacity when available. Older traces and mounted-volume fallbacks omit it. Set TASKMANAGER_CHECK_BLOCK_SIZE=1 and run live_disk_block_size to check the rendered value against diskutil, lsblk or Win32_DiskDrive. Linux weighted I/O milliseconds and Windows PDH supply average queue depth alongside directional latency in Performance and Settings. Disk and Network can switch the second plot between event rates and average sizes without moving the other plots. The marker and chart fade use the same clock as CPU view changes. Hover links both directions to throughput. Run the motion example with `--request-size --animation` and `--packet-size --animation`. Performance and Settings also chart read and write errors and driver retries per second when the source provides cumulative counters. The demo models a fault-free disk. Missing or reset counters leave gaps. TASKMANAGER_CHECK_DISK=1 with physical_storage_reaches_performance verified 36 directional event rates over nine intervals on an Apple SSD. Run the motion example with `--disk-events --animation` or `--network-events --animation` for animated tab changes and linked cursors.
+  totals, active time, response time, capacity, formatted, system disk, type.
+  Performance and System Info show logical device block size alongside capacity when available. Older traces and mounted-volume fallbacks omit it. Set TASKMANAGER_CHECK_BLOCK_SIZE=1 and run live_disk_block_size to check the rendered value against diskutil, lsblk or Win32_DiskDrive. Linux weighted I/O milliseconds and Windows PDH supply average queue depth alongside directional latency in Performance and Settings. Disk and Network can switch the second plot between event rates and average sizes without moving the other plots. The marker and chart fade use the same clock as CPU view changes. Hover links both directions to throughput. Run the motion example with `--request-size --animation` and `--packet-size --animation`. Performance and Settings also chart read and write errors and driver retries per second when the source provides cumulative counters. The demo models a fault-free disk. Missing or reset counters leave gaps. TASKMANAGER_CHECK_DISK=1 with physical_storage_reaches_performance verified 36 directional event rates over nine intervals on an Apple SSD. Run the motion example with `--disk-events --animation` or `--network-events --animation` for animated tab changes and linked cursors.
 - **Network**: throughput graph with adaptive scale; receive/send, totals, interface,
   connection type, hardware address, IPv4/IPv6; "Connection details…" (opens
   Connections). Receive and send drops are separate from errors. Performance and Settings show multicast packets per second with linked cursors. macOS supplies both directions and Linux supplies receive only. Windows non-unicast totals also include broadcasts and are excluded. The MTU check verified 44 directional multicast totals and rates on 22 macOS interfaces. Average packet sizes use byte and packet rates from the same sample, with idle directions unavailable. Performance and System Info show the configured interface MTU in bytes when known. Older traces omit it. TASKMANAGER_CHECK_MTU=1 checks the live Performance readings against ifconfig, ip link or GetIfEntry2. macOS uses interface MIB counters, Linux reads /proc/net/dev with a sysfs fallback and Windows uses GetIfEntry2. Set TASKMANAGER_CHECK_DROPS=1 to check both totals in Performance. Verified on 22 macOS interfaces and three Ubuntu 24.04 ARM interfaces. The Linux sysfs fallback also passed with nonzero drops.
@@ -644,8 +632,8 @@ process and account names, paths and network addresses. It has no encryption.
 The browser shares the playback clock and seek index. During replay, telemetry
 pages read a separate history, the live sampler continues, and process actions
 are unavailable. The recorder also keeps up to 256
-on-demand reports (100,000 rows total) received while recording. Inventory and
-Disk Space pages show the latest captured report as of the selected sample.
+on-demand reports (100,000 rows total) received while recording. Inventory
+pages show the latest captured report as of the selected sample.
 Benchmarks still run locally.
 
 ### 5.11 Connections — `app/11-connections.png`
@@ -669,13 +657,10 @@ a solid accent pill. Right detail panel with key/value list, an info note (e.g. 
 Integrity Protection does not permit unloading…"), **Reveal in Finder**, **Copy
 Details**.
 
-### 5.14 Disk Space — `app/14-disk-space.png`
-Toolbar: volume menu, Group: File Size, View: Balls/Treemap, path; **Start** in the title
-row. Left: BubbleMap on a dark square; scan SegmentBar with status ("Sample scan ·
-Complete"); collapsible **Largest Files (100 tracked)**. Right: volume card (name,
-capacity, used/free bar), **File Type** legend with sizes, **Largest Folders**,
-**History** of the last ten scans with UTC timestamps. The selection slides between rows and keeps history in place as the folder breakdown changes. The scanner is a small parallel walker (jwalk) shared in spirit
-with HDTreeMap but implemented here.
+### 5.14 Disk Space (retired)
+Folder scanning and file maps belong to HDTreeMap. Rust Apps launches it independently.
+Task Manager retains disk telemetry and benchmarks. Older recordings can contain
+scan metadata. Round-trip that data without presenting a scanner or file browser.
 
 ### 5.15 Benchmarks — `app/15-benchmarks.png`
 Left list: CPU, GPU, Disk, Internet, **TaskManager Score**. Right: large title
@@ -774,7 +759,7 @@ commit.
 | M6 | Inventories | System Info, Startup apps, Users, Services (§5.4–5.7) on all three OSes. |
 | M7 | Hardware | Power & Freq, Processor (§5.8–5.9). |
 | M8 | Network & drivers | Connections, Drivers (§5.11, 5.13). |
-| M9 | Apps & disk | Installed Apps, Disk Space (§5.12, 5.14). |
+| M9 | Apps | Installed Apps (§5.12). |
 | M10 | Benchmarks | Gauge widget + CPU/GPU/Disk/Internet kernels + score (§5.15). |
 | M11 | Recorder | .tmtrace record/replay driving all pages (§5.10). |
 | M12 | Settings & polish | Settings page (§5.16), global shortcut, tray/menu bar item, persistence, About. |
@@ -789,7 +774,7 @@ The web build uses wasm-pack and Vite with relative asset URLs. CI serves the
 production bundle under `/TaskManager/` and checks navigation, live updates and
 Settings persistence in Chromium and Firefox. Firefox reloads during Settings navigation with the console check active across documents. The web shell checks for exceptions at the frame boundary so nested microtasks during a WebGL call cannot stop a live frame. A fresh profile follows prefers-reduced-motion live, including with blocked storage. Browser checks compare the live caption, restore a saved 30 fps override and switch back to Match System. They also cover service and startup selections across refresh, CPU load averages, queue and I/O counts and the GPU tiler preview. The README hero comes from this test.
 The [public demo](https://larsbrubaker.github.io/TaskManager/) deploys from main after a manual CI run passes. Use `node smoke.mjs --published` from `demo/` to check the live site.
-Physical device checks remain open. The production demo passed all 16 destinations in Chrome and Playwright WebKit on macOS and Playwright Firefox under Xvfb on Ubuntu ARM, including reduced motion, a saved 30 fps override and double-density WebGL2 fallback.
+Physical device checks remain open. The production demo passed all destinations in Chrome and Playwright WebKit on macOS and Playwright Firefox under Xvfb on Ubuntu ARM, including reduced motion, a saved 30 fps override and double-density WebGL2 fallback.
 
 ## 10. Open questions
 

@@ -1,7 +1,6 @@
 //! Virtualized, searchable snapshot tables. Only the report changes on refresh.
 mod apps;
 mod connections;
-mod disk;
 mod drivers;
 mod host;
 mod motion;
@@ -36,9 +35,7 @@ fn cell_label(
     let value = &report.rows[i][column];
     match (request, column) {
         (Request::Services | Request::Drivers, 1)
-        | (Request::Connections | Request::Applications | Request::Downloads, 2) => {
-            language.text(value)
-        }
+        | (Request::Connections | Request::Applications, 2) => language.text(value),
         (Request::Startup, 3) => startup::location(report, i, language),
         (Request::Startup, 1) => startup::account(report, i, language),
         _ => value,
@@ -55,7 +52,6 @@ struct Listing {
     descending: bool,
     selected: Option<usize>,
     filter: usize,
-    scope: Option<disk::Scope>,
 }
 impl Listing {
     fn filter(&mut self, request: Request, language: Language) {
@@ -73,9 +69,6 @@ impl Listing {
             .enumerate()
             .filter(|&(i, r)| {
                 let matches = match (request, self.filter) {
-                    (Request::Downloads, _) => {
-                        self.scope.is_none_or(|key| key.includes(&self.report, r))
-                    }
                     (Request::Applications, 1) => self
                         .report
                         .apps
@@ -131,31 +124,10 @@ impl Listing {
             .collect();
         if let Some(col) = self.sort {
             let rows = &self.report.rows;
-            let size = matches!(
-                (request, col),
-                (Request::Downloads, 1) | (Request::Volumes, 1 | 2)
-            );
             if request == Request::Connections && col >= 3 {
                 connections::sort(&self.report, &mut self.visible, col);
             } else if request == Request::Drivers && col >= 3 {
                 drivers::sort(&self.report, &mut self.visible, col);
-            } else if size {
-                self.visible.sort_by_key(|&i| {
-                    if request == Request::Downloads {
-                        self.report.file_sizes.get(i).copied().unwrap_or_default()
-                    } else {
-                        self.report
-                            .capacity
-                            .get(&rows[i][3])
-                            .map_or(0, |&(used, total)| {
-                                if col == 1 {
-                                    used
-                                } else {
-                                    total.saturating_sub(used)
-                                }
-                            })
-                    }
-                });
             } else if request == Request::Applications && col == 1 {
                 self.visible
                     .sort_by_key(|&i| self.report.apps.get(i).and_then(|a| a.size));
@@ -332,19 +304,9 @@ impl Browser {
             let key = (request, report.as_ref().map(|(i, _)| *i));
             if self.replay_sample.replace(Some(key)) != Some(key) {
                 self.apps.clear_marks();
-                if request == Request::Downloads {
-                    // Folder indices only identify a folder within one scan.
-                    if key.1 != Some(self.view.scan_index.get()) {
-                        self.view.scope.set(None);
-                    }
-                    if let Some(i) = key.1 {
-                        self.view.scan_index.set(i);
-                    }
-                }
                 self.update(|d| {
                     d.stale = false;
                     d.selected = None;
-                    d.scope = self.view.scope.get();
                     d.report = if let Some((i, report)) = report {
                         let mut copy = report.as_ref().clone();
                         copy.note = format!("Sample {}   ·   {}", i + 1, copy.note);
@@ -463,9 +425,9 @@ pub(in crate::ui) use visit::Visit;
 
 fn listing(state: &AppState, request: Request) -> Rc<Browser> {
     // Secondary reports have no search bar of their own. A user name
-    // filter must not hide login sessions, nor a file query hide volumes.
+    // filter must not hide login sessions.
     let view = match request {
-        Request::Sessions | Request::Volumes => Rc::default(),
+        Request::Sessions => Rc::default(),
         _ => state.browse(),
     };
     let sort = view.sort.get();
@@ -495,7 +457,6 @@ fn listing(state: &AppState, request: Request) -> Rc<Browser> {
             descending: sort.is_some_and(|(_, desc)| desc),
             sort: sort.map(|(col, _)| col).or(match request {
                 Request::Startup => Some(1),
-                Request::Volumes | Request::Downloads => None,
                 _ => Some(0),
             }),
             ..Default::default()

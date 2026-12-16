@@ -35,12 +35,12 @@ names no longer fit, hover over a section icon to see its name.
 In Settings, Page Up and Page Down move one section at a time. Home and End
 jump to the first and last sections. Escape dismisses an open menu first,
 then closes the floating panel or returns to the previous page.
-When you return, Task Manager restores your search, sort order, grouping,
-process list position and the completed disk scan you were exploring.
+When you return, Task Manager restores your search, sort order, grouping
+and process list position.
 Changing pages or switching between live and recorded data resets these
 view choices. Pending confirmations never reopen.
 
-All 15 sidebar pages have working views. Coverage varies with the OS and the counters available to the current user.
+All 14 sidebar pages have working views. Coverage varies with the OS and the counters available to the current user.
 
 - **Summary** shows recent activity and the busiest processes that fit in the window. Click a process to
   inspect it or a resource card to see its history.
@@ -53,8 +53,8 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   Performance device and CPU view on launch. When a selected
   device is out of view, the list scrolls with the highlight. Scroll manually
   to interrupt the move. Disk and network
-  headlines show the higher of the two transfer rates. Open Disk Space or
-  Connections from those charts.
+  headlines show the higher of the two transfer rates. Open Connections
+  from a network chart.
   CPU and System Info show package count and virtualization where reported.
   On Linux, the inventory records the frequency driver, governor and power
   preference separately. Each lists all distinct values when every logical
@@ -133,7 +133,6 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   alongside the in-flight count at the sampling instant. If discovery fails,
   Performance falls back to mounted volumes. Summary and Performance meters
   share the activity scale when available and otherwise show transfer rates.
-  Disk Space continues to scan mounted volumes and folders.
 - **Network** in Summary shows the busier direction as a percentage of its
   reported link speed. Performance separates receive and send, including
   different upload and download capacities. Link speeds come from the device
@@ -447,29 +446,14 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   The last sample finishes its slide after playback stops. In narrow windows,
   the recording actions wrap below the timeline to keep the slider usable.
   Go live returns to the latest
-  sample. Process actions are disabled during replay. Inventory reports and disk scans
+  sample. Process actions are disabled during replay. Inventory reports
   received during recording appear from their capture sample onward. Visit or refresh
   each inventory you want to capture. Benchmarks always measure the current device.
   Desktop users can save and open `.tmtrace` files. The browser keeps recordings
   in memory. Save before replacing a recording, opening another or closing the app.
   Recordings stop at 3,600 snapshots or one million cumulative process rows,
   whichever comes first. **Keep trace files private** because they can include
-  account names, executable paths, host names, IP addresses and scanned file names.
-- **Disk Space** shows mounted volumes. Press Start to scan the selected volume
-  or Folder to choose a directory. Scan Downloads stops at 100,000 entries.
-  The parallel scanner includes hidden files and skips symbolic links. Totals
-  reflect logical file sizes, so hard links can be counted more than once.
-  Switch between Balls and Treemap to explore the largest 100 files, select a
-  shape to see its path, or expand Largest files for a sortable list. The map
-  excludes empty files. Group by type or top-level folder for totals across
-  the entire scan. Folder colors show the largest file category by bytes.
-  Click a type or folder in the sidebar, or select a group on the map and
-  choose Show files, to see its matches among the 100 largest files. Sidebar
-  bars always show the share of total scanned bytes. A folder can have a
-  nonzero total even when none of its files made the top 100. Click All files
-  to remove that filter. You can explore recorded scans the same way.
-  History shows the last ten scans with UTC completion times. Select one to revisit it.
-  Stop or leave the page to cancel a scan. Demo scans use simulated files.
+  account names, executable paths, host names, IP addresses and, in older recordings, scanned file names.
 - **Benchmarks** measures the device running the app, even in demo mode. Choose
   a 64-bit integer mix, a double-precision logistic map or a 1 MiB memory copy.
   Desktop CPU tests run a single thread followed by up to 64 parallel workers. The browser runs
@@ -515,9 +499,9 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   in the browser. Use the section bar to jump to a group in the page or
   floating window. The panel fits a smaller window and restores its position when space returns. Hover over a section icon for its name.
   The selected card lights up as you navigate. Changing the theme or language
-  keeps your place. If you use the floating window during an inventory refresh
-  or disk scan, the work continues and the last results stay visible. A language
-  change updates scan progress and searches the translated labels again.
+  keeps your place. If you use the floating window during an inventory refresh,
+  the work continues and the last results stay visible. A language change
+  searches the translated labels again.
   Scrolling manually interrupts a jump. In Graphs, switch the
   live preview between CPU activity, GPU activity and memory, NPU active time,
   RAM, disk activity, network traffic, Energy and Thermals. Under Disk,
@@ -620,8 +604,7 @@ Run `cargo run -p taskmanager-core --example motion` to measure Flight Recorder 
 and software paint time at a virtual 60 Hz. Add `-- --frames` to save the animated
 frames under `target/motion/`. Use `-- --correlate` for linked chart inspection,
 `-- --cores` to compare processors, `-- --queue` for CPU demand, `-- --pressure` for linked stall history, `-- --paging` for Memory activity, `-- --iops` for linked drive charts, `-- --gpu` for GPU history, `-- --processor` for the Processor dashboard,
-`-- --disk` to measure transitions between the
-disk map views or `-- --compressed` for Summary with compressed history. Add `--animation` after `--` to export a looping PNG under
+or `-- --compressed` for Summary with compressed history. Add `--animation` after `--` to export a looping PNG under
 `target/motion/`. These timings exclude display presentation.
 Use `--device-scroll --animation` to follow the selection from CPU to Fan 1 and back.
 Use `--packets --animation` to inspect traffic and packet rates together.
@@ -650,7 +633,7 @@ For a desktop run, use
 It runs the integer and floating-point tests, saves both layouts at 1100 × 700
 and 800 × 600, and records the floating-point run in `target/cpu-benchmark.png`.
 
-Run `cargo run -p taskmanager-native --example gpu_pages` to render all 16
+Run `cargo run -p taskmanager-native --example gpu_pages` to render all 15
 pages in both themes with the native GPU backend, even when the window is
 covered. Append `-- --2x` for 2200 × 1400 output. The example clicks the real
 navigation controls, checks page changes and verifies that the Settings
@@ -771,7 +754,7 @@ override that default on subsequent visits.
 
 For the browser test, install Node.js 22 or newer. From `demo/`, run
 `bunx playwright install chromium` and `bun run test` after the build.
-The test serves `dist/` under `/TaskManager/`, visits all 16 destinations,
+The test serves `dist/` under `/TaskManager/`, visits all 15 destinations,
 checks that sampling continues and follows row selections through refreshes
 on Startup apps and Services. It checks CPU queue and I/O counts, load averages, disk timing and GPU engine previews,
 verifies two settings after a reload and tests WebGL 2 at double resolution

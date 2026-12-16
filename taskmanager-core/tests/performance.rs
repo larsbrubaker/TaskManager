@@ -373,8 +373,8 @@ fn performance_storage_and_network_open_the_corresponding_pages() {
     assert!(h.label_text("disk-response").ends_with(" ms"));
     assert!(h.rect("disk-response").x > h.rect("disk-activity").x);
     assert_eq!(h.label_text("transfer-window"), "60 samples");
-    h.click("storage-details");
-    assert_eq!(state.page(), Page::DiskSpace);
+    assert!(!h.visible("storage-details"));
+    assert_eq!(state.page(), Page::Performance);
     state.show_summary();
     h.frame();
     h.click("summary-network");

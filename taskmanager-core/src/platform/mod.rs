@@ -118,13 +118,6 @@ pub trait PlatformServices: Send + Sync {
     fn process_icons(&self) -> Option<inventory::apps::ProcessIcons> {
         None
     }
-    fn start_scan(&self, target: disk::Target) -> Result<disk::Job, String> {
-        if self.is_demo() {
-            disk::demo(target)
-        } else {
-            Err("Folder scanning is unavailable".into())
-        }
-    }
     fn uninstall(&self, _removal: inventory::apps::Removal, reply: inventory::Reply) {
         let _ = reply.send(Err("Uninstall unavailable".into()));
     }

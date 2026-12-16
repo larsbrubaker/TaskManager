@@ -53,12 +53,8 @@ pub(super) fn reverse(app: &mut App, scene: &str, tick: usize, frame: u32) -> Re
         super::inventory::select(app, tick % 2).map_err(|e| e.to_string())?;
     }
     // After two full trips, reverse the third jump during acceleration.
-    if tick == 2 && frame == 6 {
-        match scene {
-            "settings" => press(app, "jump-appearance")?,
-            "disk-list" => press(app, "disk-expand")?,
-            _ => {}
-        }
+    if scene == "settings" && tick == 2 && frame == 6 {
+        press(app, "jump-appearance")?;
     }
     Ok(())
 }

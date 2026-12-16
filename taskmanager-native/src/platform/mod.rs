@@ -485,13 +485,6 @@ impl PlatformServices for NativeServices {
         });
     }
 
-    fn start_scan(
-        &self,
-        target: taskmanager_core::platform::disk::Target,
-    ) -> Result<taskmanager_core::platform::disk::Job, String> {
-        inventory::scan::start(target)
-    }
-
     #[cfg(windows)]
     fn supports_inventory_settings(
         &self,

@@ -15,7 +15,7 @@ fn open(page: Page) -> Harness {
     h
 }
 #[test]
-fn report_filters_and_scan() {
+fn report_filters() {
     let _time = clock::scoped_virtual(None);
     let mut h = open(Page::StartupApps);
     for page in [
@@ -24,7 +24,6 @@ fn report_filters_and_scan() {
         Page::Drivers,
         Page::InstalledApps,
         Page::Services,
-        Page::DiskSpace,
     ] {
         h.state.set_page(page);
         h.frame();
@@ -32,13 +31,6 @@ fn report_filters_and_scan() {
         h.click("inventory-refresh");
         assert!(h.label_text("inventory-note").contains("Simulated"));
     }
-    h.click("Scan Downloads");
-    assert_eq!(h.label_text("inventory-count"), "4 of 4 shown");
-    h.click("file-tile-0");
-    h.click("inventory-search");
-    h.app.on_text_input("Studio");
-    h.frame();
-    assert_eq!(h.label_text("inventory-count"), "1 of 4 shown");
 }
 #[test]
 fn recorder_survives_navigation_and_replay_is_frozen() {
@@ -234,208 +226,19 @@ fn replay_inventories_appear_only_after_their_recorded_sample() {
     h.click("status-record");
     clock::advance(Duration::from_secs(1));
     h.state.tick_demo();
-    h.state.set_page(Page::DiskSpace);
+    h.state.set_page(Page::Services);
     h.frame();
-    h.click("Scan Downloads");
+    let count = h.label_text("inventory-count");
+    assert_eq!(count, "4 of 4 shown");
     h.click("status-stop");
     assert!(!h.visible("inventory-refresh"));
-    assert!(!h.visible("Scan Downloads"));
-    h.click("Recorded scan");
-    assert_eq!(h.label_text("inventory-count"), "4 of 4 shown");
+    assert_eq!(h.label_text("inventory-count"), count);
     h.click("status-play");
     assert!(h.label_text("inventory-note").contains("No report"));
     clock::advance(Duration::from_secs(1));
     h.state.tick_demo();
     h.frame();
-    assert_eq!(h.label_text("inventory-count"), "4 of 4 shown");
-}
-
-#[test]
-fn disk_view_switch_animates_and_preserves_selection() {
-    use agg_gui::{Key, Modifiers};
-    let _time = clock::scoped_virtual(None);
-    let mut h = open(Page::DiskSpace);
-    assert_eq!(h.label_text("inventory-count"), "100 of 100 shown");
-    h.click("file-tile-0");
-    assert!(h.label_text("disk-path").contains("Studio 01.mov"));
-    let start = h.rect("file-tile-0");
-    h.click("disk-view");
-    h.app.on_key_down(Key::ArrowDown, Modifiers::default());
-    h.app.on_key_down(Key::Enter, Modifiers::default());
-    h.frame();
-    clock::advance(Duration::from_millis(95));
-    h.frame();
-    let middle = h.rect("file-tile-0");
-    clock::advance(Duration::from_millis(305));
-    h.frame();
-    let end = h.rect("file-tile-0");
-    assert_ne!(start, middle);
-    assert_ne!(middle, end);
-    assert!((start.x - end.x).abs() > (middle.x - end.x).abs());
-    assert!(h.label_text("disk-path").contains("Studio 01.mov"));
-    h.click("disk-expand");
-    h.click("file-tile-1");
-    assert!(h.label_text("disk-path").contains("Release 01.zip"));
-}
-
-#[test]
-fn disk_history_survives_navigation_and_can_be_cleared() {
-    let _time = clock::scoped_virtual(None);
-    let mut h = open(Page::DiskSpace);
-    h.click("Scan Downloads");
-    h.state.set_page(Page::Processes);
-    h.frame();
-    h.state.set_page(Page::DiskSpace);
-    h.frame();
-    assert!(h.label_text("disk-path").contains("Downloads"));
-    h.click("disk-history-1");
-    assert_eq!(h.label_text("inventory-count"), "100 of 100 shown");
-    h.click("disk-clear");
-    assert!(!h.visible("disk-history-0"));
-    h.click("disk-start");
-    assert!(h.visible("disk-history-0"));
-}
-
-#[test]
-fn disk_scan_progress_stop_and_worker_error_keep_previous_result() {
-    use std::sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc::Sender,
-        Arc, Mutex,
-    };
-    use taskmanager_core::{
-        platform::{
-            disk::{Event, Job, Target},
-            inventory::{Reply, Report, Request},
-        },
-        ActionError, PlatformServices, ProcessKey,
-    };
-    #[derive(Default)]
-    struct Scanner(Mutex<Option<(Sender<Event>, Arc<AtomicBool>)>>);
-    impl PlatformServices for Scanner {
-        fn is_demo(&self) -> bool {
-            false
-        }
-        fn request_inventory(&self, _: Request, reply: Reply) {
-            reply
-                .send(Ok(Report {
-                    rows: vec![["Volume".into(), "1".into(), "2".into(), "/".into()]],
-                    ..Default::default()
-                }))
-                .unwrap();
-        }
-        fn start_scan(&self, _: Target) -> Result<Job, String> {
-            let (job, tx, stop) = Job::channel();
-            *self.0.lock().unwrap() = Some((tx, stop));
-            Ok(job)
-        }
-        fn end_process(&self, _: ProcessKey, _: bool) -> Result<(), ActionError> {
-            Err(ActionError::Unsupported)
-        }
-        fn open_url(&self, _: &str) -> Result<(), ActionError> {
-            Err(ActionError::Unsupported)
-        }
-    }
-    let _time = clock::scoped_virtual(None);
-    let mut h = open(Page::DiskSpace);
-    let scanner = Arc::new(Scanner::default());
-    h.state.set_page(Page::Summary);
-    h.frame();
-    h.state.set_services(scanner.clone());
-    h.state.set_page(Page::DiskSpace);
-    h.frame();
-    h.click("disk-folder");
-    let (tx, cancel) = scanner.0.lock().unwrap().take().unwrap();
-    tx.send(Event::Progress {
-        root: "Test".into(),
-        files: 320,
-        bytes: 1024,
-        errors: 1,
-    })
-    .unwrap();
-    h.frame();
-    assert!(h.label_text("inventory-note").contains("320 files"));
-    assert!(h.visible("disk-progress"));
-    for theme in [
-        taskmanager_core::ThemeChoice::Dark,
-        taskmanager_core::ThemeChoice::Light,
-    ] {
-        h.state.set_theme(theme);
-        h.frame();
-        assert!(
-            !cancel.load(Ordering::Relaxed),
-            "theme change cancelled scan"
-        );
-        assert!(scanner.0.lock().unwrap().is_none());
-        assert!(h.label_text("inventory-note").contains("320 files"));
-    }
-    use taskmanager_core::language::Language;
-    for (language, expected) in [
-        (Language::Spanish, "320 archivos"),
-        (Language::English, "320 files"),
-    ] {
-        h.state.edit_settings(|p| p.language = language);
-        h.frame();
-        assert!(h.label_text("inventory-note").contains(expected));
-        assert!(!cancel.load(Ordering::Relaxed));
-    }
-    h.click("disk-stop");
-    assert!(cancel.load(Ordering::Relaxed));
-    assert!(tx.send(Event::Cancelled).is_err());
-    h.click("disk-start");
-    let (tx, _) = scanner.0.lock().unwrap().take().unwrap();
-    tx.send(Event::Failed("Folder unavailable".into())).unwrap();
-    h.frame();
-    assert!(h
-        .label_text("inventory-note")
-        .contains("Folder unavailable"));
-    assert_eq!(h.label_text("inventory-count"), "100 of 100 shown");
-    h.click("disk-start");
-    let (tx, cancel) = scanner.0.lock().unwrap().take().unwrap();
-    h.state.set_page(Page::Settings);
-    h.frame();
-    assert!(cancel.load(Ordering::Relaxed));
-    assert!(tx.send(Event::Cancelled).is_err());
-}
-
-#[test]
-fn disk_groups_use_full_scan_totals_and_track_selection() {
-    use agg_gui::{Key, Modifiers};
-    let _time = clock::scoped_virtual(None);
-    let mut h = open(Page::DiskSpace);
-    for expected in ["6 groups", "5 groups"] {
-        h.click("disk-group");
-        h.app.on_key_down(Key::ArrowDown, Modifiers::default());
-        h.app.on_key_down(Key::Enter, Modifiers::default());
-        h.frame();
-        assert_eq!(h.label_text("inventory-count"), expected);
-        h.click("file-tile-0");
-        assert!(h.label_text("disk-path").contains("Media"));
-    }
-    h.click("Scan Downloads");
-    assert_eq!(h.label_text("inventory-count"), "1 group");
-    h.click("file-tile-100");
-    assert!(h.label_text("disk-path").contains("Files at root"));
-}
-
-#[test]
-fn disk_map_respects_reduced_motion() {
-    use agg_gui::{Key, Modifiers};
-    let _time = clock::scoped_virtual(None);
-    let mut h = open(Page::DiskSpace);
-    h.state
-        .edit_settings(|p| p.motion = taskmanager_core::settings::Motion::Off);
-    h.frame();
-    let circle = h.rect("file-tile-0");
-    h.click("disk-view");
-    h.app.on_key_down(Key::ArrowDown, Modifiers::default());
-    h.app.on_key_down(Key::Enter, Modifiers::default());
-    h.frame();
-    let tile = h.rect("file-tile-0");
-    assert_ne!(circle, tile);
-    clock::advance(Duration::from_secs(1));
-    h.frame();
-    assert_eq!(tile, h.rect("file-tile-0"));
+    assert_eq!(h.label_text("inventory-count"), count);
 }
 
 #[test]

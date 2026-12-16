@@ -139,7 +139,6 @@ fn find_selects_the_filter_across_all_searchable_pages() {
         Page::InstalledApps,
         Page::Drivers,
         Page::Connections,
-        Page::DiskSpace,
     ] {
         h.state.set_page(page);
         h.frame();

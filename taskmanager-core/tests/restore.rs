@@ -231,3 +231,23 @@ fn restored_section_uses_its_name_when_desktop_controls_change_the_order() {
     let saved: serde_json::Value = serde_json::from_str(&profile.load().unwrap().unwrap()).unwrap();
     assert_eq!(saved["settings_page"]["section"], "Desktop");
 }
+
+#[test]
+fn retired_disk_page_falls_back_to_summary_without_losing_preferences() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let profile = Profile::default();
+    profile
+        .save(r#"{"page":"disk-space","smooth":false,"spacing":"Px8"}"#)
+        .unwrap();
+    let state = AppState::new();
+    state.load_settings(Box::new(profile), None);
+    assert_eq!(state.page(), Page::Summary);
+    assert!(!state.settings().smooth);
+    assert_eq!(
+        state.settings().spacing,
+        taskmanager_core::settings::Spacing::Px8
+    );
+    assert!(Page::from_id("disk-space").is_none());
+    assert_eq!(Page::SIDEBAR.last(), Some(&Page::Benchmarks));
+}

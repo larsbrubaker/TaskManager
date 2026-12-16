@@ -62,8 +62,6 @@ pub mod fa {
     pub const TH_LARGE: char = '\u{f009}';
     /// fa-cube — Drivers.
     pub const CUBE: char = '\u{f1b2}';
-    /// fa-pie-chart — Disk Space.
-    pub const PIE_CHART: char = '\u{f200}';
     /// fa-clock-o — Benchmarks.
     pub const CLOCK_O: char = '\u{f017}';
     /// fa-cog — Settings.
@@ -105,7 +103,7 @@ pub mod fa {
     pub const TIMES_CIRCLE: char = '\u{f057}';
     pub const SHIELD: char = '\u{f132}';
     pub const EXCHANGE: char = '\u{f0ec}';
-    pub const ALL: [char; 45] = [
+    pub const ALL: [char; 44] = [
         SHIELD,
         EXCHANGE,
         FILES_O,
@@ -133,7 +131,6 @@ pub mod fa {
         GLOBE,
         TH_LARGE,
         CUBE,
-        PIE_CHART,
         CLOCK_O,
         COG,
         PAINT_BRUSH,

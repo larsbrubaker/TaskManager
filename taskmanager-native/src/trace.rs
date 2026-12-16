@@ -227,6 +227,29 @@ mod tests {
         }
     }
     #[test]
+    fn old_disk_reports_survive_opening_and_resaving_a_recording() {
+        use taskmanager_core::platform::inventory::{Report, Request};
+        let mut trace = example();
+        let mut volume = Report::default();
+        volume.capacity.insert("/".into(), (42, 120));
+        let mut files = Report::default();
+        files.scan.get_or_insert_default().bytes = 42;
+        files.file_sizes.push(42);
+        trace.reports.push((0, Request::Volumes, Arc::new(volume)));
+        trace.reports.push((1, Request::Downloads, Arc::new(files)));
+        for _ in 0..2 {
+            let mut buf = Vec::new();
+            write_trace(&mut buf, &trace).unwrap();
+            trace = read_trace(&buf[..]).unwrap();
+        }
+        assert_eq!(trace.samples.len(), 2);
+        assert_eq!(trace.reports[0].1, Request::Services);
+        assert_eq!(trace.reports[1].2.capacity["/"], (42, 120));
+        assert_eq!(trace.reports[2].2.scan.as_ref().unwrap().bytes, 42);
+        assert_eq!(trace.reports[2].2.file_sizes, [42]);
+    }
+
+    #[test]
     fn older_process_rows_leave_uptime_unavailable() {
         let mut json =
             serde_json::to_value(ProcessRow::new(ProcessKey::new(12, 34), "old")).unwrap();

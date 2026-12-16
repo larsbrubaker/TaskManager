@@ -11,6 +11,7 @@ pub enum Request {
     Connections,
     Applications,
     Drivers,
+    // Older Flight Recorder files can carry these two inventory reports.
     Volumes,
     Downloads,
     Sessions,
@@ -329,24 +330,10 @@ pub(super) fn sample(request: Request) -> Report {
             ["Pen Tablet", "Not loaded", "5.2", "demo.tablet"],
             ["Virtual Display", "Not loaded", "1.9", "demo.display"],
         ],
-        Volumes => vec![
-            ["Macintosh HD", "", "", "/"],
-            ["Archive", "", "", "/Volumes/Archive"],
-        ],
+        Volumes | Downloads => vec![],
         Sessions => vec![
             ["demo", "Signed in", "console", "09:12"],
             ["demo", "Signed in", "ttys001", "09:26"],
-        ],
-        Downloads => vec![
-            ["Studio.mov", "4.8 GB", "mov", "~/Downloads/Studio.mov"],
-            ["Archive.zip", "1.2 GB", "zip", "~/Downloads/Archive.zip"],
-            [
-                "Panorama.tiff",
-                "282 MB",
-                "tiff",
-                "~/Downloads/Panorama.tiff",
-            ],
-            ["Manual.pdf", "14 MB", "pdf", "~/Downloads/Manual.pdf"],
         ],
     };
     let mut report = Report {
@@ -365,25 +352,10 @@ pub(super) fn sample(request: Request) -> Report {
         startup_triggers: Default::default(),
         incomplete_startup_sources: Vec::new(),
         scan: None,
-        file_sizes: if request == Downloads {
-            vec![4_800_000_000, 1_200_000_000, 282_000_000, 14_000_000]
-        } else {
-            vec![]
-        },
+        file_sizes: vec![],
         rows: entries.into_iter().map(|r| r.map(String::from)).collect(),
         note: "Simulated inventory".into(),
-        capacity: if request == Volumes {
-            [
-                ("/".into(), (342_000_000_000, 1_000_555_581_440)),
-                (
-                    "/Volumes/Archive".into(),
-                    (120_000_000_000, 1_000_000_000_000),
-                ),
-            ]
-            .into()
-        } else {
-            Default::default()
-        },
+        capacity: Default::default(),
     };
     if request == Connections {
         report.updated_utc = Some(1797100800);
@@ -452,26 +424,6 @@ pub(super) fn sample(request: Request) -> Report {
             );
         }
     }
-    for (i, row) in report.rows.iter_mut().enumerate() {
-        if let Some(&size) = report.file_sizes.get(i) {
-            row[1] = crate::format::format_bytes(size);
-        }
-        if let Some(&(used, total)) = report.capacity.get(&row[3]) {
-            row[1] = crate::format::format_bytes(used);
-            row[2] = crate::format::format_bytes(total - used);
-        }
-    }
-    if request == Downloads {
-        let mut summary = super::disk::Summary {
-            root: "~/Downloads".into(),
-            ..Default::default()
-        };
-        for (row, size) in report.rows.iter().zip(&report.file_sizes) {
-            summary.add(&row[2], *size);
-        }
-        summary.direct = summary.bytes;
-        report.scan = Some(summary);
-    }
     report
 }
 
@@ -479,11 +431,19 @@ pub(super) fn sample(request: Request) -> Report {
 mod tests {
     use super::*;
     #[test]
-    fn demo_capacity_matches_machine_and_formatted_values() {
-        let disk = sample(Request::Volumes);
-        let (used, total) = disk.capacity["/"];
-        assert_eq!(total, 1_000_555_581_440);
-        assert_eq!(disk.rows[0][1], crate::format::format_bytes(used));
-        assert_eq!(disk.rows[0][2], crate::format::format_bytes(total - used));
+    fn old_recorded_disk_reports_survive_a_round_trip() {
+        for name in ["Volumes", "Downloads"] {
+            let encoded = format!(r#""{name}""#);
+            let request: Request = serde_json::from_str(&encoded).unwrap();
+            assert_eq!(serde_json::to_string(&request).unwrap(), encoded);
+        }
+        let mut report = Report::default();
+        report.capacity.insert("/".into(), (20, 80));
+        let scan = report.scan.get_or_insert_default();
+        scan.files = 2;
+        scan.bytes = 20;
+        let copy: Report = serde_json::from_slice(&serde_json::to_vec(&report).unwrap()).unwrap();
+        assert_eq!(copy.capacity["/"], (20, 80));
+        assert_eq!(copy.scan.unwrap().bytes, 20);
     }
 }

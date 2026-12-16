@@ -85,7 +85,7 @@ try {
   const title = () => page.screenshot({ clip: { x: 290, y: 6, width: 285, height: 42 } });
   const titles = new Set([(await title()).toString("base64")]);
   for (const [i, y] of [65, 101, 138, 174, 210, 247, 307, 343, 380,
-                        416, 452, 489, 525, 561, 773].entries()) {
+                        416, 452, 489, 525, 773].entries()) {
     await page.mouse.click(65, y);
     await page.waitForTimeout(400);
     if (y === 65) {
@@ -355,7 +355,7 @@ try {
       assert(lastJob.equals(await detail()), "Refresh lost the selected job");
       assert(firstJob.equals(await selectRow(0)), "Could not return to the first job");
     }
-    if (y === 561) {
+    if (y === 525) {
       // Restrict the completion check to the score digits. Button states
       // and in-progress dial updates can change before the suite finishes.
       const score = () => page.screenshot({clip: {x: 266, y: 671, width: 146, height: 24}});

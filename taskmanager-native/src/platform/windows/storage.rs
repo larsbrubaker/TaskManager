@@ -1,5 +1,4 @@
-//! One wildcard PDH query samples all physical disks. Disk Space retains
-//! its independent volume list. No raw disk read or write access required.
+//! One wildcard PDH query samples all physical disks without raw disk access.
 use super::pdh::Query;
 use std::{
     mem::offset_of,
