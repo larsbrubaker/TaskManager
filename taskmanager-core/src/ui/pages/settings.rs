@@ -181,6 +181,28 @@ fn close_hint(state: &AppState, f: &Fonts) -> View {
     )
 }
 
+fn spacing_hint(state: &AppState, f: &Fonts) -> View {
+    let (key, state, fonts) = (state.clone(), state.clone(), f.clone());
+    Box::new(
+        Rebuilder::new(
+            move || key.settings_version(),
+            move || {
+                let prefs = state.settings();
+                let hint = match prefs.spacing {
+                    Spacing::Fit | Spacing::Uniform if prefs.compress => {
+                        "Compression uses equal widths for groups of readings."
+                    }
+                    Spacing::Fit => "Recent readings get more room on the right.",
+                    Spacing::Uniform => "Spread readings evenly across the chart.",
+                    _ => "Show as many columns as fit at this spacing.",
+                };
+                Box::new(option_hint(&fonts, hint).with_name("spacing-hint"))
+            },
+        )
+        .with_h_anchor(HAnchor::STRETCH),
+    )
+}
+
 fn motion_hint(state: &AppState, f: &Fonts) -> View {
     let (key, state, fonts) = (state.clone(), state.clone(), f.clone());
     // Only replace the caption. An OS change must not close the open menu.
@@ -365,10 +387,10 @@ fn content(s: &AppState, f: &Fonts, floating: bool, navigation: Navigation) -> V
                 "Round transitions between adjacent readings.",
                 controls.switch("pref-smooth", |p| p.smooth, |p, v| p.smooth = v),
             ),
-            option(
+            described_option(
                 f,
-                "Pixels per update",
-                "Expand recent history, use even spacing or set a fixed gap.",
+                "Sample spacing",
+                spacing_hint(s, f),
                 controls.menu(
                     f,
                     "pref-spacing",

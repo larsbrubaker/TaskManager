@@ -417,3 +417,47 @@ fn floating_settings_stays_reachable_through_host_resize_without_losing_the_visi
     assert_eq!(bounds(&h), resized);
     assert!(h.is_marked("pref-shortcut"));
 }
+
+#[test]
+fn spacing_hint_explains_the_active_scale_without_remounting_the_menu() {
+    use taskmanager_core::settings::{Motion, Spacing};
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _time = clock::scoped_virtual(None);
+    for floating in [false, true] {
+        let state = AppState::new();
+        state.start_demo();
+        state.edit_settings(|p| {
+            p.motion = Motion::Off;
+            p.floating_settings = floating;
+        });
+        let mut h = Harness::with_state(state);
+        h.click("settings-button");
+        h.click("jump-graphs");
+        h.mark("pref-spacing");
+        let hint = |h: &Harness| h.label_text("spacing-hint");
+        let recent = hint(&h);
+        assert!(recent.contains("right"));
+        h.click("pref-compress");
+        assert!(hint(&h).contains("equal"));
+        assert_eq!(h.state.settings().spacing, Spacing::Fit);
+        h.click("pref-compress");
+        assert_eq!(hint(&h), recent);
+        h.state.edit_settings(|p| p.spacing = Spacing::Uniform);
+        h.frame();
+        assert!(hint(&h).contains("evenly"));
+        h.state.edit_settings(|p| p.spacing = Spacing::Px8);
+        h.frame();
+        assert!(hint(&h).contains("fit"));
+        assert!(h.is_marked("pref-spacing"));
+        h.state.edit_settings(|p| {
+            p.language = taskmanager_core::language::Language::Spanish;
+            p.spacing = Spacing::Fit;
+        });
+        h.frame();
+        assert!(hint(&h).contains("derecha"));
+        h.click("pref-compress");
+        assert!(hint(&h).contains("mismo ancho"));
+        let label = control::<agg_gui::Label>(&h, "spacing-hint");
+        assert_eq!(label.shown_text(), label.text_str());
+    }
+}

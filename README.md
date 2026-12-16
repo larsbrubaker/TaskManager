@@ -551,7 +551,7 @@ All 14 sidebar pages have working views. Coverage varies with the OS and the cou
   Cascadia Code) and animation rate (off, 30, 60 or 120 fps). With no readable profile,
   Task Manager starts with motion off if the desktop or browser requests reduced
   motion. Otherwise it starts at 60 fps. A saved rate takes precedence.
-  Settings → Graphs → Pixels per update defaults to Recent detail. Readings spread out
+  Settings → Graphs → Sample spacing defaults to Recent detail. Readings spread out
   on the right and gradually move closer together as they age. Even spacing fits the
   same readings uniformly. Fixed spacing keeps each update 2, 4, 8, 12 or 16 logical
   pixels apart and clips older points when space runs out. Compression uses even columns. On larger Summary

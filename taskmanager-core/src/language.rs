@@ -84,10 +84,11 @@ impl Language {
             "Round transitions between adjacent readings." => {
                 "Suaviza la línea entre lecturas consecutivas."
             }
-            "Pixels per update" => "Píxeles por actualización",
-            "Expand recent history, use even spacing or set a fixed gap." => {
-                "Amplía lo reciente, usa espacios iguales o fija la separación."
-            }
+            "Sample spacing" => "Separación de muestras",
+            "Compression uses equal widths for groups of readings." => "La compresión asigna el mismo ancho a cada grupo.",
+            "Recent readings get more room on the right." => "Más espacio a la derecha para las lecturas recientes.",
+            "Spread readings evenly across the chart." => "Distribuye las lecturas de manera uniforme.",
+            "Show as many columns as fit at this spacing." => "Muestra las columnas que caben con esta separación.",
             "Recent detail" => "Detalle reciente",
             "Even spacing" => "Espacio uniforme",
             "Color by resource" => "Color por recurso",
