@@ -46,11 +46,19 @@ use picker::available;
 
 #[derive(Clone, Default)]
 pub(super) struct Preview(Rc<RefCell<Mix>>);
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum TabStyle {
+    Icons,
+    Tight,
+    #[default]
+    Full,
+}
+
 struct Mix {
+    tab_style: TabStyle,
     tabs: Rc<RefCell<nav::TabSlide>>,
     selected: Plot,
     shown: Plot,
-    compact: bool,
     compact_source: bool,
     choices: [bool; CHOICES.len()],
     selected_ids: [Option<String>; CHOICES.len()],
@@ -64,9 +72,9 @@ impl Default for Mix {
     fn default() -> Self {
         Self {
             tabs: Default::default(),
+            tab_style: TabStyle::Full,
             selected: Plot::Cpu,
             shown: Plot::Cpu,
-            compact: false,
             compact_source: false,
             choices: [false; CHOICES.len()],
             selected_ids: Default::default(),
@@ -137,15 +145,23 @@ impl Preview {
 
     pub(super) fn advance(&self, s: &AppState, width: f64, menu_open: impl FnOnce() -> bool) {
         let mut mix = self.0.borrow_mut();
-        if mix.compact != (width < 680.) {
-            mix.compact = width < 680.;
+        let style = if width < 680. {
+            TabStyle::Icons
+        } else if width < navigation::WIDTH {
+            TabStyle::Tight
+        } else {
+            TabStyle::Full
+        };
+        let compact = style == TabStyle::Icons;
+        if (mix.tab_style == TabStyle::Icons) != compact {
             mix.revision = mix.revision.wrapping_add(1);
         }
+        mix.tab_style = style;
         // Resize the tabs immediately, but defer replacing menu captions
         // until an in-progress keyboard or pointer selection is committed.
         let open = std::cell::LazyCell::new(menu_open);
-        if mix.compact_source != mix.compact && !*open {
-            mix.compact_source = mix.compact;
+        if mix.compact_source != compact && !*open {
+            mix.compact_source = compact;
         }
         if let Some(data) = s.telemetry() {
             mix.refresh(&data, || *open);
@@ -232,7 +248,7 @@ fn panel(
     };
     // Choose from settings and available space alone. Changing digits
     // must never move the chart or the controls beneath the preview.
-    let compact = preview.0.borrow().compact;
+    let compact = preview.0.borrow().tab_style == TabStyle::Icons;
     let extended = prefs.compress || prefs.spacing.pixels().is_some();
     let npu = device.is_some_and(|d| matches!(d.id, SeriesId::NpuActive(_)));
     let gpu = device.is_some_and(|d| matches!(d.id, SeriesId::GpuUtil(_)));

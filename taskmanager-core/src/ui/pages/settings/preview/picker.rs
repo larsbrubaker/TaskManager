@@ -253,8 +253,8 @@ impl Mix {
     fn has_controls(&self) -> bool {
         self.choices[1..].contains(&true) || self.inventory.entries(Plot::Cpu).len() > 1
     }
-    fn strip_key(&self) -> ([bool; CHOICES.len()], bool, bool) {
-        (self.choices, self.compact, self.has_controls())
+    fn strip_key(&self) -> ([bool; CHOICES.len()], TabStyle, bool) {
+        (self.choices, self.tab_style, self.has_controls())
     }
 }
 
@@ -306,7 +306,7 @@ impl Preview {
         let strip = Rebuilder::new(
             revision_of(move || version.0.borrow().strip_key()),
             move || {
-                let (choices, compact, visible) = preview.0.borrow().strip_key();
+                let (choices, style, visible) = preview.0.borrow().strip_key();
                 if !visible {
                     return Box::new(FlexRow::new()) as View;
                 }
@@ -316,7 +316,7 @@ impl Preview {
                         continue;
                     }
                     let (click, s) = (preview.clone(), state.clone());
-                    let button = if compact {
+                    let button = if style == TabStyle::Icons {
                         Button::new(icon.to_string(), f.ui.clone())
                             .with_tooltip(f.tr(title))
                             .with_min_size(agg_gui::Size::new(27., 24.))
@@ -324,9 +324,13 @@ impl Preview {
                     } else {
                         Button::new(f.tr(title), f.ui.clone()).with_font_size(12.)
                     };
+                    let button = if style == TabStyle::Full {
+                        button
+                    } else {
+                        button.with_compact()
+                    };
                     tabs = tabs.add(Box::new(
                         button
-                            .with_compact()
                             .with_ghost()
                             .with_active_fn(|| false)
                             .with_name(id)

@@ -10,7 +10,7 @@ use std::{
 
 const GAP: f64 = 12.;
 const PAD: f64 = 14.;
-const WIDTH: f64 = 780.;
+pub(super) const WIDTH: f64 = 780.;
 const HEIGHT: f64 = 40.;
 pub(super) const PREVIEW: f64 = 126.;
 pub(super) struct Section {

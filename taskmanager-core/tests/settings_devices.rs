@@ -749,3 +749,38 @@ fn preview_strip_leaves_room_for_the_device_name_at_intermediate_widths() {
         }
     }
 }
+
+#[test]
+fn preview_strip_retains_full_size_targets_at_the_web_demo_width() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_demo();
+    state.set_page(Page::Settings);
+    state.edit_settings(|p| p.motion = Motion::Off);
+    let mut h = Harness::with_state(state);
+    h.size = Size::new(1242., 791.);
+    h.frame();
+    h.click("jump-graphs");
+    for width in [1242., 940., 1242.] {
+        h.size.width = width;
+        h.frame();
+        if width == 1242. {
+            for (name, x) in [
+                ("gpu", 738.),
+                ("npu", 787.),
+                ("memory", 844.),
+                ("disk", 903.),
+                ("network", 967.),
+                ("energy", 1021.),
+                ("thermals", 1083.),
+            ] {
+                let r = h.rect(&format!("preview-{name}"));
+                assert!(
+                    r.width >= 48. && (x - r.x - r.width / 2.).abs() < 10.,
+                    "{name}: {r:?}"
+                );
+            }
+        }
+    }
+}
