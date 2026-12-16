@@ -112,6 +112,18 @@ impl Mix {
         } else {
             -self.phase
         };
+        // While the same graph is leaving, only the destination has changed.
+        // Preserve the handoff time across inputs between frames. A missing
+        // source (phase zero) or a reversal needs its own incoming curve.
+        if start < 0.
+            && mode != Motion::Off
+            && self
+                .fade
+                .as_ref()
+                .is_some_and(|fade| fade.last_value() < 0. && !fade.ended_by(agg_gui::clock::now()))
+        {
+            return;
+        }
         self.fade = Some(Transition::fade_phase(start, mode));
     }
     fn advance(&mut self, choices: [bool; CHOICES.len()], mode: Motion) {

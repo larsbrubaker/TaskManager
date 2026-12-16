@@ -151,3 +151,55 @@ fn losing_the_whole_tab_keeps_the_pending_destination_and_its_deadline() {
     assert!(mix.shown == Plot::Memory && mix.fade.is_none());
     assert_eq!(mix.opacity(), 1.);
 }
+
+#[test]
+fn rapid_choices_before_the_handoff_share_one_fade() {
+    let _clock = clock::scoped_virtual(None);
+    for mode in [Motion::Fps30, Motion::Fps60, Motion::Fps120] {
+        let mut mix = Mix::default();
+        let choices = [true; CHOICES.len()];
+        mix.choose(Plot::Memory, mode);
+        clock::advance(Duration::from_millis(40));
+        mix.advance(choices, mode);
+        let before = mix.opacity();
+        // Two more inputs while the renderer is busy. Neither destination
+        // has appeared, so the original CPU graph should keep fading out.
+        clock::advance(Duration::from_millis(25));
+        mix.choose(Plot::Disk, mode);
+        clock::advance(Duration::from_millis(25));
+        mix.choose(Plot::Network, mode);
+        assert_eq!(mix.opacity(), before);
+        clock::advance(Duration::from_millis(50));
+        mix.advance(choices, mode);
+        assert!(
+            mix.shown == Plot::Network && (0.12..0.27).contains(&mix.opacity()),
+            "{mode:?}"
+        );
+        assert_eq!(mix.revision, 1);
+        clock::advance(Duration::from_millis(70));
+        mix.advance(choices, mode);
+        assert_eq!(mix.opacity(), 1.);
+        assert!(mix.fade.is_none());
+    }
+}
+
+#[test]
+fn a_choice_after_a_suspended_frame_gets_a_fresh_fade() {
+    let _clock = clock::scoped_virtual(None);
+    let mut mix = Mix::default();
+    let mode = Motion::Fps60;
+    let choices = [true; CHOICES.len()];
+    mix.choose(Plot::Memory, mode);
+    clock::advance(Duration::from_secs(1));
+    mix.choose(Plot::Disk, mode);
+    mix.advance(choices, mode);
+    assert!(mix.shown == Plot::Cpu);
+    assert_eq!(mix.opacity(), 1.);
+    clock::advance(Duration::from_millis(50));
+    mix.advance(choices, mode);
+    assert!((0.45..0.6).contains(&mix.opacity()));
+    mix.choose(Plot::Network, Motion::Off);
+    mix.advance(choices, Motion::Off);
+    assert!(mix.shown == Plot::Network && mix.fade.is_none());
+    assert_eq!(mix.opacity(), 1.);
+}
