@@ -79,6 +79,13 @@ pub(super) fn spanish(original: &str) -> &str {
         "Original size of tagged pages in the compressor" => {
             "Tamaño original de las páginas etiquetadas en el compresor"
         }
+        "Active and inactive by type" => "Activas e inactivas por tipo",
+        "Anonymous pages on the active and inactive lists" => {
+            "Páginas anónimas en las listas activa e inactiva"
+        }
+        "File-backed pages on the active and inactive lists" => {
+            "Páginas de archivos en las listas activa e inactiva"
+        }
         "Page backing" => "Respaldo de páginas",
         "Anonymous" => "Anónimas",
         "File-backed" => "De archivos",

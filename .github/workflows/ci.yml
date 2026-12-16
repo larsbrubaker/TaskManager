@@ -104,6 +104,12 @@ jobs:
         timeout-minutes: 3
         run: bash scripts/check-systemd.sh
 
+      - name: Compare Memory and Settings with Linux page lists
+        if: runner.os == 'Linux'
+        env:
+          TASKMANAGER_CHECK_PAGE_LISTS: "1"
+        run: cargo test -p taskmanager-native active_and_inactive_memory_reach_performance -- --nocapture
+
       - name: Compare Performance with Linux diskstats (read only)
         if: runner.os == 'Linux'
         env:

@@ -139,6 +139,8 @@ pub enum SeriesId {
     ZeroFilled,
     TaggedResident,
     TaggedCompressed,
+    ListAnonymous,
+    ListFileBacked,
 }
 
 impl MemorySample {
@@ -218,6 +220,13 @@ pub fn snapshot_series(s: &Snapshot) -> Vec<(SeriesId, Reading<f32>)> {
         out.push((
             SeriesId::TaggedCompressed,
             tagged.compressed.map(|n| n as f32),
+        ));
+    }
+    if let Some(backing) = s.memory.list_backing {
+        out.push((SeriesId::ListAnonymous, backing.anonymous.map(|n| n as f32)));
+        out.push((
+            SeriesId::ListFileBacked,
+            backing.file_backed.map(|n| n as f32),
         ));
     }
     if let Some(backing) = s.memory.backing {

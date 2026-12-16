@@ -558,6 +558,7 @@ fn panel(
                 Comparison::Cache => ["settings-cached", "settings-purgeable"],
                 Comparison::Lists => ["settings-active", "settings-inactive"],
                 Comparison::Tagged => ["settings-tagged-resident", "settings-tagged-compressed"],
+                Comparison::ListBacking => ["settings-list-anonymous", "settings-list-file"],
                 Comparison::Backing => ["settings-anonymous", "settings-file-backed"],
                 Comparison::Commit => ["settings-committed", "settings-commit-limit"],
             })

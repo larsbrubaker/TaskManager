@@ -183,14 +183,16 @@ pub(in crate::ui::pages) enum Comparison {
     Free,
     Composition,
     Tagged,
+    ListBacking,
 }
 
 impl Comparison {
-    pub(in crate::ui::pages) const ALL: [Self; 8] = [
+    pub(in crate::ui::pages) const ALL: [Self; 9] = [
         Self::Compressor,
         Self::Commit,
         Self::Backing,
         Self::Lists,
+        Self::ListBacking,
         Self::Cache,
         Self::Free,
         Self::Composition,
@@ -205,6 +207,7 @@ impl Comparison {
             Self::Free => [Id::FreeBytes, Id::SpeculativeBytes],
             Self::Cache => [Id::CachedBytes, Id::PurgeableBytes],
             Self::Lists => [Id::ActiveBytes, Id::InactiveBytes],
+            Self::ListBacking => [Id::ListAnonymous, Id::ListFileBacked],
             Self::Backing => [Id::Anonymous, Id::FileBacked],
             Self::Commit => [Id::Committed, Id::CommitLimit],
         }
@@ -227,6 +230,7 @@ impl Comparison {
             Self::Free => "free-pages",
             Self::Cache => "cache",
             Self::Lists => "page-lists",
+            Self::ListBacking => "list-backing",
             Self::Commit => "commit",
         }
     }
@@ -240,6 +244,7 @@ impl Comparison {
             Self::Free => "Free pages",
             Self::Cache => "Memory cache",
             Self::Lists => "Page lists",
+            Self::ListBacking => "Active and inactive by type",
             Self::Commit => "Commit charge",
         }
     }
@@ -332,8 +337,13 @@ impl Comparison {
                     [tagged.resident, tagged.compressed],
                 )
             }
-            Self::Backing => {
-                let backing = ram.backing.unwrap_or_default();
+            Self::Backing | Self::ListBacking => {
+                let backing = if self == Self::ListBacking {
+                    ram.list_backing
+                } else {
+                    ram.backing
+                }
+                .unwrap_or_default();
                 (
                     ["Anonymous", "File-backed"],
                     [backing.anonymous, backing.file_backed],
@@ -443,6 +453,19 @@ impl Comparison {
                     (
                         "tagged-compressed",
                         "Original size of tagged pages in the compressor",
+                    ),
+                ],
+            ),
+            Self::ListBacking => (
+                "list-backing-plot",
+                [
+                    (
+                        "list-anonymous",
+                        "Anonymous pages on the active and inactive lists",
+                    ),
+                    (
+                        "list-file",
+                        "File-backed pages on the active and inactive lists",
                     ),
                 ],
             ),

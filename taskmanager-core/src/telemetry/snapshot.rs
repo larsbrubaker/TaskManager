@@ -238,6 +238,9 @@ pub struct MemorySample {
     pub available: Reading<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backing: Option<PageBacking>,
+    /// Linux active and inactive lists only. Excludes unevictable pages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list_backing: Option<PageBacking>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tagged_pages: Option<TaggedPages>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

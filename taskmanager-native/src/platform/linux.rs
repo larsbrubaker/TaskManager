@@ -244,6 +244,7 @@ impl MemoryExtras {
             (Some(cached), buffers) => Reading::Value(cached + buffers.unwrap_or(0)),
             (None, _) => Reading::Unavailable,
         };
+        memory.list_backing = super::paging::linux_list_backing(&info);
         // Use the aggregate fields, independent of the anon/file breakdown.
         memory.page_lists = match (field("Active"), field("Inactive")) {
             (None, None) => None,

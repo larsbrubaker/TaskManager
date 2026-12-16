@@ -317,3 +317,77 @@ fn tagged_pages_replay_across_gaps_in_both_memory_views() {
     assert_eq!(h.label_text("tagged-compressed"), "Comprimida  496.0 MB");
     capture(&mut h, "performance");
 }
+
+#[test]
+fn list_backing_keeps_linux_scope_and_independent_gaps_in_both_views() {
+    use taskmanager_core::SeriesId;
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_native(Default::default());
+    state.edit_settings(|s| s.motion = Motion::Off);
+    let sample = |generation, pair: Option<[_; 2]>| {
+        let mut s = Snapshot::new(clock::now());
+        s.generation = generation;
+        s.memory.total = Value(8 << 30);
+        s.memory.used = Value(4 << 30);
+        let mut json = serde_json::to_value(s).unwrap();
+        assert!(json["memory"].get("list_backing").is_none());
+        if let Some([anon, file]) = pair {
+            json["memory"]["list_backing"] =
+                serde_json::json!({"anonymous":anon,"file_backed":file});
+        }
+        let decoded: Snapshot = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(&decoded).unwrap()["memory"],
+            json["memory"]
+        );
+        state.ingest(decoded.into());
+    };
+    sample(1, None);
+    state.show_performance(SeriesId::MemoryUsed);
+    let mut h = Harness::with_state(state.clone());
+    sample(2, Some([Value(1u64 << 30), Unavailable]));
+    h.frame();
+    assert!(!h.visible("list-backing-plot"));
+    sample(3, Some([Value(2 << 30), Value(0)]));
+    h.frame();
+    assert!(!h.visible("backing-plot"));
+    assert_eq!(h.label_text("list-anonymous"), "Anonymous  2.0 GB");
+    assert_eq!(h.label_text("list-file"), "File-backed  0 B");
+    state.set_page(Page::Settings);
+    h.size = agg_gui::Size::new(800., 600.);
+    h.frame();
+    h.click("jump-graphs");
+    h.click("preview-memory");
+    h.click("preview-device");
+    h.app.on_key_down(Key::ArrowDown, Modifiers::default());
+    h.app.on_key_down(Key::Enter, Modifiers::default());
+    h.frame();
+    assert_eq!(h.label_text("settings-list-file"), "File-backed  0 B");
+    sample(4, Some([Unavailable, Value(1 << 30)]));
+    h.frame();
+    assert_eq!(
+        h.label_text("settings-list-anonymous"),
+        "Anonymous  Unavailable"
+    );
+    assert_eq!(h.label_text("settings-list-file"), "File-backed  1.0 GB");
+    for i in 5..=60 {
+        sample(
+            i,
+            Some([Value((1024 + i * 20) << 20), Value((2048 - i * 12) << 20)]),
+        );
+    }
+    state.edit_settings(|s| s.language = taskmanager_core::language::Language::Spanish);
+    h.frame();
+    assert_eq!(h.label_text("settings-list-file"), "De archivos  1.3 GB");
+    if let Some(path) = std::env::var_os("TASKMANAGER_LIST_PREVIEW") {
+        let mut fb = agg_gui::Framebuffer::new(800, 600);
+        h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+        std::fs::write(
+            path,
+            agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 800, 600).unwrap(),
+        )
+        .unwrap();
+    }
+}

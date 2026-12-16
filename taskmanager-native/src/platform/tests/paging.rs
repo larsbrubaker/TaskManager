@@ -381,9 +381,9 @@ fn active_and_inactive_memory_reach_performance() {
         ]
     }
     #[cfg(target_os = "linux")]
-    fn reference() -> [u64; 2] {
+    fn reference() -> [u64; 4] {
         let text = std::fs::read_to_string("/proc/meminfo").unwrap();
-        ["Active:", "Inactive:"].map(|key| {
+        let bytes = |key: &str| {
             let field = text.lines().find_map(|s| s.strip_prefix(key)).unwrap();
             field
                 .trim()
@@ -392,7 +392,13 @@ fn active_and_inactive_memory_reach_performance() {
                 .parse::<u64>()
                 .unwrap()
                 * 1024
-        })
+        };
+        [
+            bytes("Active:"),
+            bytes("Inactive:"),
+            bytes("Active(anon):") + bytes("Inactive(anon):"),
+            bytes("Active(file):") + bytes("Inactive(file):"),
+        ]
     }
     let (mut provider, _) = native_platform();
     let state = AppState::new();
@@ -405,9 +411,15 @@ fn active_and_inactive_memory_reach_performance() {
         snapshot.memory = provider.sample_memory(&mut Vec::new());
         let after = reference();
         let lists = snapshot.memory.page_lists.unwrap();
+        #[cfg(target_os = "linux")]
+        let backing = snapshot.memory.list_backing.unwrap();
         let values = [
             lists.active,
             lists.inactive,
+            #[cfg(target_os = "linux")]
+            backing.anonymous,
+            #[cfg(target_os = "linux")]
+            backing.file_backed,
             #[cfg(target_os = "macos")]
             snapshot.memory.cached,
             #[cfg(target_os = "macos")]
@@ -421,7 +433,7 @@ fn active_and_inactive_memory_reach_performance() {
         ]
         .map(|v| v.into_value().unwrap());
         state.ingest(snapshot.into());
-        eprintln!("Memory bytes (active, inactive, plus cache, purgeable, app, wired and compressed on macOS): {before:?} / {values:?} / {after:?}");
+        eprintln!("Memory bytes (active, inactive, anonymous and file on Linux, plus cache, purgeable, app, wired and compressed on macOS): {before:?} / {values:?} / {after:?}");
         if before.map(format_bytes) == after.map(format_bytes)
             && values.map(format_bytes) == after.map(format_bytes)
         {
@@ -432,6 +444,8 @@ fn active_and_inactive_memory_reach_performance() {
     }
     let readings = expected.expect("no stable OS reading at display precision");
     let [active, inactive, ..] = &readings;
+    #[cfg(target_os = "linux")]
+    state.edit_settings(|s| s.motion = taskmanager_core::settings::Motion::Off);
     agg_gui::ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
     state.show_performance(SeriesId::MemoryUsed);
     let mut app = build_app(&state, &install_theme_and_fonts(1.).unwrap());
@@ -442,6 +456,24 @@ fn active_and_inactive_memory_reach_performance() {
         ui::text(&app, "pages-inactive"),
         format!("Inactive  {inactive}")
     );
+
+    #[cfg(target_os = "linux")]
+    {
+        let check = |app: &agg_gui::App, prefix: &str| {
+            assert_eq!(
+                ui::text(app, &format!("{prefix}list-anonymous")),
+                format!("Anonymous  {}", readings[2])
+            );
+            assert_eq!(
+                ui::text(app, &format!("{prefix}list-file")),
+                format!("File-backed  {}", readings[3])
+            );
+        };
+        check(&app, "");
+        preview_memory(&state, &mut app, &mut fb, "settings-list-anonymous");
+        check(&app, "settings-");
+        eprintln!("Performance and Settings match active and inactive pages by type: {readings:?}");
+    }
 
     #[cfg(target_os = "macos")]
     {
@@ -470,7 +502,7 @@ fn active_and_inactive_memory_reach_performance() {
 #[test]
 fn tagged_pages_match_vm_stat_in_memory_and_settings() {
     use taskmanager_core::{
-        build_app, format::format_bytes, install_theme_and_fonts, settings::Motion, AppState, Page,
+        build_app, format::format_bytes, install_theme_and_fonts, settings::Motion, AppState,
         SeriesId,
     };
     if std::env::var_os("TASKMANAGER_CHECK_TAGGED").is_none() {
@@ -537,10 +569,21 @@ fn tagged_pages_match_vm_stat_in_memory_and_settings() {
         );
     };
     check(&app, "");
-    state.set_page(Page::Settings);
-    ui::frame(&mut app, &mut fb);
-    ui::click(&mut app, &mut fb, "jump-graphs");
-    ui::click(&mut app, &mut fb, "preview-memory");
+    preview_memory(&state, &mut app, &mut fb, "settings-tagged-resident");
+    check(&app, "settings-");
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn preview_memory(
+    state: &taskmanager_core::AppState,
+    app: &mut agg_gui::App,
+    fb: &mut agg_gui::Framebuffer,
+    target: &str,
+) {
+    state.set_page(taskmanager_core::Page::Settings);
+    ui::frame(app, fb);
+    ui::click(app, fb, "jump-graphs");
+    ui::click(app, fb, "preview-memory");
     let options = agg_gui::widget::find_widget_by_id(app.root(), "preview-device")
         .unwrap()
         .properties()
@@ -551,13 +594,12 @@ fn tagged_pages_match_vm_stat_in_memory_and_settings() {
         .parse::<usize>()
         .unwrap();
     for _ in 1..options {
-        ui::click(&mut app, &mut fb, "preview-device");
+        ui::click(app, fb, "preview-device");
         app.on_key_down(agg_gui::Key::ArrowDown, Default::default());
         app.on_key_down(agg_gui::Key::Enter, Default::default());
-        ui::frame(&mut app, &mut fb);
-        if agg_gui::widget::find_widget_by_id(app.root(), "settings-tagged-resident").is_some() {
+        ui::frame(app, fb);
+        if agg_gui::widget::find_widget_by_id(app.root(), target).is_some() {
             break;
         }
     }
-    check(&app, "settings-");
 }

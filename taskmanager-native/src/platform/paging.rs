@@ -46,6 +46,21 @@ impl Pair {
     }
 }
 
+/// Only add like-for-like fields from one meminfo read. The aggregate
+/// Active and Inactive counts cannot recover a missing component.
+#[cfg(any(test, target_os = "linux"))]
+pub(super) fn linux_list_backing(
+    fields: &std::collections::HashMap<String, u64>,
+) -> Option<taskmanager_core::telemetry::PageBacking> {
+    let sum = |a: &str, b: &str| fields.get(a)?.checked_add(*fields.get(b)?);
+    let anonymous = sum("Active(anon)", "Inactive(anon)");
+    let file = sum("Active(file)", "Inactive(file)");
+    (anonymous.is_some() || file.is_some()).then_some(taskmanager_core::telemetry::PageBacking {
+        anonymous: anonymous.into(),
+        file_backed: file.into(),
+    })
+}
+
 /// GetPerformanceInfo reports counts of pages, including the dynamic
 /// commit ceiling. Fail each conversion independently on malformed data.
 #[cfg(any(test, windows))]
@@ -92,6 +107,27 @@ impl WindowsPaging {
 mod tests {
     use super::*;
     use Reading::{Unavailable as Gap, Value as V};
+    #[test]
+    fn list_backing_requires_both_components_and_keeps_measured_zero() {
+        use taskmanager_core::platform::parse::procfs::parse_meminfo;
+        let mut fields = parse_meminfo(
+            "Active: 90 kB\nInactive: 100 kB\nAnonPages: 50 kB\nCached: 60 kB\nUnevictable: 20 kB",
+        );
+        assert_eq!(linux_list_backing(&fields), None);
+        fields.extend(parse_meminfo("Active(anon): 0 kB\nInactive(anon): 0 kB\nInactive(file): 17 kB\nActive(file): unknown"));
+        let read = |fields: &std::collections::HashMap<String, u64>| {
+            let pair = linux_list_backing(fields).unwrap();
+            [pair.anonymous, pair.file_backed]
+        };
+        assert_eq!(read(&fields), [V(0), Gap]);
+        fields.extend(parse_meminfo(
+            "Active(file): 12 kB\nActive(anon): 5 kB\nInactive(anon): 9 kB",
+        ));
+        assert_eq!(read(&fields), [V(14 * 1024), V(29 * 1024)]);
+        fields.insert("Active(anon)".into(), u64::MAX);
+        assert_eq!(read(&fields), [Gap, V(29 * 1024)]);
+    }
+
     #[test]
     fn linux_faults_keep_major_separate_and_drop_broken_baselines() {
         let mut pair = Pair::default();
