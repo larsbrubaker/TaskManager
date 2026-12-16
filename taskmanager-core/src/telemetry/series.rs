@@ -19,7 +19,9 @@ use super::snapshot::{MemorySample, PageFaults, Snapshot};
 use crate::reading::Reading;
 
 /// One graphed quantity. Device-specific series carry the device id from the snapshot.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum SeriesId {
     /// Percent.
     CpuTotal,

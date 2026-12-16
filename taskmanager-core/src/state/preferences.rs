@@ -11,6 +11,7 @@ pub(super) struct Preferences {
     desktop_notice: RefCell<Vec<String>>,
     version: Cell<u64>,
     pid: Cell<Option<crate::Pid>>,
+    pinned_page: Cell<Option<Page>>,
     pinned_theme: Cell<Option<crate::ThemeChoice>>,
     desktop: Cell<bool>,
     tray_restorable: Cell<bool>,
@@ -21,6 +22,18 @@ pub(super) struct Preferences {
     window: Rc<Cell<bool>>,
     window_change: Cell<Option<(bool, web_time::Instant)>>,
     title: Rc<RefCell<String>>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Profile {
+    #[serde(flatten)]
+    settings: Settings,
+    #[serde(default)]
+    page: String,
+    #[serde(default)]
+    cpu_view: CpuMode,
+    #[serde(default)]
+    device: Option<crate::SeriesId>,
 }
 
 impl AppState {
@@ -225,11 +238,24 @@ impl AppState {
             .map_or(1., |t| t.machine().cpu.logical_cores.max(1) as f32)
     }
     pub fn load_settings(&self, store: Box<dyn SettingsStore>, theme: Option<crate::ThemeChoice>) {
+        self.load_settings_with_page(store, theme, None);
+    }
+    pub fn load_settings_with_page(
+        &self,
+        store: Box<dyn SettingsStore>,
+        theme: Option<crate::ThemeChoice>,
+        page: Option<Page>,
+    ) {
         let p = &self.inner.preferences;
+        let mut destination = self.page();
         let result = store.load().and_then(|text| match text {
             Some(json) => {
-                let mut saved =
-                    serde_json::from_str::<Settings>(&json).map_err(|e| e.to_string())?;
+                let profile = serde_json::from_str::<Profile>(&json).map_err(|e| e.to_string())?;
+                destination = Page::from_id(&profile.page).unwrap_or(destination);
+                self.inner.cpu_mode.set(profile.cpu_view);
+                *self.inner.device.borrow_mut() =
+                    profile.device.unwrap_or(crate::SeriesId::CpuTotal);
+                let mut saved = profile.settings;
                 if saved.follow_system_motion {
                     saved.motion = store.defaults().motion;
                 }
@@ -249,6 +275,9 @@ impl AppState {
         if let Some(choice) = theme {
             settings.theme = choice;
         }
+        *p.store.borrow_mut() = None;
+        self.set_page(page.unwrap_or(destination));
+        p.pinned_page.set(page.map(|_| destination));
         *p.store.borrow_mut() = Some(store);
         self.install_settings(settings);
     }
@@ -301,13 +330,33 @@ impl AppState {
             p.pinned_theme.set(None);
         }
         self.install_settings(next);
+        self.save_preferences();
+    }
+
+    pub(super) fn save_destination(&self) {
+        self.inner.preferences.pinned_page.set(None);
+        self.save_preferences();
+    }
+    pub(super) fn save_preferences(&self) {
+        let p = &self.inner.preferences;
+        let mut next = self.settings();
         if let Some(saved) = p.pinned_theme.get() {
             next.theme = saved;
         }
         if let Some(store) = p.store.borrow().as_ref() {
-            let result = serde_json::to_string_pretty(&next)
-                .map_err(|e| e.to_string())
-                .and_then(|json| store.save(&json));
+            let result = serde_json::to_string_pretty(&Profile {
+                settings: next,
+                page: p
+                    .pinned_page
+                    .get()
+                    .unwrap_or_else(|| self.page())
+                    .id()
+                    .into(),
+                cpu_view: self.cpu_mode(),
+                device: Some(self.device()),
+            })
+            .map_err(|e| e.to_string())
+            .and_then(|json| store.save(&json));
             *p.notice.borrow_mut() = result.err().map(|e| ("Could not save preferences", e));
         }
     }

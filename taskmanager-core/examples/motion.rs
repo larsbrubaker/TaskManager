@@ -353,7 +353,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         clock::advance(Duration::from_millis(500));
     }
-    if desktop || preview || sampling || scene == "cores" {
+    if desktop || preview || sampling || scene == "queue" {
         use agg_gui::{widget::find_widget_screen_rect, Modifiers, MouseButton};
         app.layout(Size::new(1100., 700.));
         app.paint(&mut GfxCtx::new(&mut fb));
@@ -364,7 +364,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else if preview || sampling {
                 "jump-graphs"
             } else {
-                "cpu-mode"
+                "cpu-overall"
             },
         )
         .ok_or("missing preview control")?;

@@ -136,7 +136,11 @@ fn run_app(startup: Startup, demo: bool) -> Result<(), ShellError> {
                 .ok()
                 .filter(|v| !v.trim().is_empty())
                 .map(|_| startup.theme);
-            state.load_settings(Box::new(store), theme);
+            let page = std::env::var("TASKMANAGER_PAGE")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+                .map(|_| startup.page);
+            state.load_settings_with_page(Box::new(store), theme, page);
         } else {
             // Keep screenshot renders deterministic even on a desktop with
             // reduced motion. A missing config folder still gets OS defaults.

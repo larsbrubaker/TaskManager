@@ -216,6 +216,7 @@ fn compact_cpu_tabs_keep_the_model_and_time_range_visible() {
             s.compress = true;
         });
         h.frame();
+        h.click("cpu-overall");
         preview(&mut h, &format!("cpu-{language:?}"));
         full_label(&h, "performance-subtitle");
         full_label(&h, "performance-window");
@@ -355,7 +356,7 @@ fn large_cpu_grid_defers_hidden_titles_and_scrolls_to_the_latest_sample() {
         state.set_page(page);
         let mut h = Harness::with_state(state.clone());
         if page == Page::Performance {
-            h.click("cpu-mode");
+            assert!(h.visible("core-0-plot"));
         }
         clock::advance(Duration::from_secs(1));
         sample(2, 42.);

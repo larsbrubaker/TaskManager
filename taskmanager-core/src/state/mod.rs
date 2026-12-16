@@ -63,11 +63,12 @@ pub struct AppState {
     inner: Rc<Inner>,
 }
 
-/// Session selection survives playback and theme changes.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Remember the chosen CPU presentation across launches.
+#[derive(Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) enum CpuMode {
     Overall,
     Classes,
+    #[default]
     Logical,
     Numa,
 }
@@ -92,7 +93,7 @@ struct Inner {
     device: RefCell<crate::SeriesId>,
     device_version: Cell<u64>,
     thermal_fit: Cell<bool>,
-    cpu_mode: Rc<Cell<CpuMode>>,
+    cpu_mode: Cell<CpuMode>,
     rank_wakeups: Rc<Cell<bool>>,
     rank_idle: Rc<Cell<bool>>,
     rank_context: Rc<Cell<bool>>,
@@ -170,7 +171,7 @@ impl AppState {
                 device: RefCell::new(crate::SeriesId::CpuTotal),
                 device_version: Cell::new(0),
                 thermal_fit: Cell::new(true),
-                cpu_mode: Rc::new(Cell::new(CpuMode::Overall)),
+                cpu_mode: Cell::default(),
                 rank_wakeups: Rc::default(),
                 rank_idle: Rc::default(),
                 rank_context: Rc::default(),
@@ -225,6 +226,9 @@ impl AppState {
             }
             *self.inner.device.borrow_mut() = id;
             Self::changed(&self.inner.device_version);
+            if self.page() == Page::Performance {
+                self.save_destination();
+            }
         }
         self.set_page(Page::Performance);
     }
@@ -258,8 +262,14 @@ impl AppState {
         self.inner.rank_faults.clone()
     }
 
-    pub(crate) fn cpu_mode(&self) -> Rc<Cell<CpuMode>> {
-        self.inner.cpu_mode.clone()
+    pub(crate) fn cpu_mode(&self) -> CpuMode {
+        self.inner.cpu_mode.get()
+    }
+
+    pub(crate) fn set_cpu_mode(&self, mode: CpuMode) {
+        if self.inner.cpu_mode.replace(mode) != mode {
+            self.save_preferences();
+        }
     }
 
     pub(crate) fn device_version(&self) -> u64 {
@@ -308,6 +318,7 @@ impl AppState {
                 self.reset_browse();
             }
             self.inner.page.set(page);
+            self.save_destination();
             self.inner.page_changed_at.set(agg_gui::clock::now());
             Self::changed(&self.inner.page_version);
         }

@@ -95,26 +95,26 @@ try {
       await page.screenshot({path: `${output}/web-cpu-initial.png`});
       const baseline = await stat();
       const tabs = () => page.screenshot({clip: {x: 975, y: 156, width: 232, height: 30}});
-      const overall = await tabs();
-      const modes = new Set([overall.toString("base64")]);
-      for (const [name, x] of [["classes", 1075], ["logical", 1160], ["overall", 1003]]) {
+      const logical = await tabs();
+      const modes = new Set([logical.toString("base64")]);
+      for (const [name, x] of [["classes", 1075], ["overall", 1003], ["logical", 1160]]) {
         await page.mouse.click(x, 170);
         await page.mouse.move(482, 65);
         assert(cpu.equals(await heading()), "CPU heading flashed on " + name);
         await page.waitForTimeout(350);
         // A slow software renderer can still be sliding the underline.
         // Require the exact original pixels once it reaches its endpoint.
-        if (name === "overall") {
+        if (name === "logical") {
           const deadline = Date.now() + 3000;
-          while (!overall.equals(await tabs())) {
-            assert(Date.now() < deadline, "CPU selector did not settle on Overall");
+          while (!logical.equals(await tabs())) {
+            assert(Date.now() < deadline, "CPU selector did not settle on Logical CPUs");
             await page.waitForTimeout(60);
           }
         }
         await page.screenshot({path: `${output}/web-cpu-${name}.png`});
         assert(baseline.equals(await stat()), "CPU statistics moved on " + name);
         const selected = await tabs();
-        if (name === "overall") assert(overall.equals(selected), "CPU selector did not return");
+        if (name === "logical") assert(logical.equals(selected), "CPU selector did not return");
         else modes.add(selected.toString("base64"));
       }
       assert.equal(modes.size, 3, "CPU view did not change");
@@ -635,6 +635,7 @@ try {
   // layer must refresh the preview on new samples even with motion off.
   await page.evaluate(key => {
     const prefs = JSON.parse(localStorage.getItem(key));
+    prefs.page = "summary";
     prefs.floating_settings = true;
     prefs.follow_system_motion = false;
     prefs.motion = "Off";
@@ -706,8 +707,9 @@ try {
     await reduced.mouse.click(65, 773);
     await reduced.waitForTimeout(450);
   };
-  await openAppearance();
+  await reduced.waitForSelector("canvas[data-ready=true]");
   assert.equal(await reduced.evaluate(key => localStorage.getItem(key), saved), null);
+  await openAppearance();
   const changeCurves = async (smooth, motion) => {
     await reduced.mouse.click(1085, 570);
     await reduced.waitForFunction(([key, value]) =>

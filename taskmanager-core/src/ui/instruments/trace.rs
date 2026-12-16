@@ -418,13 +418,26 @@ impl Widget for TraceGraph {
         if w <= 0.0 || h <= 0.0 {
             return;
         }
+        // Hidden charts need no wakes. Re-enter on the original sample clock.
+        if !agg_gui::widget::is_local_rect_in_paint_clip(
+            ctx,
+            0.,
+            0.,
+            self.bounds.width,
+            self.bounds.height,
+        ) {
+            self.slide = None;
+            return;
+        }
         let pointer = self
             .inspection
             .as_ref()
             .and_then(|probe| probe.pointer(self, ctx));
-        // Inspect the settled sample positions. Returning to a half-finished
-        // slide on pointer exit would move the chart backwards.
-        if pointer.is_some() {
+        // A merged bucket has no single source position. Replay also
+        // needs settled columns for exact seek targets.
+        if pointer.is_some()
+            && (self.style.compress || self.sampled_at.is_none_or(|t| t.next.is_some()))
+        {
             self.still = true;
             self.slide = None;
         }
@@ -436,22 +449,13 @@ impl Widget for TraceGraph {
                 .any(|t| t.points.len() > 1 && t.points.iter().any(Option::is_some))
         {
             self.slide = Some(match self.sampled_at {
-                Some(at) => Transition::at(0., 1., self.style.motion, at),
+                Some(at) => {
+                    Transition::history(self.style.motion, at, self.style.interval.duration())
+                }
                 None => Transition::new(0., 1., self.style.motion),
             });
         }
         let progress = self.slide.as_mut().map_or(1., Transition::tick);
-        // Advance deadlines even offscreen so scrolling back never replays
-        // old samples. Only visible graphs need their paths tessellated.
-        if !agg_gui::widget::is_local_rect_in_paint_clip(
-            ctx,
-            0.,
-            0.,
-            self.bounds.width,
-            self.bounds.height,
-        ) {
-            return;
-        }
         ctx.save();
         let visuals = if self.dark_panel {
             crate::theme::visuals(true)
@@ -540,7 +544,7 @@ impl Widget for TraceGraph {
             paint(ctx, sliding::Part::All);
         }
         if let Some(probe) = &self.inspection {
-            probe.paint(self, ctx, pointer, rect);
+            probe.paint(self, ctx, pointer, rect, progress);
         }
         ctx.restore();
     }

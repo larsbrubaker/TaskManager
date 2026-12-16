@@ -132,7 +132,7 @@ fn editing_preferences_does_not_replay_a_settled_sample() {
     h.state.tick_demo();
     h.frame();
     assert_eq!(moving(h.app.root()), 1);
-    clock::advance(Duration::from_millis(400));
+    clock::advance(h.state.settings().interval.duration());
     h.frame();
     assert_eq!(moving(h.app.root()), 0);
     h.state.edit_settings(|p| p.dashed = true);

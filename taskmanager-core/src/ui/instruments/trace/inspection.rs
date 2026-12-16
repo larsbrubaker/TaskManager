@@ -313,6 +313,7 @@ impl Inspection {
         ctx: &mut dyn DrawCtx,
         pointer: Option<Target>,
         rect: Rect,
+        progress: f64,
     ) {
         let (w, h) = (rect.width, rect.height);
         let Some(target) = pointer else { return };
@@ -348,7 +349,14 @@ impl Inspection {
             let caption = TraceGraph::age_label(&self.timeline, range, graph.style.language);
             lines.push((caption, v.text_color));
         }
-        let x = x + 3.;
+        // Older samples travel one pitch left. The incoming endpoint
+        // stays on the right edge while its height rolls into view.
+        let offset = if slot == 0 {
+            0.
+        } else {
+            (1. - progress) * pitch(graph.style, w)
+        };
+        let x = x + offset + 3.;
         ctx.begin_path();
         ctx.move_to(x, 3.);
         ctx.line_to(x, h + 3.);
@@ -362,8 +370,18 @@ impl Inspection {
                 v.text_color
             };
             if let Some(Some(level)) = trace.points.get(slot) {
+                let before = trace
+                    .previous
+                    .as_deref()
+                    .unwrap_or_else(|| trace.points.get(1..).unwrap_or_default());
+                let start = before
+                    .get(slot.saturating_sub(1))
+                    .copied()
+                    .flatten()
+                    .unwrap_or(*level);
+                let y = start + (*level - start) * progress;
                 ctx.begin_path();
-                ctx.circle(x, 3. + h * level, 3.3);
+                ctx.circle(x, 3. + h * y, 3.3);
                 ctx.set_fill_color(color);
                 ctx.fill();
                 ctx.set_stroke_color(v.window_fill);

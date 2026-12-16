@@ -42,9 +42,19 @@ pub(in crate::ui::pages) fn policy(cpu: &CpuInfo) -> Vec<(&'static str, String)>
     .collect()
 }
 
+pub(super) fn mode(state: &AppState, data: &TelemetryState) -> Mode {
+    match state.cpu_mode() {
+        Mode::Logical if data.latest().is_none_or(|s| s.cpu.per_cpu.is_empty()) => Mode::Overall,
+        Mode::Classes if data.machine().cpu.core_classes.len() < 2 => Mode::Overall,
+        Mode::Numa if data.machine().cpu.numa_count() < 2 => Mode::Overall,
+        mode => mode,
+    }
+}
+
 pub(super) fn controls(
     fonts: &Fonts,
-    selection: Rc<Cell<Mode>>,
+    state: &AppState,
+    selection: Mode,
     classes: bool,
     numa: bool,
     tabs: Rc<std::cell::RefCell<navigation::TabSlide>>,
@@ -61,9 +71,9 @@ pub(super) fn controls(
         if (mode == Mode::Classes && !classes) || (mode == Mode::Numa && !numa) {
             continue;
         }
-        let click = selection.clone();
+        let click = state.clone();
         let slide = tabs.clone();
-        if selection.get() == mode {
+        if selection == mode {
             active = group.children().len();
         }
         group = group.add(Box::new(
@@ -73,12 +83,13 @@ pub(super) fn controls(
                 .with_active_fn(|| false)
                 .with_name(id)
                 .on_click(move || {
-                    let next = if click.get() == mode {
+                    let next = if click.cpu_mode() == mode {
                         Mode::Overall
                     } else {
                         mode
                     };
-                    if click.replace(next) != next {
+                    if click.cpu_mode() != next {
+                        click.set_cpu_mode(next);
                         slide.borrow_mut().changed();
                     }
                     agg_gui::animation::request_draw();
@@ -157,7 +168,7 @@ impl Views {
         d: &Device,
         cursor: &LinkedCursor,
     ) -> View {
-        let selection = state.cpu_mode();
+        let selection = mode(state, data);
         let limit = column_limit(state);
         let compact = limit < 5;
         let style = state.settings();
@@ -165,9 +176,9 @@ impl Views {
         let mut body = FlexColumn::new()
             .with_h_anchor(HAnchor::STRETCH)
             .with_gap(PLOT_GAP);
-        if matches!(selection.get(), Mode::Classes | Mode::Numa) {
+        if matches!(selection, Mode::Classes | Mode::Numa) {
             let nodes;
-            let groups = if selection.get() == Mode::Numa {
+            let groups = if selection == Mode::Numa {
                 nodes = data.machine().cpu.numa_groups();
                 nodes
                     .iter()
@@ -193,7 +204,7 @@ impl Views {
                     .collect()
             };
             body = charts(body, data, fonts, style, groups, cursor, compact);
-        } else if selection.get() == Mode::Logical {
+        } else if selection == Mode::Logical {
             let count = data.latest().map_or(0, |s| s.cpu.per_cpu.len());
             body = logical(body, data, fonts, style, count, limit, cursor);
             if count == 0 {
@@ -240,15 +251,15 @@ impl Views {
                     .percent_above_counts(fonts)
                     .link_cursor(cursor, 0, None, None)
                     .with_name("cpu-load-plot");
-                body = body.add(fixed(height, Box::new(graph)));
+                body = body.add(fixed(expand(height), Box::new(graph)));
                 for plot in queue.into_iter().chain(averages) {
                     body = body.add(plot);
                 }
             } else {
-                body = body.add(fixed(SOLO_HEIGHT, Box::new(graph)));
+                body = body.add(fixed(expand(SOLO_HEIGHT), Box::new(graph)));
             }
         }
-        let mode = selection.get();
+        let mode = selection;
         let changed = self
             .shown
             .replace(Some(mode))
@@ -262,6 +273,10 @@ impl Views {
     }
 }
 
+fn expand(height: f64) -> f64 {
+    height + (agg_gui::widget::current_viewport().height - 800.).max(0.)
+}
+
 fn row_height(data: &TelemetryState, rows: usize, minimum: f64) -> f64 {
     // Match Overall's plot area, including the 10 pt gap before CPU queue.
     // Larger topologies can still scroll instead of shrinking indefinitely.
@@ -270,6 +285,9 @@ fn row_height(data: &TelemetryState, rows: usize, minimum: f64) -> f64 {
         (false, false) => SOLO_HEIGHT,
         _ => LOAD_HEIGHT + PLOT_GAP + SECONDARY_HEIGHT,
     };
+    // Reserve the header, legend, statistics and window chrome. Taller
+    // windows give all spare space to the plots, shared equally by row.
+    let height = expand(height);
     ((height + PLOT_GAP) / rows.max(1) as f64 - PLOT_GAP).max(minimum)
 }
 

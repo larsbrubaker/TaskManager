@@ -225,6 +225,8 @@ fn switching() -> Harness {
     state.show_performance(taskmanager_core::SeriesId::CpuTotal);
     let mut h = Harness::with_state(state);
     h.size = Size::new(1100., 700.);
+    h.frame();
+    h.click("cpu-overall");
     clock::advance(Duration::from_secs(1));
     h.frame();
     h

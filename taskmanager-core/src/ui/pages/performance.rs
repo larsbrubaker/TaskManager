@@ -178,7 +178,7 @@ fn live(
                 let height = if detail_pane
                     && matches!(
                         key.device(),
-                        Id::DiskRead(_) | Id::NetRx(_) | Id::MemoryUsed
+                        Id::DiskRead(_) | Id::NetRx(_) | Id::MemoryUsed | Id::CpuTotal
                     ) {
                     agg_gui::widget::current_viewport().height.round() as u64
                 } else {
@@ -190,7 +190,7 @@ fn live(
                     pane.as_ref().map(|pane| pane.transfer.metric.get()),
                     key.settings_version(),
                     (detail_pane && key.device() == Id::CpuTotal).then(|| {
-                        let mode = key.cpu_mode().get();
+                        let mode = key.cpu_mode();
                         (
                             mode,
                             (mode == Mode::Logical).then(|| cpu::column_limit(&key)),
@@ -313,7 +313,7 @@ fn detail(
         return thermals::detail(body, state, data, fonts, d, all);
     }
     let cpu = d.id == Id::CpuTotal;
-    let selection = state.cpu_mode();
+    let selection = cpu::mode(state, data);
     let classes = &data.machine().cpu.core_classes;
 
     let mut subtitle = header::flow();
@@ -344,14 +344,10 @@ fn detail(
     }
     if cpu {
         let nodes = data.machine().cpu.numa_count();
-        if (selection.get() == Mode::Classes && classes.len() < 2)
-            || (selection.get() == Mode::Numa && nodes < 2)
-        {
-            selection.set(Mode::Overall);
-        }
         subtitle.add_child(cpu::controls(
             fonts,
-            selection.clone(),
+            state,
+            selection,
             classes.len() > 1,
             nodes > 1,
             views.tabs.clone(),

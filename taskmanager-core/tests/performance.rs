@@ -47,6 +47,8 @@ fn performance_drilldown_and_cpu_mode_survive_live_ticks() {
         Some("Apple Hypervisor supported")
     );
     assert!(!h.visible("stat-Governor"));
+    assert!(h.visible("core-9"));
+    h.click("cpu-overall");
     h.click("cpu-mode");
     assert!(h.visible("core-9"));
     clock::advance(Duration::from_secs(1));

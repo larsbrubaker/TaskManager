@@ -227,7 +227,7 @@ fn many_cores(fonts: &taskmanager_core::Fonts, target: &mut HeadlessFrame) -> Re
     state.set_page(Page::Performance);
     let mut app = build_app(&state, fonts);
     draw(&mut app, &state, target)?;
-    press(&mut app, "cpu-mode")?;
+    find_widget_screen_rect(app.root(), "core-0-plot").ok_or("missing default CPU grid")?;
     let frames = std::env::var_os("TASKMANAGER_GRID_FRAMES").map(std::path::PathBuf::from);
     let next = 81 + u64::from(frames.is_some());
     for (page, start) in [(Page::Performance, 61), (Page::Processor, next)] {
@@ -252,9 +252,9 @@ fn many_cores(fonts: &taskmanager_core::Fonts, target: &mut HeadlessFrame) -> Re
             fs::create_dir_all(dir)?;
             let (width, height) = target.size();
             sample(start + 20);
-            for frame in 0..=23 {
+            for frame in 0..=60 {
                 draw(&mut app, &state, target)?;
-                if matches!(frame, 0 | 1 | 5 | 13 | 23) {
+                if matches!(frame, 0 | 1 | 5 | 13 | 23 | 45 | 59 | 60) {
                     let path = dir.join(format!("{}-{frame}.png", page.id()));
                     fs::write(path, encode_png_rgba(&target.read_rgba()?, width, height)?)?;
                 }

@@ -99,7 +99,7 @@ fn cpu_picker_survives_ticks_and_fades_without_changing_performance() {
     state.start_interactive_demo();
     state.show_performance(SeriesId::CpuTotal);
     let mut h = Harness::with_state(state.clone());
-    h.click("cpu-mode");
+    assert!(h.visible("core-0-plot"));
     state.set_page(Page::Settings);
     h.frame();
     let settle = |h: &mut Harness| {

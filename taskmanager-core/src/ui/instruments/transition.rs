@@ -63,6 +63,20 @@ impl Transition {
             last: if active { from } else { to },
         }
     }
+    /// Scroll one column per live interval. Recorded samples have their
+    /// own playback deadlines and can be separated by arbitrarily long gaps.
+    pub fn history(
+        mode: Motion,
+        time: crate::telemetry::state::SampleTime,
+        interval: Duration,
+    ) -> Self {
+        let mut slide = Self::at(0., 1., mode, time);
+        if time.next.is_none() {
+            slide.duration = interval.as_secs_f64();
+            slide.curve = Curve::Linear;
+        }
+        slide
+    }
     /// Long viewport moves start gently and slow down at the destination.
     /// Short hops take less time without changing telemetry interpolation.
     pub fn scroll_progress(distance: f64, mode: Motion, start: Instant) -> Self {

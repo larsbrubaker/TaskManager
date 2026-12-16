@@ -50,7 +50,12 @@ fn dashboard_sleeps_between_scheduled_frames() {
             frames += 1;
         }
 
-        let expected = (0.36 * f64::from(mode.fps())).ceil() as usize;
+        // The meter and status pulse also request a final frame at 360 ms.
+        let expected = if page == Page::PowerFreq {
+            (0.36 * f64::from(mode.fps())).ceil() as usize
+        } else {
+            mode.fps() as usize / 2 + usize::from(mode != Motion::Off)
+        };
         assert_eq!(frames, expected, "{page:?} at {mode:?}");
     }
 }
@@ -717,5 +722,37 @@ fn process_message_and_system_call_fades_keep_independent_deadlines() {
             clock::since(start),
             Duration::from_millis(if mode == Motion::Off { 4 } else { 214 })
         );
+    }
+}
+
+#[test]
+fn live_graphs_keep_moving_through_the_last_quarter_of_each_interval() {
+    use taskmanager_core::settings::SampleInterval;
+    let _time = clock::scoped_virtual(None);
+    for interval in [
+        SampleInterval::Half,
+        SampleInterval::One,
+        SampleInterval::Five,
+    ] {
+        ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+        let state = AppState::new();
+        state.edit_settings(|s| {
+            s.motion = Motion::Fps60;
+            s.interval = interval;
+        });
+        state.start_interactive_demo();
+        state.set_page(Page::Performance);
+        let mut h = Harness::with_state(state);
+        clock::advance(interval.duration() * 3 / 4);
+        h.frame();
+        assert!(
+            h.app
+                .next_draw_deadline()
+                .is_some_and(|t| t > clock::now() && t <= clock::now() + Duration::from_millis(17)),
+            "{interval:?}"
+        );
+        clock::advance(interval.duration() / 4);
+        h.frame();
+        assert!(h.app.next_draw_deadline().is_none());
     }
 }

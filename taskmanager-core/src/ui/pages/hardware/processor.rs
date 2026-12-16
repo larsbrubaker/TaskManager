@@ -421,7 +421,7 @@ impl Panel<'_> {
                     let classes = state
                         .telemetry()
                         .is_some_and(|t| t.machine().cpu.core_classes.len() > 1);
-                    state.cpu_mode().set(if classes {
+                    state.set_cpu_mode(if classes {
                         CpuMode::Classes
                     } else {
                         CpuMode::Logical

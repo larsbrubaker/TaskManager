@@ -250,8 +250,8 @@ fn performance_switches_units_in_place_and_keeps_the_cursor_linked() {
         h.frame();
         assert!((h.rect(marker).x - h.rect("transfer-sizes").x - 5.).abs() < 0.01);
         // Inspection settles the newest sample immediately. Compare hover
-        // pixels after the independent 360 ms sample slide has finished.
-        clock::advance(Duration::from_millis(360));
+        // pixels after the independent full sample slide has finished.
+        clock::advance(state.settings().interval.duration());
         h.frame();
         assert_linked(&mut h, [throughput, sizes]);
         h.click("transfer-rates");

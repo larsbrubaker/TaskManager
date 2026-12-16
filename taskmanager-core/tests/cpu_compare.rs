@@ -44,7 +44,7 @@ fn compare_logical_samples_and_release_the_cursor() {
     let mut h = Harness::with_state(state);
     h.size = Size::new(860., 620.);
     h.frame();
-    h.click("cpu-mode");
+    assert!(h.visible("core-0-plot"));
     let live = h.label_text("core-0");
     assert!(live.ends_with("60.0%"));
     point(&mut h, "core-5-plot", 5);
@@ -81,7 +81,7 @@ fn compressed_grid_reports_an_average_and_keeps_its_controls() {
     let mut h = Harness::with_state(state);
     h.size = Size::new(1100., 700.);
     h.frame();
-    h.click("cpu-mode");
+    assert!(h.visible("core-0-plot"));
     h.mark("cpu-mode");
     point(&mut h, "core-2-plot", 43);
     assert!(h.label_text("cpu-probe-age").starts_with("Promedio"));
@@ -130,7 +130,7 @@ fn cpu_model_and_compressed_age_fit_the_compact_panel() {
     let mut h = Harness::with_state(state);
     h.size = Size::new(860., 620.);
     h.frame();
-    h.click("cpu-mode");
+    assert!(h.visible("core-0-plot"));
     point(&mut h, "core-0-plot", 45);
     if let Some(path) = std::env::var_os("TASKMANAGER_CORES_PREVIEW") {
         let mut fb = agg_gui::Framebuffer::new(860, 620);
@@ -183,6 +183,11 @@ fn check_sliding_tabs(theme: taskmanager_core::ThemeChoice) {
         let mut h = Harness::with_state(state);
         h.size = Size::new(1100., 700.);
         h.frame();
+        if page == taskmanager_core::Page::Performance {
+            h.click("cpu-overall");
+            clock::advance(Duration::from_millis(450));
+            h.frame();
+        }
         if page == taskmanager_core::Page::Settings {
             h.click("jump-graphs");
             clock::advance(Duration::from_millis(450));
@@ -266,7 +271,7 @@ fn probes_follow_sample_timestamps_and_the_recording_origin_after_seek() {
     let mut h = Harness::with_state(state.clone());
     h.size = Size::new(1100., 700.);
     h.frame();
-    h.click("cpu-mode");
+    assert!(h.visible("core-0-plot"));
     h.click("status-record");
     for ms in [500, 3250, 500] {
         state.edit_settings(|s| {
@@ -311,7 +316,7 @@ fn compressed_probe_orders_live_ages_and_replay_offsets() {
     let mut h = Harness::with_state(state.clone());
     h.size = Size::new(860., 620.);
     h.frame();
-    h.click("cpu-mode");
+    assert!(h.visible("core-0-plot"));
     h.click("status-record");
     for _ in 0..60 {
         clock::advance(Duration::from_millis(500));
@@ -403,7 +408,7 @@ fn logical_grid_balances_ten_cpus_on_resize_without_another_tick() {
     state.edit_settings(|p| p.motion = Motion::Off);
     state.show_performance(SeriesId::CpuTotal);
     let mut h = Harness::with_state(state);
-    h.click("cpu-mode");
+    assert!(h.visible("core-0-plot"));
     for (width, columns) in [(1100., 5), (860., 4), (800., 3), (1242., 5)] {
         h.size = Size::new(width, 700.);
         h.frame();

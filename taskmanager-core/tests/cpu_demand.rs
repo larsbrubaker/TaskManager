@@ -103,6 +103,7 @@ fn queue_and_load_cursors_share_a_pixel_column() {
     }
     state.show_performance(SeriesId::CpuTotal);
     let mut h = Harness::with_state(state);
+    h.click("cpu-overall");
     for (w, height) in [(860usize, 620usize), (1100, 700)] {
         h.size = Size::new(w as f64, height as f64);
         h.frame();

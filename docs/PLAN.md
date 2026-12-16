@@ -8,9 +8,9 @@ decompile or reuse TMOG code, and we ship under our own name, logo and copy.
 
 **Status · 2026-12-16** — All 15 sidebar destinations have initial working views.
 Native sampling runs on a worker with bounded delivery. The browser and native demo
-step a seeded sampler on the UI clock. Live traces and dashboard meters ease between
-successive measurements over 360 ms, timed from sample arrival. Changing a preference
-keeps the current frame and the selected CPU view. Missing samples break traces
+step a seeded sampler on the UI clock. Live traces scroll at constant speed for the full sample interval.
+Dashboard meters ease over 360 ms. Uncompressed live charts keep moving during inspection.
+Performance opens on Logical CPUs when available. Profiles remember the page, device and CPU view. Taller windows give the CPU plots more space. Missing samples break traces
 and their shading. In compressed mode, incoming samples merge into the first
 partial bucket and older buckets stay still. The Summary CPU plot labels
 percentages and, when available, temperatures on separate axes. Its footer
