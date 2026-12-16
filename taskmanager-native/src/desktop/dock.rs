@@ -13,11 +13,51 @@ pub(super) struct Dock {
     #[cfg(not(target_os = "macos"))]
     original: Option<Icon>,
 }
+#[cfg(target_os = "macos")]
+fn meter_bitmap(
+    mode: MeterIcon,
+    r: Readings,
+) -> Result<objc2_core_foundation::CFRetained<objc2_core_graphics::CGImage>, String> {
+    use objc2_core_foundation::CFData;
+    use objc2_core_graphics::{
+        CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGImage,
+        CGImageAlphaInfo,
+    };
+    // Give AppKit 2× artwork at its usual 128-point size. Avoid
+    // encoding and decoding a PNG on the UI thread for each sample.
+    const SIDE: usize = 256;
+    let rgba = r.pixels(mode, SIDE as u32);
+    let bytes = CFData::from_bytes(&rgba);
+    let provider =
+        CGDataProvider::with_cf_data(Some(&bytes)).ok_or("Dock image data unavailable")?;
+    // SAFETY: the sRGB name is an immutable system color-space constant.
+    let srgb = unsafe { objc2_core_graphics::kCGColorSpaceSRGB };
+    let rgb = CGColorSpace::with_name(Some(srgb)).ok_or("Dock color space unavailable")?;
+    // SAFETY: no decode table. The provider retains a copy of SIDE
+    // complete RGBA8 rows with straight alpha last.
+    unsafe {
+        CGImage::new(
+            SIDE,
+            SIDE,
+            8,
+            32,
+            SIDE * 4,
+            Some(&rgb),
+            CGBitmapInfo(CGImageAlphaInfo::Last.0),
+            Some(&provider),
+            std::ptr::null(),
+            true,
+            CGColorRenderingIntent::RenderingIntentDefault,
+        )
+    }
+    .ok_or_else(|| "Could not create Dock icon".to_owned())
+}
+
 impl Dock {
     #[cfg(target_os = "macos")]
     pub(super) fn apply(&mut self, _: &Window, mode: MeterIcon, r: Readings) -> Result<(), String> {
-        use objc2::MainThreadMarker;
-        use objc2_foundation::NSData;
+        use objc2::{AllocAnyThread, MainThreadMarker};
+        use objc2_foundation::{NSCopying, NSSize};
         let mtm = MainThreadMarker::new().ok_or("Dock updates require the main thread")?;
         let app = NSApplication::sharedApplication(mtm);
         let image = if mode == MeterIcon::Off {
@@ -27,17 +67,41 @@ impl Dock {
             image
         } else {
             if self.original.is_none() {
-                self.original = Some(app.applicationIconImage().ok_or("Dock icon unavailable")?);
+                // AppKit mutates the application image in place on each update.
+                self.original = Some(
+                    app.applicationIconImage()
+                        .ok_or("Dock icon unavailable")?
+                        .copy(),
+                );
             }
-            let png = agg_gui::screenshot::encode_png_rgba(&r.pixels(mode, 128), 128, 128)
-                .map_err(|e| e.to_string())?;
-            NSImage::initWithData(objc2::AllocAnyThread::alloc(), &NSData::from_vec(png))
-                .ok_or("Could not create Dock icon")?
+            let bitmap = meter_bitmap(mode, r)?;
+            NSImage::initWithCGImage_size(NSImage::alloc(), &bitmap, NSSize::new(128., 128.))
         };
         // SAFETY: image is a valid retained NSImage, and we are on the main thread.
         unsafe { app.setApplicationIconImage(Some(&image)) };
+        if mode == MeterIcon::Off {
+            if let Some(restored) = app.applicationIconImage() {
+                restored.setAccessibilityDescription(image.accessibilityDescription().as_deref());
+            }
+        }
         Ok(())
     }
+    #[cfg(target_os = "macos")]
+    pub(super) fn describe(&self, mode: MeterIcon, r: Readings, language: Language) {
+        use objc2_foundation::NSString;
+        if mode == MeterIcon::Off || self.original.is_none() {
+            return;
+        }
+        if let Some(mtm) = objc2::MainThreadMarker::new() {
+            // AppKit may install a different representation than the source image.
+            if let Some(icon) = NSApplication::sharedApplication(mtm).applicationIconImage() {
+                icon.setAccessibilityDescription(Some(&NSString::from_str(
+                    &r.tooltip(mode, language),
+                )));
+            }
+        }
+    }
+
     #[cfg(not(target_os = "macos"))]
     pub(super) fn apply(
         &mut self,
@@ -86,5 +150,28 @@ impl Dock {
         #[cfg(target_os = "linux")]
         window.set_window_icon(icon);
         Ok(())
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn dock_bitmap_preserves_the_full_resolution_rgba_meter() {
+    use objc2_core_graphics::{CGDataProvider, CGImage, CGImageAlphaInfo};
+    use MeterIcon::*;
+    for mode in [Cpu, Memory, Both, Gpu, CpuGpu, GpuMemory, All] {
+        for gpu in [None, Some(0), Some(59)] {
+            let readings = Readings {
+                cpu: Some(12),
+                gpu,
+                memory: Some(100),
+            };
+            let image = meter_bitmap(mode, readings).unwrap();
+            assert_eq!(CGImage::width(Some(&image)), 256);
+            assert_eq!(CGImage::height(Some(&image)), 256);
+            assert_eq!(CGImage::alpha_info(Some(&image)), CGImageAlphaInfo::Last);
+            let provider = CGImage::data_provider(Some(&image)).unwrap();
+            let bytes = CGDataProvider::data(Some(&provider)).unwrap().to_vec();
+            assert!(bytes == readings.pixels(mode, 256), "{mode:?} {gpu:?}");
+        }
     }
 }

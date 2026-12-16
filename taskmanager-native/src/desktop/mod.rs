@@ -190,8 +190,13 @@ impl Desktop {
                     self.tray = None;
                 }
             }
-            if previous.is_none() || prior.dock != next.dock {
+            let update_dock = previous.is_none() || prior.dock != next.dock;
+            if update_dock {
                 self.dock_error = self.dock.apply(&self.window, prefs.live_icon, live).err();
+            }
+            #[cfg(target_os = "macos")]
+            if self.dock_error.is_none() && (update_dock || prior.language != next.language) {
+                self.dock.describe(prefs.live_icon, live, prefs.language);
             }
             changed = true;
         }

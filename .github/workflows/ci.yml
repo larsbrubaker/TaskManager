@@ -115,6 +115,10 @@ jobs:
           TASKMANAGER_CHECK_WINDOW: windows
         run: cargo test -p taskmanager-native --bin taskmanager windows_notification_area_restores_window -- --nocapture --test-threads=1
 
+      - name: Exercise Settings and Dock artwork on a hidden AppKit window
+        if: runner.os == 'macOS'
+        run: cargo run -p taskmanager-native --example window_settings
+
       - name: Exercise Settings and taskbar artwork on a hidden Windows window
         if: runner.os == 'Windows'
         env:

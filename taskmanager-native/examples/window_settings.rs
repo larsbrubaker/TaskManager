@@ -1,8 +1,11 @@
 //! Exercise Settings against a hidden native window. Software rendering keeps
 //! the checks independent of GPU availability and display refresh timing.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[path = "../src/desktop/mod.rs"]
 mod desktop;
+#[cfg(target_os = "macos")]
+#[path = "window_settings/dock.rs"]
+mod dock;
 #[cfg(windows)]
 #[path = "../src/platform/inventory/windows/icons/raster.rs"]
 mod raster;
@@ -102,7 +105,7 @@ fn save(name: &str, rgba: &[u8], width: u32, height: u32) {
 // Read the column colors from the rendered icon, independently of the
 // source geometry. The dim track tint must survive downsampling even on
 // the almost idle GPU in the demo. Ignore the neutral plate and margins.
-#[cfg(any(test, windows))]
+#[cfg(any(test, windows, target_os = "macos"))]
 fn check_channels(mode: taskmanager_core::settings::MeterIcon, side: usize, rgba: &[u8]) {
     use taskmanager_core::settings::MeterIcon::*;
     let expected = match mode {
@@ -223,7 +226,9 @@ fn icons(window: &Window) -> (isize, isize) {
 
 fn check_meter_and_close(app: &mut App, window: &Arc<Window>, state: &AppState) {
     use taskmanager_core::settings::MeterIcon;
-    #[cfg(windows)]
+    #[cfg(target_os = "macos")]
+    let original = dock::initial_icon();
+    #[cfg(any(windows, target_os = "macos"))]
     let mut desktop = desktop::Desktop::new(window.clone());
     #[cfg(windows)]
     let original = {
@@ -233,7 +238,7 @@ fn check_meter_and_close(app: &mut App, window: &Arc<Window>, state: &AppState) 
         assert_eq!(small, big);
         big
     };
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
     let _ = window;
 
     click(app, "jump-desktop");
@@ -258,6 +263,8 @@ fn check_meter_and_close(app: &mut App, window: &Arc<Window>, state: &AppState) 
         app.on_key_down(Key::Enter, Modifiers::default());
         frame(app);
         assert_eq!(state.settings().live_icon, expected);
+        #[cfg(target_os = "macos")]
+        dock::verify(&mut desktop, state, &original);
         #[cfg(windows)]
         {
             let before = icons(window);
@@ -279,6 +286,8 @@ fn check_meter_and_close(app: &mut App, window: &Arc<Window>, state: &AppState) 
         if expected == MeterIcon::All {
             clock::advance(Duration::from_millis(400));
             save("Desktop", &frame(app).pixels_flipped(), 1100, 700);
+            #[cfg(target_os = "macos")]
+            dock::check_updates(&mut desktop, state, &original);
         }
     }
     #[cfg(windows)]
@@ -318,14 +327,14 @@ fn check_meter_and_close(app: &mut App, window: &Arc<Window>, state: &AppState) 
     assert!(after[..HEADER_BYTES] == before[..HEADER_BYTES]);
     save("Window", &after, 1100, 700);
     click(app, "pref-quit");
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     assert!(desktop.sync(state));
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     assert!(state.take_quit_request());
     assert!(!state.take_quit_request());
     click(app, "pref-hide");
     assert!(!state.settings().hide_on_close);
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     assert!(desktop.close(state));
 }
 
