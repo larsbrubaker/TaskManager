@@ -571,7 +571,12 @@ fn content(b: Rc<Browser>, state: &AppState, fonts: &Fonts, request: Request) ->
     }
     let (key, detail, f) = (b.clone(), b.clone(), fonts.clone());
     let info = Rebuilder::new(
-        move || key.version.get(),
+        revision_of(move || {
+            (
+                key.version.get(),
+                key.startup.command.advance(key.state.settings().motion),
+            )
+        }),
         move || {
             if detail.request.get() == Services {
                 services::details(&detail, &f)

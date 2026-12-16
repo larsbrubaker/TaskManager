@@ -37,6 +37,7 @@ if (!$fixture) {
         foreach ($file in [IO.Directory]::EnumerateFiles($path)) {
             if ([IO.Path]::GetExtension($file) -notin '.exe','.lnk','.bat','.cmd','.appref-ms','.url','.website','.js','.wsf','.vbs','.com','.wsh','.jse','.vbe') { continue }
             $listed++
+            'file' + [char]9 + $file
         }
         # On a complete inventory the desktop rows cover at least the
         # recognized files, with each resolved shortcut counted only once.

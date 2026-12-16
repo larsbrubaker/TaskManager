@@ -49,6 +49,8 @@ if ($registryPartial -and !$desktopPartial) { 'TM-REGISTRY-PARTIAL' }
 # Keep directory metadata separate from resolved commands. The reader
 # matches entries within each scope, even if the query stopped mid-folder.
 'TM-FILES'
+# A short account name alone cannot distinguish identical domain and local users.
+try { 'TM-ACCOUNT' + [char]9 + [Environment]::UserDomainName + '\' + [Environment]::UserName } catch {}
 $folderPartial = $false
 foreach ($scope in 'Startup','CommonStartup') {
     try {

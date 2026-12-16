@@ -21,6 +21,8 @@ pub(super) fn spanish(original: &str) -> &str {
         "Only readable entries are counted. There may be more." => "Solo se cuentan las entradas que se pudieron leer. Puede haber más.",
         "Logon tasks unavailable. Some packaged startup entries could not be read." => "Tareas de inicio no disponibles. No se pudieron leer algunas entradas de inicio de paquetes.",
         "Web link" => "Enlace web",
+        "Show path" => "Ver ruta",
+        "Show command" => "Ver comando",
         "Shortcut" => "Acceso directo",
         "Executable" => "Ejecutable",
         "Web link in the Startup folder. Destination not opened." => "Enlace web en la carpeta Inicio. No se abrió el destino.",

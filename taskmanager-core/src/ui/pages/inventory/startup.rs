@@ -7,6 +7,7 @@ use agg_gui::{CellInfo, DrawCtx};
 pub(super) struct Control {
     pub confirm: Cell<bool>,
     pub applying: Cell<bool>,
+    pub command: ranking::Switch,
 }
 
 // Windows registry locations are shared. Only Task Scheduler supplies a
@@ -128,9 +129,29 @@ fn file_kind(name: &str) -> Option<Registration> {
     .find_map(|(suffix, kind)| ext.eq_ignore_ascii_case(suffix).then_some(kind))
 }
 
+/// Use the original row index. Validate the recorded basename as well so
+/// mismatched metadata never turns an argument into a copyable path.
+fn matched_file(report: &Report, i: usize) -> Option<&str> {
+    if source(report, i) != Some(StartupSource::Folder) {
+        return None;
+    }
+    let path = report.startup_files.get(&i)?;
+    let name = path.rsplit('\\').next()?;
+    let (stem, _) = name.rsplit_once('.')?;
+    let title = report.rows[i][0].to_lowercase();
+    if name.to_lowercase() != title && stem.to_lowercase() != title {
+        return None;
+    }
+    file_kind(name)?;
+    direct_path(name, path)
+}
+
 fn registration(report: &Report, i: usize) -> Option<Registration> {
     if source(report, i) == Some(StartupSource::Folder) {
         let [name, _, command, _] = &report.rows[i];
+        if let Some(path) = matched_file(report, i) {
+            return file_kind(path);
+        }
         return direct_path(name, command).and_then(|_| file_kind(name));
     }
     if source(report, i) != Some(StartupSource::Registry) {
@@ -152,7 +173,8 @@ fn registration(report: &Report, i: usize) -> Option<Registration> {
 
 pub(super) fn search(report: &Report, i: usize, language: Language, query: &str) -> bool {
     let matches = |label| language.text(label).to_lowercase().contains(query);
-    matches(status(report, i))
+    matched_file(report, i).is_some_and(|path| path.to_lowercase().contains(query))
+        || matches(status(report, i))
         || source(report, i).is_some_and(|s| matches(s.label()))
         || match registration(report, i) {
             Some(Registration::Script(format)) => {
@@ -336,7 +358,11 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
     let r = &d.report.rows[i];
     let mut actions: Vec<View> = Vec::new();
     let account = account(&d.report, i, f.language);
-    let mut title = format!("{}   ·   {}", r[0], account);
+    let matched = matched_file(&d.report, i);
+    let name = matched
+        .and_then(|path| path.rsplit('\\').next())
+        .unwrap_or(&r[0]);
+    let mut title = format!("{name}   ·   {account}");
     if editable(b, &d) {
         let enabled = d.report.startup[&r[3]].enabled;
         let action = if enabled { "Disable" } else { "Enable" };
@@ -377,7 +403,7 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
     // Windows entries can share a registry location but differ by account or command.
     let reveal = split::detail_lines(b, r.join("\0"), b.startup.confirm.get());
     let file = if source(&d.report, i) == Some(StartupSource::Folder) {
-        direct_path(&r[0], &r[2])
+        matched.or_else(|| direct_path(&r[0], &r[2]))
     } else {
         None
     };
@@ -401,6 +427,26 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
         };
         Box::new(status.with_color(caption).with_name("startup-read-only"))
     };
+    let alternate =
+        matched.filter(|path| !path.eq_ignore_ascii_case(r[2].trim_matches('"')) && r[2] != "—");
+    let command = b.startup.command.shown.get();
+    if alternate.is_some() {
+        use crate::ui::SecondaryButton as _;
+        let owner = b.clone();
+        let action = if command { "Show path" } else { "Show command" };
+        bar = bar.add(Box::new(
+            Button::new(f.tr(action), f.ui.clone())
+                .secondary()
+                // Keep the heading and pointer target still when the label changes.
+                .with_min_size(agg_gui::Size::new(134., 0.))
+                .with_v_anchor(VAnchor::CENTER)
+                .with_name("startup-show-command")
+                .on_click(move || {
+                    owner.startup.command.toggle(owner.state.settings().motion);
+                    owner.change();
+                }),
+        ));
+    }
     if let Some(path) = copy_path {
         use crate::ui::SecondaryButton as _;
         let owner = b.clone();
@@ -423,8 +469,9 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
     for action in actions {
         bar = bar.add(action);
     }
+    let value = alternate.filter(|_| !command).unwrap_or(&r[2]);
     let mut detail = line(
-        &format!("{}   ·   {}", r[2], location(&d.report, i, f.language)),
+        &format!("{}   ·   {}", value, location(&d.report, i, f.language)),
         13.,
         true,
     )
@@ -432,7 +479,18 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
     if file.is_some() {
         detail = detail.with_ellipsis_mode(agg_gui::EllipsisMode::PathMiddle);
     }
-    let mut bottom = row().add_flex(reveal(detail), 1.);
+    let mut content = reveal(detail);
+    if alternate.is_some() {
+        let owner = b.clone();
+        content = Box::new(
+            agg_gui::widgets::Opacity::from_fn(
+                move || owner.startup.command.level().abs(),
+                content,
+            )
+            .with_h_anchor(HAnchor::STRETCH),
+        );
+    }
+    let mut bottom = row().add_flex(content, 1.);
     if copy_path.is_some() {
         bottom = bottom.add(badge());
     }
@@ -466,10 +524,19 @@ pub(super) fn paint_file(
         return false;
     }
     let [name, _, command, _] = &d.report.rows[i];
-    let Some(path) = direct_path(name, command) else {
+    let text = if cell.col == 1 {
+        if let Some(path) = matched_file(&d.report, i) {
+            path.rsplit('\\').next().unwrap_or(name)
+        } else if direct_path(name, command).is_some() {
+            name.as_str()
+        } else {
+            return false;
+        }
+    } else if let Some(path) = direct_path(name, command) {
+        path
+    } else {
         return false;
     };
-    let text = if cell.col == 1 { name.as_str() } else { path };
     ctx.set_font_size(13.);
     let shown = compact(text, cell.rect.width - 18., |s| {
         ctx.measure_text(s).map_or(0., |m| m.width)

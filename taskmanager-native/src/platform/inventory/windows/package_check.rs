@@ -14,11 +14,13 @@ fn check(apps: &Report, startup: &Report, reference: &str) {
     assert!(unreadable <= registrations);
     let mut visible = BTreeSet::new();
     let mut declared = BTreeSet::new();
+    let mut files = BTreeSet::new();
     for line in lines {
         let (kind, id) = line.split_once('\t').unwrap();
         match kind {
             "app" => visible.insert(id.to_owned()),
             "task" => declared.insert(id.to_lowercase()),
+            "file" => files.insert(id.to_lowercase()),
             _ => panic!("unknown reference record"),
         };
     }
@@ -59,6 +61,14 @@ fn check(apps: &Report, startup: &Report, reference: &str) {
         assert!(!startup.startup_incomplete(source), "Desktop query failed");
     }
     assert_eq!(commands, desktop, "Wrong number of desktop startup entries");
+    for (&index, path) in &startup.startup_files {
+        assert_eq!(sources[index], StartupSource::Folder);
+        assert!(files.contains(&path.to_lowercase()), "Unknown Startup path");
+    }
+    eprintln!(
+        "Matched {} Startup files to Windows commands",
+        startup.startup_files.len()
+    );
     let mut tasks = BTreeSet::new();
     for (row, source) in startup.rows.iter().zip(sources) {
         if *source == StartupSource::PackagedApp {

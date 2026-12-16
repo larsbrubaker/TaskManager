@@ -289,6 +289,10 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   establish whether Windows runs the file. Task Manager reads names and
   paths without opening files or following links. Select a recognized file
   and choose **Copy path** to copy its full path, including the extension.
+  When Windows reports a command for a uniquely matched Startup file,
+  use **Show command** and **Show path** to switch between them. You can
+  search for either. **Copy path** always copies the file in the Startup
+  folder, even when the command is showing.
   The **MSIX / AppX** filter lists
   startup tasks declared by your packaged apps. Select a row for the package,
   application and task identifiers. Use **Windows Settings** to check its

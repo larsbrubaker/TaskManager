@@ -3,6 +3,10 @@ use super::*;
 use taskmanager_core::{language::Language, platform::parse::reports::windows_startup};
 
 fn listing(language: Language, rows: &str) -> Harness {
+    with_report(language, windows_startup(rows).unwrap())
+}
+
+fn with_report(language: Language, report: Report) -> Harness {
     let state = AppState::new();
     state.start_demo();
     state.edit_settings(|s| s.language = language);
@@ -11,7 +15,6 @@ fn listing(language: Language, rows: &str) -> Harness {
     state.set_page(Page::StartupApps);
     let mut h = Harness::with_state(state);
     h.size = Size::new(800., 600.);
-    let report = windows_startup(rows).unwrap();
     let saved = serde_json::to_string(&report).unwrap();
     service
         .0
@@ -262,5 +265,73 @@ fn copy_only_direct_startup_files_and_keep_the_full_path() {
                 assert_ne!(h.label_text("inventory-note"), confirmation);
             }
         }
+    }
+}
+
+#[test]
+fn resolved_startup_shortcut_preserves_both_file_and_command() {
+    let _clip = agg_gui::clipboard::simulate();
+    let _time = clock::scoped_virtual(None);
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let file = r"C:\Users\Morgan\Startup\Desk.lnk";
+    let command = r#""C:\Programs\Desk.exe" --background"#;
+    let report = windows_startup(&format!(
+        "Desk\t\tOther.exe\tCommon Startup\nDesk\tMorgan\t{command}\tUser Startup"
+    ))
+    .unwrap();
+    let mut json = serde_json::to_value(report).unwrap();
+    assert!(json.get("startup_files").is_none());
+    json["startup_files"] = serde_json::json!({"1":file});
+    for lang in [Language::English, Language::Spanish] {
+        let mut h = with_report(lang, serde_json::from_value(json.clone()).unwrap());
+        h.click("inventory-search");
+        h.app.on_text_input("Desk.lnk");
+        h.frame();
+        assert!(
+            h.label_text("inventory-count").starts_with("1 "),
+            "missing shortcut path"
+        );
+        service_click(&mut h, agg_gui::MouseButton::Left, 55.);
+        let wait = |ms| clock::advance(std::time::Duration::from_millis(ms));
+        wait(300);
+        h.frame();
+        assert!(h.label_text("startup-selection").starts_with("Desk.lnk"));
+        assert!(h.label_text("startup-detail").starts_with(file));
+        assert!(h
+            .label_text("inventory-note")
+            .contains(lang.text("Shortcut")));
+        let heading = h.rect("startup-selection");
+        let button = h.rect("startup-show-command");
+        h.click("startup-show-command");
+        wait(65);
+        h.frame();
+        assert!(h.label_text("startup-detail").starts_with(file));
+        h.click("startup-show-command");
+        wait(150);
+        h.frame();
+        assert!(h.label_text("startup-detail").starts_with(file));
+        h.click("startup-show-command");
+        wait(240);
+        h.frame();
+        assert!(h.label_text("startup-detail").starts_with(command));
+        assert_eq!(h.rect("startup-selection"), heading);
+        assert_eq!(h.rect("startup-show-command"), button);
+        assert_eq!(h.tooltip("startup-copy-path").as_deref(), Some(file));
+        if let Some(prefix) = std::env::var_os("TASKMANAGER_SHORTCUT_PREVIEW") {
+            let mut fb = agg_gui::Framebuffer::new(800, 600);
+            h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+            std::fs::write(
+                format!("{}-{lang:?}.png", prefix.to_string_lossy()),
+                agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 800, 600).unwrap(),
+            )
+            .unwrap();
+        }
+        h.click("startup-copy-path");
+        assert_eq!(agg_gui::clipboard::get_text().as_deref(), Some(file));
+        h.state
+            .edit_settings(|s| s.motion = taskmanager_core::settings::Motion::Off);
+        h.frame();
+        h.click("startup-show-command");
+        assert!(h.label_text("startup-detail").starts_with(file));
     }
 }

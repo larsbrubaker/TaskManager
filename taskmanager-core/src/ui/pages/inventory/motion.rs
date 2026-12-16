@@ -52,6 +52,7 @@ impl Panel {
             .get()
             .into_iter()
             .chain(timing.paint.next.get())
+            .chain(self.browser.startup.command.deadline())
             .min()
     }
 }

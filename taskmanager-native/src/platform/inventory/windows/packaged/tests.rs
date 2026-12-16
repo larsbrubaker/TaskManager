@@ -476,7 +476,10 @@ function Get-AppxPackage {}
             [pscustomobject]@{Name=$name;FullName="C:\Personal\$name";Extension=[IO.Path]::GetExtension($name)}
         }
 "#);
-    let recovered = read(&mixed);
+    let recovered = read(&mixed.replace("User='Morgan'", "User=[Environment]::UserName"));
+    assert_eq!(recovered.startup_files.len(), 2);
+    assert_eq!(recovered.startup_files[&0], r"C:\Personal\Weekly.CMD");
+    assert_eq!(recovered.startup_files[&2], r"C:\Personal\Desk.lnk");
     assert_eq!(
         recovered
             .rows
@@ -682,6 +685,7 @@ fn ambiguous_folder_names_only_hide_the_conflicting_candidates() {
     let report = parse(listing).unwrap();
     assert_eq!(report.incomplete_startup_sources, [StartupSource::Folder]);
     assert_eq!(report.note, DESKTOP_PARTIAL);
+    assert!(report.startup_files.is_empty());
     assert_eq!(
         report
             .rows
@@ -703,4 +707,32 @@ fn ambiguous_folder_names_only_hide_the_conflicting_candidates() {
     assert_eq!(unknown.incomplete_startup_sources, [StartupSource::Folder]);
     assert_eq!(unknown.rows.len(), 2);
     assert_eq!(unknown.rows[1][3], "Common Startup");
+}
+
+#[test]
+fn attach_only_unique_scoped_startup_files_and_keep_the_command() {
+    let source = concat!(
+        "Desk\tPC\\Morgan\tDesk.exe --personal\tUser Startup\n",
+        "Desk\t\tDesk.exe --shared\tCommon Startup\n",
+        "TM-FILES\nTM-ACCOUNT\tPC\\Morgan\n",
+        "DESK.lnk\tMorgan\tC:\\Personal\\DESK.lnk\tStartup\n",
+        "Desk.LNK\t\tC:\\Shared\\Desk.LNK\tCommon Startup\n",
+        "TM-PACKAGES\nTM-END"
+    );
+    let report = parse(source).unwrap();
+    assert_eq!(report.rows.len(), 2);
+    assert_eq!(report.rows[0][2], "Desk.exe --personal");
+    assert_eq!(report.rows[1][2], "Desk.exe --shared");
+    assert_eq!(report.startup_files[&0], r"C:\Personal\DESK.lnk");
+    assert_eq!(report.startup_files[&1], r"C:\Shared\Desk.LNK");
+    let other = parse(&source.replacen(r"PC\Morgan", r"OTHER\Morgan", 1)).unwrap();
+    assert_eq!(other.startup_files.len(), 1);
+    assert!(other.startup_files.contains_key(&1));
+    let repeated = parse(&format!("Desk\tMorgan\tAnother.exe\tStartup\n{source}")).unwrap();
+    assert_eq!(repeated.startup_files.len(), 1);
+    assert!(repeated.startup_files.contains_key(&2));
+    for partial in ["TM-FOLDER-PARTIAL", "TM-DESKTOP-PARTIAL"] {
+        let partial = parse(&format!("{partial}\n{source}")).unwrap();
+        assert!(partial.startup_files.is_empty());
+    }
 }

@@ -19,6 +19,7 @@ pub(super) fn parse(text: &str) -> Result<Report, String> {
     let mut desktop = String::new();
     let mut files = Vec::new();
     let mut listing_files = false;
+    let mut account = None;
     let mut desktop_partial = false;
     let mut registry_partial = false;
     let mut folder_partial = false;
@@ -30,7 +31,12 @@ pub(super) fn parse(text: &str) -> Result<Report, String> {
             Some("TM-DESKTOP-PARTIAL") => desktop_partial = true,
             Some("TM-FILES") => listing_files = true,
             Some(line) if listing_files => {
-                if let Some(file) = windows_row(line) {
+                if let Some(user) = line
+                    .strip_prefix("TM-ACCOUNT\t")
+                    .filter(|s| !s.contains('\t'))
+                {
+                    account = Some(user);
+                } else if let Some(file) = windows_row(line) {
                     files.push(file);
                 } else {
                     folder_partial = true;
@@ -44,7 +50,13 @@ pub(super) fn parse(text: &str) -> Result<Report, String> {
         }
     }
     let mut report = windows_startup(&desktop)?;
-    folder_partial |= !folders::merge(&mut report, files);
+    let scanned = !folder_partial && !desktop_partial;
+    folder_partial |= !folders::merge(&mut report, files, account);
+    // An interrupted listing may omit another file with the same stem or
+    // another command referring to this file. Keep the rows without a link.
+    if !scanned {
+        report.startup_files.clear();
+    }
     for (source, incomplete) in [
         (StartupSource::Registry, desktop_partial || registry_partial),
         (StartupSource::Folder, desktop_partial || folder_partial),
