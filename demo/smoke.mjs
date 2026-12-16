@@ -25,6 +25,7 @@ try {
   }
   browser = await launcher.launch(options);
   console.log(`Testing ${engine} ${browser.version()}`);
+  const saved = "taskmanager.settings.v1";
   const page = await browser.newPage({
     colorScheme: "dark",
     viewport: { width: 1242, height: 791 },
@@ -101,15 +102,21 @@ try {
         await page.mouse.click(x, 170);
         await page.mouse.move(482, 65);
         assert(cpu.equals(await heading()), "CPU heading flashed on " + name);
-        await page.waitForTimeout(350);
-        // A slow software renderer can still be sliding the underline.
-        // Require the exact original pixels once it reaches its endpoint.
-        if (name === "logical") {
-          const deadline = Date.now() + 3000;
-          while (!logical.equals(await tabs())) {
-            assert(Date.now() < deadline, "CPU selector did not settle on Logical CPUs");
-            await page.waitForTimeout(60);
-          }
+        await page.waitForFunction(([key, expected]) =>
+          JSON.parse(localStorage.getItem(key))?.cpu_view?.toLowerCase() === expected,
+          [saved, name], {timeout: 5000});
+        // Software rendering can present an older frame after the click.
+        // Require a distinct selection and a stable underline on two draws.
+        const deadline = Date.now() + 5000;
+        let prior = null;
+        for (;;) {
+          await page.waitForTimeout(120);
+          const current = await tabs();
+          const arrived = name === "logical"
+            ? logical.equals(current) : !modes.has(current.toString("base64"));
+          if (arrived && prior && current.equals(prior)) break;
+          assert(Date.now() < deadline, "CPU selector did not settle on " + name);
+          prior = current;
         }
         await page.screenshot({path: `${output}/web-cpu-${name}.png`});
         assert(baseline.equals(await stat()), "CPU statistics moved on " + name);
@@ -368,7 +375,6 @@ try {
   // Settings
   await page.waitForTimeout(450);
   await page.screenshot({ path: `${output}/web-settings.png` });
-  const saved = "taskmanager.settings.v1";
   await page.mouse.click(1085, 570); // Smooth curves
   await page.waitForFunction(key => JSON.parse(localStorage.getItem(key))?.smooth === false, saved);
   await page.mouse.click(590, 74); // Graphs
