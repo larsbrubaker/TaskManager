@@ -579,3 +579,76 @@ fn page_ins_fade_independently_and_follow_the_recorded_process() {
     assert!(!h.visible(toggle));
     assert_eq!(h.label_text("property-switch-rate"), "3.0");
 }
+
+#[test]
+fn windows_io_operations_survive_replay_and_fade_as_a_pair() {
+    use taskmanager_core::language::Language;
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _time = clock::scoped_virtual(None);
+    let key = ProcessKey::new(37, 123);
+    let state = AppState::new();
+    state.start_native(Default::default());
+    state.edit_settings(|p| {
+        p.motion = Motion::Fps60;
+        p.language = Language::Spanish;
+    });
+    let mut row = ProcessRow::new(key, "Studio");
+    row.disk_total_read = Value(1234);
+    row.disk_total_written = Value(0);
+    let mut json = serde_json::to_value(row).unwrap();
+    assert!(json.get("io_operations").is_none());
+    json["cpu_split"] =
+        serde_json::json!({"user":Duration::from_secs(5),"kernel":Duration::from_secs(1)});
+    json["io_operations"] = serde_json::json!([4294967297u64, 0]);
+    let restored: ProcessRow = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(
+        serde_json::to_value(&restored).unwrap()["io_operations"],
+        json["io_operations"]
+    );
+    let mut s = Snapshot::new(clock::now());
+    s.generation = 1;
+    s.processes = Value(ProcessTable::new(vec![restored]));
+    state.ingest(s.into());
+    state.show_process(key);
+    let mut h = Harness::with_state(state.clone());
+    h.size = Size::new(800., 600.);
+    h.frame();
+    h.click("process-properties");
+    clock::advance(Duration::from_millis(300));
+    h.frame();
+    let height = h.rect("process-table").height;
+    assert_eq!(
+        h.tooltip("property-read-toggle").as_deref(),
+        Some("Ver operaciones de lectura y escritura")
+    );
+    h.click("property-write-toggle");
+    clock::advance(Duration::from_millis(100));
+    h.frame();
+    assert!(h.visible("property-read") && h.visible("property-written"));
+    clock::advance(Duration::from_millis(120));
+    h.frame();
+    assert_eq!(h.label_text("property-read-ops-caption"), "Lecturas");
+    assert_eq!(h.label_text("property-write-ops-caption"), "Escrituras");
+    assert_eq!(
+        h.tooltip("property-read-ops").as_deref(),
+        Some("4 294 967 297")
+    );
+    assert_eq!(h.label_text("property-write-ops"), "0");
+    for id in ["property-read-ops", "property-write-ops"] {
+        assert_eq!(h.property(id, "ellipsis_active"), "false");
+    }
+    assert_eq!(h.rect("process-table").height, height);
+    if let Some(path) = std::env::var_os("TASKMANAGER_IO_PREVIEW") {
+        let mut fb = agg_gui::Framebuffer::new(800, 600);
+        h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+        std::fs::write(
+            path,
+            agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 800, 600).unwrap(),
+        )
+        .unwrap();
+    }
+    state.edit_settings(|p| p.motion = Motion::Off);
+    h.click("property-read-toggle");
+    assert_eq!(h.tooltip("property-read").as_deref(), Some("1 234 B"));
+    assert_eq!(h.tooltip("property-written").as_deref(), Some("0 B"));
+}

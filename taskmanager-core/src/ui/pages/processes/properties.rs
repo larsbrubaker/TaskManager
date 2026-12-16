@@ -61,7 +61,7 @@ impl Details {
             .chain(motion.context.deadline())
             .chain(motion.ranking.deadline())
             .chain(motion.calls.deadline())
-            .chain(motion.messages.deadline())
+            .chain(motion.io_details.deadline())
             .chain(motion.memory.deadline())
             .chain(motion.page_ins.deadline())
             .chain(motion.subset.deadline())
@@ -139,7 +139,7 @@ pub(super) fn details(browser: &Rc<Browser>, fonts: &Fonts) -> View {
                 key.motion.ranking.advance(mode),
                 key.motion.subset.advance(mode),
                 key.motion.calls.advance(mode),
-                key.motion.messages.advance(mode),
+                key.motion.io_details.advance(mode),
                 key.motion.memory.advance(mode),
                 key.motion.page_ins.advance(mode),
                 key.motion.properties.height.get() > 0.,
@@ -219,7 +219,8 @@ pub(super) fn append(
     }
     let subset = p.fault_detail.filter(|_| b.motion.subset.shown.get());
     let has_messages = p.messages_sent.is_value() || p.messages_received.is_value();
-    let messages = has_messages && b.motion.messages.shown.get();
+    let io_details = b.motion.io_details.shown.get();
+    let operations = p.io_operations.filter(|_| io_details);
     let count = |n| display(n, |v: u32| format_count(v.into()));
     // Keep both memory cells in the first column. Only offer a second
     // pair when it contains a reading, including a measured zero.
@@ -275,7 +276,13 @@ pub(super) fn append(
                 crate::format::format_duration_short(std::time::Duration::from_secs(secs))
             }),
         ),
-        if messages {
+        if let Some(ops) = operations {
+            (
+                "Read operations since launch",
+                "read-ops",
+                format_count(ops[0]),
+            )
+        } else if has_messages && io_details {
             (
                 "Task messages received since launch",
                 "messages-received",
@@ -288,7 +295,13 @@ pub(super) fn append(
                 display(p.disk_total_read, format_bytes),
             )
         },
-        if messages {
+        if let Some(ops) = operations {
+            (
+                "Write operations since launch",
+                "write-ops",
+                format_count(ops[1]),
+            )
+        } else if has_messages && io_details {
             (
                 "Task messages sent since launch",
                 "messages-sent",
@@ -456,6 +469,8 @@ pub(super) fn append(
                 b.motion.properties.compact.get() && *id == "start" && value.ends_with(" UTC");
             let caption = match *id {
                 "start" if short_start => "Started (UTC)",
+                "read-ops" => "Reads",
+                "write-ops" => "Writes",
                 "messages-sent" => "Msgs sent",
                 "messages-received" => "Msgs in",
                 "unix-calls" => "Unix calls",
@@ -474,10 +489,15 @@ pub(super) fn append(
             };
             let memory = anon && mapped && matches!(*id, "anon" | "file" | "shmem" | "swap");
             let events = switches && page_ins && matches!(*id, "switch-rate" | "page-in-rate");
-            let io_pair = has_messages
+            let io_pair = (has_messages || p.io_operations.is_some())
                 && matches!(
                     *id,
-                    "read" | "written" | "messages-sent" | "messages-received"
+                    "read"
+                        | "written"
+                        | "read-ops"
+                        | "write-ops"
+                        | "messages-sent"
+                        | "messages-received"
                 );
             let pair = can_switch
                 && matches!(
@@ -598,7 +618,20 @@ pub(super) fn append(
                 _ if memory => property_toggle(b, f, id, cell, |b| &b.motion.memory),
                 _ if events => property_toggle(b, f, id, cell, |b| &b.motion.page_ins),
                 _ if pair => property_toggle(b, f, id, cell, |b| &b.motion.calls),
-                _ if io_pair => property_toggle(b, f, id, cell, |b| &b.motion.messages),
+                _ if io_pair => {
+                    let name = if matches!(*id, "read" | "read-ops" | "messages-received") {
+                        "property-read-toggle"
+                    } else {
+                        "property-write-toggle"
+                    };
+                    let hint = match (p.io_operations.is_some(), io_details) {
+                        (true, false) => "Show read and write operations",
+                        (true, true) => "Show bytes read and written",
+                        (false, false) => "Show task messages sent and received",
+                        (false, true) => "Show disk read and write totals",
+                    };
+                    toggle_cell(b, f, name, hint, cell, |b| &b.motion.io_details)
+                }
                 _ => cell,
             };
             // Keep both rows aligned, including recordings without CPU splits.
@@ -658,18 +691,6 @@ fn property_toggle(
                 "Show page ins per second"
             },
         ),
-        "read" | "written" | "messages-sent" | "messages-received" => (
-            if matches!(id, "read" | "messages-received") {
-                "property-read-toggle"
-            } else {
-                "property-write-toggle"
-            },
-            if switch(b).shown.get() {
-                "Show disk read and write totals"
-            } else {
-                "Show task messages sent and received"
-            },
-        ),
         _ => (
             if matches!(id, "user-time" | "unix-calls") {
                 "property-unix-toggle"
@@ -683,6 +704,17 @@ fn property_toggle(
             },
         ),
     };
+    toggle_cell(b, f, name, hint, child, switch)
+}
+
+fn toggle_cell(
+    b: &Rc<Browser>,
+    f: &Fonts,
+    name: &str,
+    hint: &str,
+    child: View,
+    switch: fn(&Browser) -> &ranking::Switch,
+) -> View {
     let owner = b.clone();
     let faded = agg_gui::widgets::Opacity::from_fn(move || switch(&owner).level().abs(), child)
         .with_h_anchor(HAnchor::STRETCH);

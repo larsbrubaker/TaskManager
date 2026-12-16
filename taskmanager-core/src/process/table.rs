@@ -143,6 +143,10 @@ pub struct ProcessRow {
     pub disk_total_read: Reading<u64>,
     /// Bytes written since the process started.
     pub disk_total_written: Reading<u64>,
+    /// Windows process I/O operations since launch, [read, write]. Includes
+    /// file, network and device I/O. Both counts come from one OS query.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub io_operations: Option<[u64; 2]>,
     /// Bytes per second received.
     pub net_rx_bps: Reading<f64>,
     /// Bytes per second sent.

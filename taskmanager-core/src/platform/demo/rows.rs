@@ -213,6 +213,7 @@ pub fn sample_rows(
                 cpu_time: reading(open, cpu_time),
                 unix_calls: reading(open, p.unix_calls as u32),
                 mach_calls: reading(open, p.mach_calls as u32),
+                io_operations: None,
                 messages_sent: reading(open, p.messages_sent as u32),
                 messages_received: reading(open, p.messages_received as u32),
                 cpu_split: open.then_some(crate::process::CpuSplit {

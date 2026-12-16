@@ -60,5 +60,6 @@ pub(crate) fn sample_task(row: &mut ProcessRow) -> Option<(u64, u64)> {
     if unsafe { GetProcessIoCounters(handle.0, &mut io) } == 0 {
         return None;
     }
+    row.io_operations = Some([io.ReadOperationCount, io.WriteOperationCount]);
     Some((io.ReadTransferCount, io.WriteTransferCount))
 }

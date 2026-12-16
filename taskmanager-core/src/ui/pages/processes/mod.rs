@@ -74,7 +74,7 @@ pub(crate) struct Presentation {
     ranking: ranking::Switch,
     subset: ranking::Switch,
     calls: ranking::Switch,
-    messages: ranking::Switch,
+    io_details: ranking::Switch,
     memory: ranking::Switch,
     page_ins: ranking::Switch,
 }
