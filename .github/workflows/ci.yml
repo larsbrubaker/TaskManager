@@ -99,6 +99,11 @@ jobs:
           TASKMANAGER_CHECK_BLOCK_SIZE: "1"
         run: cargo test -p taskmanager-native --bin taskmanager live_disk_block_size -- --nocapture
 
+      - name: Exercise Services with a disposable runtime-only user unit
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        timeout-minutes: 3
+        run: bash scripts/check-systemd.sh
+
       - name: Compare Performance with Linux diskstats (read only)
         if: runner.os == 'Linux'
         env:

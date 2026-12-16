@@ -244,7 +244,7 @@ with the native local_driver_panel test for a live macOS check.
 Services offers confirmed Start, Stop and Restart from the selected row's
 details and context menu. Switches and category rings follow the result.
 macOS checks user LaunchAgent paths, launchd labels and PIDs. Linux distinguishes
-user and system units and only acts on eligible user jobs. Dead references to missing units are excluded. Set `TASKMANAGER_CHECK_SYSTEMD=1` to check system rows are read-only and compare journald with systemctl. Windows checks SCM
+user and system units and only acts on eligible user jobs. Dead references to missing units are excluded. During an action the worker queries the exact user unit if systemd has unloaded it from the wildcard listing. This keeps a stopped service available for Start. On hosted Ubuntu, scripts/check-systemd.sh exercises cancellation, stale PID rejection, Restart, Stop and Start with a runtime-only unit and compares the selected PID with systemctl. Set `TASKMANAGER_CHECK_SYSTEMD=1` to check system rows are read-only and compare journald with systemctl. Windows checks SCM
 access and queries the service state and PID again on its open handle. The worker
 checks a fresh report before sending a command and reads the result back.
 Refresh retains a unique service by manager and name through PID changes and clears confirmations. Windows rejects interrupted scans and duplicate service names. Windows CI compares the selected RPC service PID with tasklist before and after refresh. The equivalent read-only macOS check passed with `TASKMANAGER_CHECK_SERVICES=1 cargo test -p taskmanager-native live_services_selection`. Commands have been tested against simulated

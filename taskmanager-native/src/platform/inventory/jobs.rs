@@ -1,7 +1,9 @@
 //! Runtime service changes. Never turn a runtime action into a startup change.
 #[cfg(windows)]
 use super::scm::invoke;
-use super::{read, Report, Request};
+use super::Report;
+#[cfg(not(target_os = "linux"))]
+use super::{read, Request};
 #[cfg(unix)]
 use std::process::Command;
 use std::time::Duration;
@@ -98,9 +100,16 @@ fn run(command: &mut Command) -> Result<(), String> {
 pub fn change(change: ServiceChange) -> Result<Report, String> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = LOCK.lock().map_err(|_| "Service controls unavailable")?;
+    #[cfg(target_os = "linux")]
+    let snapshot = {
+        let name = change.row[0].clone();
+        move || super::linux::jobs(Some(&name))
+    };
+    #[cfg(not(target_os = "linux"))]
+    let snapshot = || read(Request::Services);
     execute(
         change,
-        || read(Request::Services),
+        snapshot,
         invoke,
         || std::thread::sleep(Duration::from_millis(140)),
         cfg!(any(target_os = "macos", windows)),

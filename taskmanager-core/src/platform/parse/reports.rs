@@ -344,6 +344,15 @@ pub struct Unit<'a> {
     pub description: &'a str,
     pub controllable: bool,
 }
+/// Exact user unit name without the .service suffix. Reject patterns and options.
+pub fn service_name(id: &str) -> bool {
+    !id.is_empty()
+        && !id.starts_with('-')
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_.-@:".contains(&c))
+}
+
 /// One record from systemctl show. Keep runtime and boot preferences separate.
 pub fn service_unit(block: &str, user: bool) -> Option<Unit<'_>> {
     let mut fields = std::collections::HashMap::new();
@@ -374,10 +383,7 @@ pub fn service_unit(block: &str, user: bool) -> Option<Unit<'_>> {
         && get("RefuseManualStart") == "no"
         && get("RefuseManualStop") == "no"
         && !get("FragmentPath").is_empty()
-        && !id.starts_with('-')
-        && id
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"_.-@:".contains(&c))
+        && service_name(id)
         && ((running && pid.is_some() && !get("InvocationID").is_empty())
             || (matches!(state, "dead" | "failed") && get("MainPID") == "0"));
     Some(Unit {

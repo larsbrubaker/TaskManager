@@ -3,13 +3,15 @@ mod deb;
 mod flatpak;
 mod icons;
 mod rpm;
+#[cfg(all(test, target_os = "linux"))]
+mod service_check;
 use super::*;
 use taskmanager_core::platform::parse::{desktop::parse_desktop_entry, reports};
 pub(super) fn local(request: Request) -> Result<Report, String> {
     use Request::*;
     let mut report = Report::default();
     report.note = match request {
-        Services => return jobs(),
+        Services => return jobs(None),
         Connections => {
             let path = ["/usr/bin/ss", "/usr/sbin/ss", "/sbin/ss"]
                 .into_iter()
@@ -159,14 +161,42 @@ fn launchers(roots: &[PathBuf], user: Option<&std::path::Path>, report: &mut Rep
     }
 }
 
-fn jobs() -> Result<Report, String> {
+pub(super) fn jobs(target: Option<&str>) -> Result<Report, String> {
+    const FIELDS: &str = concat!(
+        "--property=Id,Description,MainPID,LoadState,SubState,InvocationID,CanStart,CanStop,",
+        "RefuseManualStart,RefuseManualStop,FragmentPath,NeedDaemonReload"
+    );
+    read_jobs(target, |scope, pattern| {
+        output(
+            "/usr/bin/systemctl",
+            &[scope, "--no-pager", "--all", "show", FIELDS, "--", pattern],
+        )
+    })
+}
+
+fn append_job(report: &mut Report, unit: reports::Unit<'_>, block: &str) {
     use sha2::{Digest, Sha256};
     use taskmanager_core::platform::inventory::ServiceInfo;
+    report.rows.push(unit.row);
+    report.services.push(ServiceInfo {
+        description: unit.description.into(),
+        revision: unit
+            .controllable
+            .then(|| Sha256::digest(block.trim()).into()),
+    });
+}
+
+fn read_jobs(
+    target: Option<&str>,
+    mut query: impl FnMut(&str, &str) -> Result<String, String>,
+) -> Result<Report, String> {
     let mut report = Report::default();
     let mut sources = Vec::new();
     for user in [true, false] {
         let scope = if user { "--user" } else { "--system" };
-        let Ok(text)=output("/usr/bin/systemctl",&[scope,"--no-pager","--all","show","--property=Id,Description,MainPID,LoadState,SubState,InvocationID,CanStart,CanStop,RefuseManualStart,RefuseManualStop,FragmentPath,NeedDaemonReload","*.service"]) else{continue};
+        let Ok(text) = query(scope, "*.service") else {
+            continue;
+        };
         // An empty manager (or one with only missing dependencies)
         // is still available. Preserve fallback for malformed output.
         let mut listed = text.trim().is_empty();
@@ -176,13 +206,22 @@ fn jobs() -> Result<Report, String> {
                 continue;
             };
             listed = true;
-            report.rows.push(unit.row);
-            report.services.push(ServiceInfo {
-                description: unit.description.into(),
-                revision: unit
-                    .controllable
-                    .then(|| Sha256::digest(block.trim()).into()),
-            });
+            append_job(&mut report, unit, block);
+        }
+        // The wildcard covers loaded units only. A stopped service may
+        // already have been collected before the first post-command poll.
+        if let Some(name) = target.filter(|name| {
+            user && listed
+                && reports::service_name(name)
+                && !report.rows.iter().any(|row| row[0] == *name)
+        }) {
+            if let Ok(block) = query(scope, &format!("{name}.service")) {
+                if let Some(unit) =
+                    reports::service_unit(&block, true).filter(|unit| unit.row[0] == name)
+                {
+                    append_job(&mut report, unit, &block);
+                }
+            }
         }
         if listed {
             sources.push(scope);
@@ -226,13 +265,65 @@ fn attach_packages(report: &mut Report, owners: &str, sizes: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_stopped_user_job_can_be_rechecked_after_unloading() {
+        let idle = "Id=timer.service\nDescription=Timer\nLoadState=loaded\nMainPID=0\nSubState=dead\nCanStart=yes\nCanStop=yes\nNeedDaemonReload=no\nRefuseManualStart=no\nRefuseManualStop=no\nFragmentPath=/run/user/1000/timer.service";
+        let mut exact = 0;
+        let report = read_jobs(Some("timer"), |scope, pattern| {
+            Ok(match (scope, pattern) {
+                ("--user", "*.service") => String::new(),
+                ("--user", "timer.service") => {
+                    exact += 1;
+                    idle.into()
+                }
+                ("--system", "*.service") => idle.into(),
+                _ => panic!("unexpected query"),
+            })
+        })
+        .unwrap();
+        assert_eq!(exact, 1);
+        for pattern in ["*", "timer?", "--help", "a/b", ""] {
+            let blank = read_jobs(Some(pattern), |_, arg| {
+                assert_eq!(arg, "*.service");
+                Ok(String::new())
+            })
+            .unwrap();
+            assert!(blank.rows.is_empty());
+        }
+        assert_eq!(report.rows.len(), 2);
+        assert_eq!(report.rows[0], ["timer", "Stopped", "—", "systemd · user"]);
+        assert!(report.services[0].revision.is_some());
+        assert!(report.services[1].revision.is_none());
+
+        for absent in [
+            idle.replace("loaded", "not-found"),
+            idle.replace("timer", "other"),
+        ] {
+            let report = read_jobs(Some("timer"), |_, pattern| {
+                Ok(if pattern == "*.service" {
+                    String::new()
+                } else {
+                    absent.clone()
+                })
+            })
+            .unwrap();
+            assert!(report.rows.is_empty() && report.services.is_empty());
+        }
+        let report = read_jobs(Some("timer"), |_, pattern| {
+            assert_eq!(pattern, "*.service");
+            Ok(idle.into())
+        })
+        .unwrap();
+        assert_eq!(report.rows.len(), 2);
+    }
+
     /// Read-only comparison with a running service on a systemd test host.
     #[test]
     fn system_listing_matches_service_manager_and_is_read_only() {
         if std::env::var_os("TASKMANAGER_CHECK_SYSTEMD").is_none() {
             return;
         }
-        let report = jobs().unwrap();
+        let report = jobs(None).unwrap();
         assert_eq!(report.rows.len(), report.services.len());
         let mut count = 0;
         for (row, info) in report.rows.iter().zip(&report.services) {
