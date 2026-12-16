@@ -116,6 +116,8 @@ fn service_refresh_keeps_unique_job_but_cancels_the_previous_confirmation() {
     h.click("service-stop");
     assert!(h.visible("service-apply"));
     h.click("inventory-refresh");
+    let refreshed = || service.1.lock().unwrap().take();
+    assert_eq!(refreshed(), Some(("user".into(), "Sync".into())));
     deliver(&mut h, vec![other, idle]);
     assert!(h.visible("service-selection"));
     assert!(h.label_text("service-selection").ends_with("Idle"));
@@ -123,10 +125,16 @@ fn service_refresh_keeps_unique_job_but_cancels_the_previous_confirmation() {
     assert!(!h.visible("service-apply"));
     assert!(h.visible("service-start"));
     h.click("inventory-refresh");
+    assert_eq!(refreshed(), Some(("user".into(), "Sync".into())));
     deliver(&mut h, vec![other, ["Sync", "Running", "97", "user"]]);
     assert!(h.label_text("service-detail").contains("PID 97"));
     h.click("inventory-refresh");
+    assert_eq!(refreshed(), Some(("user".into(), "Sync".into())));
     deliver(&mut h, vec![old, idle, other]);
+    assert!(!h.visible("service-selection"));
+    h.click("inventory-refresh");
+    assert_eq!(refreshed(), None);
+    deliver(&mut h, vec![other]);
     assert!(!h.visible("service-selection"));
 }
 

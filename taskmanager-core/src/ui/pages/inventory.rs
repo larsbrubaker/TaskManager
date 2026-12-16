@@ -311,7 +311,13 @@ impl Browser {
         }
         self.data.borrow_mut().report.note = "Reading inventory…".into();
         self.change();
-        service.request_inventory(request, send);
+        {
+            let data = self.data.borrow();
+            match (request, data.selected.and_then(|i| data.report.rows.get(i))) {
+                (Request::Services, Some(row)) => service.refresh_services(&row[3], &row[0], send),
+                _ => service.request_inventory(request, send),
+            }
+        }
         self.poll();
     }
     fn poll(&self) -> u64 {

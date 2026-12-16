@@ -161,7 +161,7 @@ fn launchers(roots: &[PathBuf], user: Option<&std::path::Path>, report: &mut Rep
     }
 }
 
-pub(super) fn jobs(target: Option<&str>) -> Result<Report, String> {
+pub(in crate::platform) fn jobs(target: Option<&str>) -> Result<Report, String> {
     const FIELDS: &str = concat!(
         "--property=Id,Description,MainPID,LoadState,SubState,InvocationID,CanStart,CanStop,",
         "RefuseManualStart,RefuseManualStop,FragmentPath,NeedDaemonReload"

@@ -9,10 +9,17 @@ use taskmanager_core::{
 };
 
 #[derive(Default)]
-struct Delayed(Mutex<Option<Reply>>);
+struct Delayed(Mutex<Option<Reply>>, Mutex<Option<(String, String)>>);
 impl PlatformServices for Delayed {
     fn is_demo(&self) -> bool {
         false
+    }
+    fn refresh_services(&self, manager: &str, name: &str, reply: Reply) {
+        self.1
+            .lock()
+            .unwrap()
+            .replace((manager.into(), name.into()));
+        self.request_inventory(Request::Services, reply);
     }
     fn request_inventory(&self, _: Request, reply: Reply) {
         self.0.lock().unwrap().replace(reply);

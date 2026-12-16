@@ -134,6 +134,21 @@ fn hosted_user_service_controls() {
         previous = current;
         sleep(Duration::from_millis(250));
         frame(&mut app, &mut fb);
+        if current == 0 {
+            // The manager can collect the idle job between the action and
+            // a manual refresh. The next Start must use the fresh revision.
+            let loaded = super::output(
+                "/usr/bin/systemctl",
+                &["--user", "--all", "--no-legend", "list-units", "*.service"],
+            )
+            .unwrap()
+            .contains(&unit);
+            click(&mut app, &mut fb, "inventory-refresh");
+            assert_eq!(wait(&mut app, &mut fb), ready);
+            verify(&app, 0);
+            assert_eq!(pid(), 0);
+            eprintln!("Refresh preserved the stopped job, previously loaded = {loaded}");
+        }
     }
     assert_eq!(property("UnitFileState"), "static");
     ui_thread::unbind_current_thread();

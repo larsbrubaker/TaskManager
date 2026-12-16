@@ -128,6 +128,11 @@ pub trait PlatformServices: Send + Sync {
     fn uninstall(&self, _removal: inventory::apps::Removal, reply: inventory::Reply) {
         let _ = reply.send(Err("Uninstall unavailable".into()));
     }
+    /// Refresh the service list including the selected job if its manager
+    /// can still resolve it. The previous state never authorizes an action.
+    fn refresh_services(&self, _manager: &str, _name: &str, reply: inventory::Reply) {
+        self.request_inventory(inventory::Request::Services, reply);
+    }
     fn change_service(&self, _change: inventory::ServiceChange, reply: inventory::Reply) {
         let _ = reply.send(Err("Service controls unavailable".into()));
     }

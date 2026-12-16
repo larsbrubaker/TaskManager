@@ -562,6 +562,20 @@ impl PlatformServices for NativeServices {
             agg_gui::animation::signal_async_state_change();
         });
     }
+    #[cfg(target_os = "linux")]
+    fn refresh_services(
+        &self,
+        manager: &str,
+        name: &str,
+        reply: taskmanager_core::platform::inventory::Reply,
+    ) {
+        // A same-named system service must never trigger a user unit lookup.
+        let target = (manager == "systemd · user").then(|| name.to_owned());
+        std::thread::spawn(move || {
+            let _ = reply.send(inventory::linux::jobs(target.as_deref()));
+            agg_gui::animation::signal_async_state_change();
+        });
+    }
     fn request_inventory(
         &self,
         request: taskmanager_core::platform::inventory::Request,
