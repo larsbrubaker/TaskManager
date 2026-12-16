@@ -151,7 +151,7 @@ fn last_drive_removal_fades_in_the_cpu_readout_unless_motion_is_off() {
                 .iter()
                 .skip((600. - r.y - r.height).ceil() as usize)
                 .take(r.height.floor() as usize)
-                .flat_map(|row| row[x..end].chunks_exact(4))
+                .flat_map(|row| row[x..end].as_chunks::<4>().0)
                 .map(|p| u16::from(p[0]) + u16::from(p[1]) + u16::from(p[2]))
                 .fold((u16::MAX, 0), |(lo, hi), v| (lo.min(v), hi.max(v)));
             high - low
