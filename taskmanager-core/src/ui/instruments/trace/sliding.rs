@@ -22,6 +22,12 @@ impl TraceGraph {
                 history: Some(GridHistory {
                     core,
                     generation,
+                    // Keep the inspection clock moving even on an idle core.
+                    // Only the trace pixels can stay fixed, including both ends.
+                    stationary: self.traces.iter().all(|t| {
+                        t.points.len() == self.style.columns() + 1
+                            && t.points.iter().all(|p| *p == t.points[0])
+                    }),
                     style: self.style,
                     area: self.dark_panel || self.axes.is_some(),
                     series: self
@@ -63,19 +69,27 @@ const LIMIT: usize = 64;
 struct GridHistory {
     core: usize,
     generation: u64,
+    stationary: bool,
     style: Settings,
     area: bool,
     series: Vec<(Channel, Vec<Option<f64>>)>,
 }
 
 impl GridHistory {
-    fn follows(&self, prior: &Self) -> bool {
+    // Spread texture refreshes over the first tenth of the slide so
+    // they don't compete with layout and readout changes at arrival.
+    fn refresh_due(&self, progress: f64) -> bool {
+        self.generation
+            .wrapping_add(self.core as u64)
+            .is_multiple_of(8)
+            && progress >= (1 + self.core / 8 % 6) as f64 / 60.
+    }
+
+    fn follows(&self, prior: &Self, progress: f64) -> bool {
         self.core == prior.core
             && self.generation.checked_sub(prior.generation) == Some(1)
-            && !self
-                .generation
-                .wrapping_add(self.core as u64)
-                .is_multiple_of(8)
+            && (!self.stationary || prior.stationary)
+            && (self.stationary || !self.refresh_due(progress))
             && self.style == prior.style
             && self.area == prior.area
             && self.series.len() == prior.series.len()
@@ -128,7 +142,7 @@ impl Drop for Strip {
 }
 
 impl Strip {
-    fn lease(&mut self) -> Option<u64> {
+    fn lease(&mut self, progress: f64) -> Option<u64> {
         if self.key.is_none() {
             let history = self.history.as_ref()?;
             let slot = FREE.with(|slots| {
@@ -146,8 +160,8 @@ impl Strip {
                     .or_else(|| slots.pop())
             })?;
             if let Some((prior, surface, start)) = slot.saved {
-                if history.follows(&prior) {
-                    self.raster = Some((surface, start - 1.));
+                if history.follows(&prior, progress) {
+                    self.raster = Some((surface, if history.stationary { 0. } else { start - 1. }));
                 }
             }
             self.key = Some(slot.key);
@@ -178,7 +192,7 @@ impl Strip {
         {
             return draw(ctx, Part::All);
         }
-        let Some(key) = self.lease() else {
+        let Some(key) = self.lease(progress) else {
             return draw(ctx, Part::All);
         };
         // Retained layers are local to a drawing context. A different
@@ -189,7 +203,22 @@ impl Strip {
             dark,
             context: std::ptr::from_ref(ctx).cast::<()>() as usize,
         };
-        if let Some((_, start)) = self.raster.as_ref().filter(|(prior, _)| prior == &surface) {
+        // Negative start means this texture predates the current sample.
+        // Bound reuse even if the chart missed its scheduled frame.
+        let reusable = self.raster.as_ref().filter(|(prior, start)| {
+            prior == &surface
+                && *start >= -8.
+                && (*start >= 0.
+                    || self
+                        .history
+                        .as_ref()
+                        .is_some_and(|h| !h.refresh_due(progress)))
+        });
+        if self.history.as_ref().is_some_and(|h| h.stationary) {
+            if reusable.is_some() && ctx.composite_retained_layer_scaled(key, width, height, 1.) {
+                return;
+            }
+        } else if let Some((_, start)) = reusable {
             let axis = TimeAxis::new(self.style, w);
             // Each reuse exposes one more incoming segment. Widen the
             // live edge enough to exclude the old endpoint and its glow.
@@ -334,7 +363,7 @@ mod tests {
                 .unwrap()
         };
         let mut prior = make(&history, true);
-        prior.lease().unwrap();
+        prior.lease(0.).unwrap();
         prior.raster = Some((
             Surface {
                 size: (104., 54.),
@@ -347,12 +376,12 @@ mod tests {
         drop(prior);
         history.push(Reading::Unavailable);
         let mut next = make(&history, true);
-        next.lease().unwrap();
+        next.lease(0.).unwrap();
         assert_eq!(next.raster.as_ref().unwrap().1, -0.75);
         drop(next);
         history.push(Reading::Value(17.));
         let mut changed = make(&history, false);
-        changed.lease().unwrap();
+        changed.lease(0.).unwrap();
         assert!(changed.raster.is_none());
     }
 
@@ -374,12 +403,83 @@ mod tests {
         };
         let prior = make(&history, 20);
         history.push(Reading::Unavailable);
-        assert!(make(&history, 21).follows(&prior));
-        assert!(!make(&history, 22).follows(&prior));
-        assert!(!make(&history, 24).follows(&make(&history, 23)));
+        assert!(make(&history, 21).follows(&prior, 1.));
+        assert!(!make(&history, 22).follows(&prior, 1.));
+        assert!(!make(&history, 24).follows(&make(&history, 23), 1.));
         let mut replaced = make(&history, 21);
         replaced.series[0].1[10] = None;
-        assert!(!replaced.follows(&prior));
+        assert!(!replaced.follows(&prior, 1.));
+    }
+
+    #[test]
+    fn spread_periodic_refresh_across_the_first_six_frames_after_arrival() {
+        let history = |core, generation| GridHistory {
+            core,
+            generation,
+            stationary: false,
+            style: Settings::default(),
+            area: false,
+            series: vec![(Channel::Cpu, vec![Some(0.5); 61])],
+        };
+        let mut counts = [0; 7];
+        for core in (0..48).step_by(8) {
+            let previous = history(core, 7);
+            let next = history(core, 8);
+            let refresh = (0..=6)
+                .find(|frame| !next.follows(&previous, *frame as f64 / 60.))
+                .unwrap();
+            counts[refresh] += 1;
+            let mut changed = history(core, 8);
+            changed.series[0].1[30] = None;
+            assert!(!changed.follows(&previous, 0.));
+        }
+        assert_eq!(counts, [0, 1, 1, 1, 1, 1, 1]);
+    }
+
+    fn grid_history(samples: &History) -> GridHistory {
+        TraceGraph::new(Channel::Cpu)
+            .with_trace(Channel::Cpu, Some(samples), 100.)
+            .with_trace(Channel::Kernel, Some(samples), 100.)
+            .logical_grid(128, 0, samples.total_pushed())
+            .strip
+            .unwrap()
+            .history
+            .take()
+            .unwrap()
+    }
+
+    #[test]
+    fn only_settled_full_flat_histories_can_skip_both_end_segments() {
+        let mut samples = History::new(241);
+        for _ in 0..60 {
+            samples.push(Reading::Value(0.));
+        }
+        assert!(!grid_history(&samples).stationary);
+        samples.push(Reading::Value(0.));
+        assert!(grid_history(&samples).stationary);
+        samples.push(Reading::Unavailable);
+        assert!(!grid_history(&samples).stationary);
+        for _ in 0..61 {
+            samples.push(Reading::Value(40.));
+        }
+        assert!(grid_history(&samples).stationary);
+        samples.push(Reading::Value(40.1));
+        assert!(!grid_history(&samples).stationary);
+    }
+
+    #[test]
+    fn a_flat_chart_must_discard_a_cached_spike_that_just_left_the_plot() {
+        let mut history = History::new(241);
+        history.push(Reading::Value(100.));
+        for _ in 0..60 {
+            history.push(Reading::Value(0.));
+        }
+        let spike = grid_history(&history);
+        history.push(Reading::Value(0.));
+        let flat = grid_history(&history);
+        assert!(!flat.follows(&spike, 0.));
+        history.push(Reading::Value(0.));
+        assert!(grid_history(&history).follows(&flat, 0.));
     }
 
     #[test]
@@ -388,12 +488,12 @@ mod tests {
             .map(|_| grid(Settings::default(), 128).strip.unwrap())
             .collect();
         let keys: std::collections::HashSet<_> =
-            strips.iter_mut().map(|s| s.lease().unwrap()).collect();
+            strips.iter_mut().map(|s| s.lease(0.).unwrap()).collect();
         assert_eq!(keys.len(), LIMIT);
         let mut extra = grid(Settings::default(), 128).strip.unwrap();
-        assert_eq!(extra.lease(), None);
+        assert_eq!(extra.lease(0.), None);
         let released = strips.pop().unwrap().key.unwrap();
-        assert_eq!(extra.lease(), Some(released));
+        assert_eq!(extra.lease(0.), Some(released));
     }
 
     #[test]
@@ -413,6 +513,9 @@ mod tests {
             let (_, later) = axis.edges(8)[1];
             let edge = |width: f64| (width * 2.).round() as usize;
             let far = edge(axis.edges(8)[1].0);
+            // One additional segment can enter before the staggered refresh.
+            let (width, delayed) = axis.edges(9)[1];
+            let widest = edge(width);
             for progress in [0., 0.01, 0.6, 0.99] {
                 for area in [false, true] {
                     let render = |part| {
@@ -434,6 +537,7 @@ mod tests {
                         (Part::Old(old), 0, edge(l)),
                         (Part::New(new), 220 - edge(r), edge(r)),
                         (Part::New(later), 220 - far, far),
+                        (Part::New(delayed), 220 - widest, widest),
                     ] {
                         let partial = render(part);
                         for y in 0..120 {

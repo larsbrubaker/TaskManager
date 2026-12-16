@@ -121,7 +121,7 @@ fn report(name: &str, times: &mut [f64]) {
     );
 }
 
-// Time sample rebuilds separately from the following six animation frames.
+// Time sample rebuilds separately from the following animation frames.
 // Each new sample changes the readouts while the viewport stays fixed.
 fn many_cores(fonts: &taskmanager_core::Fonts, target: &mut HeadlessFrame) -> Result<()> {
     use std::sync::Arc;
@@ -132,9 +132,14 @@ fn many_cores(fonts: &taskmanager_core::Fonts, target: &mut HeadlessFrame) -> Re
     machine.cpu.logical_cores = COUNT;
     machine.cpu.brand = Reading::Value("128 CPU benchmark".into());
     state.start_native(Arc::new(machine));
+    let full_slide = std::env::args().any(|arg| arg == "--full-slide");
     let bursty = std::env::args().any(|arg| arg == "--bursty");
-    let sample = |generation: u64| {
-        clock::advance(Duration::from_secs(1));
+    let slide_frames = if full_slide { 59 } else { 6 };
+    let frame_step = Duration::from_nanos(16_666_667);
+    let mut next_sample = clock::now();
+    let mut sample = |generation: u64| {
+        next_sample += Duration::from_secs(1);
+        clock::advance(next_sample.saturating_duration_since(clock::now()));
         let mut data = Snapshot::new(clock::now());
         data.generation = generation;
         data.cpu.per_cpu = (0..COUNT)
@@ -187,8 +192,8 @@ fn many_cores(fonts: &taskmanager_core::Fonts, target: &mut HeadlessFrame) -> Re
         for generation in start..start + 20 {
             sample(generation);
             samples.push(timed_frame(&mut app, &state, target)?);
-            for _ in 0..6 {
-                clock::advance(Duration::from_nanos(16_666_667));
+            for _ in 0..slide_frames {
+                clock::advance(frame_step);
                 slides.push(draw(&mut app, &state, target)?);
             }
         }
@@ -210,6 +215,16 @@ fn many_cores(fonts: &taskmanager_core::Fonts, target: &mut HeadlessFrame) -> Re
             }
         }
         report_phases(page, &samples);
+        if full_slide {
+            let mut warm: Vec<_> = samples.iter().skip(1).map(|s| s.total).collect();
+            report("subsequent samples", &mut warm);
+            let late = slides.iter().filter(|&&ms| ms > 1000. / 60.).count();
+            let peak = slides.iter().copied().fold(0., f64::max);
+            println!(
+                "{late}/{} intervening frames over 16.67 ms, peak {peak:.2} ms",
+                slides.len()
+            );
+        }
         report("intervening frames", &mut slides);
     }
     Ok(())
