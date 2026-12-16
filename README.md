@@ -223,6 +223,10 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   On macOS, readable processes report current and lifetime peak
   physical footprint together. Linux and Windows show peak resident memory
   and page faults when readable. Windows private memory is private commit.
+  Linux Properties shows anonymous RAM and private anonymous swap when
+  available. Select either value to see resident file mappings and shared
+  memory. Hover over a value for the exact byte count. Swap excludes shared
+  memory and is separate from resident usage.
   Choose the display font in Settings. Hover over private memory or I/O
   totals for exact byte counts. Copy path copies the displayed executable path.
   Reveal executable checks that the live process and path still match before

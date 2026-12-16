@@ -8,7 +8,7 @@ use std::{
     os::fd::{AsRawFd, FromRawFd},
 };
 use taskmanager_core::{
-    platform::parse::proc_stat::{parse_proc_pid_stat, peak_resident_bytes},
+    platform::parse::proc_stat::{parse_proc_pid_stat, status_memory, StatusMemory},
     process::ProcessRow,
 };
 
@@ -18,7 +18,7 @@ pub(super) struct Counters {
     priority: Option<i32>,
     faults: Option<u64>,
     major: Option<u64>,
-    peak: Option<u64>,
+    memory: StatusMemory,
 }
 
 impl Counters {
@@ -35,7 +35,8 @@ impl Counters {
         row.page_faults = self.faults.into();
         use taskmanager_core::process::{FaultDetail, FaultKind};
         row.fault_detail = self.major.map(|n| FaultDetail::new(FaultKind::Major, n));
-        row.peak_memory = self.peak.into();
+        row.peak_memory = self.memory.peak.into();
+        row.memory_detail = self.memory.detail;
     }
 }
 
@@ -84,9 +85,10 @@ pub(super) fn sample(
         out.priority = stat.priority;
         out.faults = stat.page_faults;
         out.major = stat.major_faults;
-        out.peak = read(dir, c"status")
+        out.memory = read(dir, c"status")
             .ok()
-            .and_then(|data| peak_resident_bytes(&String::from_utf8_lossy(&data)));
+            .map(|data| status_memory(&String::from_utf8_lossy(&data)))
+            .unwrap_or_default();
     }
     Ok(Identity {
         stamp: stat.start_ticks,
@@ -116,9 +118,14 @@ mod tests {
         let id = sample(&dir, 17, Some(&mut counters)).unwrap();
         assert_eq!(id.stamp, 444);
         assert_eq!(id.threads, Some(8));
-        assert_eq!(counters.peak, None);
+        assert_eq!(counters.memory.peak, None);
+        assert_eq!(counters.memory.detail, None);
         assert!(sample(&dir, 18, None).is_err());
-        fs::write(path.join("status"), "VmHWM: 64 kB").unwrap();
+        fs::write(
+            path.join("status"),
+            "VmHWM: 64 kB\nRssAnon: 12 kB\nVmSwap: 8 kB",
+        )
+        .unwrap();
         fs::rename(&path, root.path().join("old")).unwrap();
         fs::create_dir(&path).unwrap();
         fs::write(path.join("status"), "VmHWM: 999 kB").unwrap();
@@ -133,6 +140,8 @@ mod tests {
         let detail = row.fault_detail.unwrap();
         assert_eq!(detail.kind, taskmanager_core::process::FaultKind::Major);
         assert_eq!(detail.total, 2);
+        assert_eq!(row.memory_detail.unwrap().anonymous, Some(12288));
+        assert_eq!(row.memory_detail.unwrap().swap, Some(8192));
         assert_eq!(row.peak_memory, Reading::Value(65536));
         assert_eq!(
             sample(&File::open(path).unwrap(), 17, None),

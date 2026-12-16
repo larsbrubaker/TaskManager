@@ -62,6 +62,7 @@ impl Details {
             .chain(motion.ranking.deadline())
             .chain(motion.calls.deadline())
             .chain(motion.messages.deadline())
+            .chain(motion.memory.deadline())
             .chain(motion.page_ins.deadline())
             .chain(motion.subset.deadline())
             .min()
@@ -139,6 +140,7 @@ pub(super) fn details(browser: &Rc<Browser>, fonts: &Fonts) -> View {
                 key.motion.subset.advance(mode),
                 key.motion.calls.advance(mode),
                 key.motion.messages.advance(mode),
+                key.motion.memory.advance(mode),
                 key.motion.page_ins.advance(mode),
                 key.motion.properties.height.get() > 0.,
                 key.motion.properties.compact.get(),
@@ -219,6 +221,12 @@ pub(super) fn append(
     let has_messages = p.messages_sent.is_value() || p.messages_received.is_value();
     let messages = has_messages && b.motion.messages.shown.get();
     let count = |n| display(n, |v: u32| format_count(v.into()));
+    // Keep both memory cells in the first column. Only offer a second
+    // pair when it contains a reading, including a measured zero.
+    let detail = p.memory_detail.filter(|_| !p.private_memory.is_value());
+    let anon = detail.is_some_and(|m| m.anonymous.is_some() || m.swap.is_some());
+    let mapped = detail.is_some_and(|m| m.file.is_some() || m.shared.is_some());
+    let files = mapped && (!anon || b.motion.memory.shown.get());
     let mut values = vec![
         (
             "Architecture",
@@ -243,11 +251,23 @@ pub(super) fn append(
                 format_count,
             ),
         ),
-        (
-            "Private memory",
-            "private",
-            display(p.private_memory, format_bytes),
-        ),
+        match detail {
+            Some(m) if files => (
+                "Resident file mappings",
+                "file",
+                display(m.file.into(), format_bytes),
+            ),
+            Some(m) => (
+                "Resident anonymous memory",
+                "anon",
+                display(m.anonymous.into(), format_bytes),
+            ),
+            None => (
+                "Private memory",
+                "private",
+                display(p.private_memory, format_bytes),
+            ),
+        },
         (
             "Up time",
             "uptime",
@@ -326,6 +346,24 @@ pub(super) fn append(
     } else {
         4
     };
+    if let Some(m) = detail {
+        values.insert(
+            2 * columns,
+            if files {
+                (
+                    "Resident shared memory",
+                    "shmem",
+                    display(m.shared.into(), format_bytes),
+                )
+            } else {
+                (
+                    "Private anonymous swap",
+                    "swap",
+                    display(m.swap.into(), format_bytes),
+                )
+            },
+        );
+    }
     if b.state.rank_wakeups().get()
         && b.state.rank_idle().get()
         && (p.idle_wakeups.is_value() || p.idle_wakeups_per_sec.is_value())
@@ -379,6 +417,10 @@ pub(super) fn append(
             let value = f.tr(value);
             let exact = match *id {
                 "private" => p.private_memory,
+                "anon" => detail.and_then(|m| m.anonymous).into(),
+                "file" => detail.and_then(|m| m.file).into(),
+                "shmem" => detail.and_then(|m| m.shared).into(),
+                "swap" => detail.and_then(|m| m.swap).into(),
                 "read" => p.disk_total_read,
                 "written" => p.disk_total_written,
                 _ => Reading::Unavailable,
@@ -422,10 +464,15 @@ pub(super) fn append(
                 "kernel-time" => "Kernel CPU",
                 "fault-rate" => subset.map_or("Faults/sec", |d| faults::short_rate(d.kind)),
                 "faults" if *title == "Copy-on-write faults" => "COW faults",
+                "anon" => "Anon RAM",
+                "file" => "File RAM",
+                "shmem" => "Shared RAM",
+                "swap" => "Swap",
                 "energy" => "Energy",
                 "idle-wakeups" => "Idle/s",
                 _ => title,
             };
+            let memory = anon && mapped && matches!(*id, "anon" | "file" | "shmem" | "swap");
             let events = switches && page_ins && matches!(*id, "switch-rate" | "page-in-rate");
             let io_pair = has_messages
                 && matches!(
@@ -444,7 +491,12 @@ pub(super) fn append(
                         .with_tooltip(f.tr(title))
                         .with_color(ink.with_alpha(0.62)),
                 );
-                if pair || io_pair || events || (*id == "faults" && p.fault_detail.is_some()) {
+                if memory
+                    || pair
+                    || io_pair
+                    || events
+                    || (*id == "faults" && p.fault_detail.is_some())
+                {
                     Box::new(
                         row()
                             .with_fit_width(true)
@@ -543,6 +595,7 @@ pub(super) fn append(
                 (Some(detail), "faults" | "fault-rate") => {
                     faults::cell(b, f, detail.kind, id, cell)
                 }
+                _ if memory => property_toggle(b, f, id, cell, |b| &b.motion.memory),
                 _ if events => property_toggle(b, f, id, cell, |b| &b.motion.page_ins),
                 _ if pair => property_toggle(b, f, id, cell, |b| &b.motion.calls),
                 _ if io_pair => property_toggle(b, f, id, cell, |b| &b.motion.messages),
@@ -585,6 +638,18 @@ fn property_toggle(
     switch: fn(&Browser) -> &ranking::Switch,
 ) -> View {
     let (name, hint) = match id {
+        "anon" | "file" | "shmem" | "swap" => (
+            if matches!(id, "anon" | "file") {
+                "property-resident-toggle"
+            } else {
+                "property-swap-toggle"
+            },
+            if switch(b).shown.get() {
+                "Show anonymous RAM and swap"
+            } else {
+                "Show file mappings and shared RAM"
+            },
+        ),
         "switch-rate" | "page-in-rate" => (
             "property-page-ins-toggle",
             if id == "page-in-rate" {

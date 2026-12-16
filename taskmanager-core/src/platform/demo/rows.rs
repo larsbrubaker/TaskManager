@@ -199,6 +199,7 @@ pub fn sample_rows(
                 gpu_pct: reading(open && rates, a.gpu_pct as f32),
                 npu_pct: reading(open && rates, a.npu_pct as f32),
                 memory: reading(open, a.memory),
+                memory_detail: None,
                 private_memory: reading(open, (a.memory as f64 * 0.72) as u64),
                 peak_memory: reading(open, p.peak_memory),
                 threads: reading(open, a.threads),

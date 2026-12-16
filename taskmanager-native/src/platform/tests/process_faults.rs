@@ -214,3 +214,44 @@ fn own_idle_wakeups() -> u64 {
         usage.assume_init().ri_pkg_idle_wkups
     }
 }
+
+/// Compare the sampled process with an independent status read around the
+/// same tick. The sleeping child has finished loading its executable.
+#[cfg(target_os = "linux")]
+#[test]
+fn live_process_memory_components_match_proc_status() {
+    let (mut provider, _) = native_platform();
+    let mut child = spawn_sleeper();
+    let pid = child.id();
+    sleep(GAP);
+    let status = || std::fs::read_to_string(format!("/proc/{pid}/status"));
+    let before = status();
+    let observed = row(&sample(&mut provider), pid);
+    let after = status();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let (before, after) = (before.unwrap(), after.unwrap());
+    let memory = observed
+        .unwrap()
+        .memory_detail
+        .expect("sleeping child memory");
+    for (name, value) in [
+        ("RssAnon:", memory.anonymous),
+        ("RssFile:", memory.file),
+        ("RssShmem:", memory.shared),
+        ("VmSwap:", memory.swap),
+    ] {
+        let bytes = |status: &str| {
+            status
+                .lines()
+                .find(|line| line.starts_with(name))
+                .and_then(|line| line.split_ascii_whitespace().nth(1))
+                .map(|n| n.parse::<u64>().unwrap() * 1024)
+        };
+        let (a, b) = (bytes(&before), bytes(&after));
+        assert!(
+            (a.min(b)..=a.max(b)).contains(&value),
+            "{name} {a:?} -> {value:?} -> {b:?}"
+        );
+    }
+}

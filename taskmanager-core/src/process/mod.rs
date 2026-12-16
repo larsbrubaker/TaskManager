@@ -17,7 +17,7 @@ pub mod tree;
 
 pub use key::{Pid, ProcessKey};
 pub use table::{
-    CpuSplit, FaultDetail, FaultKind, ProcessGroups, ProcessKind, ProcessRow, ProcessStatus,
-    ProcessTable,
+    CpuSplit, FaultDetail, FaultKind, MemoryDetail, ProcessGroups, ProcessKind, ProcessRow,
+    ProcessStatus, ProcessTable,
 };
 pub use tree::ProcessNode;

@@ -79,12 +79,43 @@ pub fn parse_proc_pid_stat(text: &str) -> Option<ProcPidStat> {
     })
 }
 
-/// Linux reports the high-water mark of resident memory in KiB. Kernel
-/// threads may have no such entry in their status file.
+/// Process memory from a single /proc/PID/status read. The kernel may
+/// omit individual fields or the entire group, e.g. for a kernel thread.
+#[derive(Default)]
+pub struct StatusMemory {
+    pub peak: Option<u64>,
+    pub detail: Option<crate::process::MemoryDetail>,
+}
+
+pub fn status_memory(status: &str) -> StatusMemory {
+    let mut peak = None;
+    let mut detail = crate::process::MemoryDetail::default();
+    for line in status.lines() {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        let field = match name {
+            "VmHWM" => &mut peak,
+            "RssAnon" => &mut detail.anonymous,
+            "RssFile" => &mut detail.file,
+            "RssShmem" => &mut detail.shared,
+            "VmSwap" => &mut detail.swap,
+            _ => continue,
+        };
+        *field = kib_bytes(value);
+    }
+    StatusMemory {
+        peak,
+        detail: (detail != Default::default()).then_some(detail),
+    }
+}
+
+/// Linux reports the high-water mark of resident memory in KiB.
 pub fn peak_resident_bytes(status: &str) -> Option<u64> {
-    let field = status
-        .lines()
-        .find_map(|line| line.strip_prefix("VmHWM:"))?;
+    status_memory(status).peak
+}
+
+fn kib_bytes(field: &str) -> Option<u64> {
     let mut words = field.split_ascii_whitespace();
     let kib = words.next()?.parse::<u64>().ok()?;
     if words.next()? != "kB" || words.next().is_some() {
@@ -174,6 +205,24 @@ mod tests {
             assert_eq!(stat.page_faults, None);
             assert_eq!(stat.priority, None);
         }
+    }
+
+    #[test]
+    fn status_keeps_zero_swap_and_valid_resident_fields_independently() {
+        let data = status_memory(
+            "VmHWM: 44 kB\nRssAnon:\t8 kB\nRssFile: 16 kB\nRssShmem: 2 KB\nVmSwap: 0 kB",
+        );
+        assert_eq!(data.peak, Some(44 * 1024));
+        let detail = data.detail.unwrap();
+        assert_eq!(detail.anonymous, Some(8192));
+        assert_eq!(detail.file, Some(16384));
+        assert_eq!(detail.shared, None);
+        assert_eq!(detail.swap, Some(0));
+        assert_eq!(status_memory("VmRSS: 8 kB\nVmSwap: -1 kB").detail, None);
+        assert_eq!(
+            status_memory("RssShmem: 3 kB").detail.unwrap().shared,
+            Some(3072)
+        );
     }
 
     #[test]

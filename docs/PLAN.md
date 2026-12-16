@@ -590,7 +590,7 @@ where a value is not readable. Rows are rounded pills on a light background.
 Bottom **details pane** for the selection: name (PID), executable path, and five
 columns Identity (parent, user, status, architecture), Lifetime (started, uptime,
 threads, priority), Processor (CPU, CPU time, GPU, NPU), Memory (footprint, private,
-peak, page faults), Disk (reading, writing), Network (throughput).
+peak, page faults), Disk (reading, writing), Network (throughput). Linux Properties reads RssAnon, RssFile, RssShmem and VmSwap alongside VmHWM. Select anonymous RAM or swap to fade to file and shared RAM. The optional memory_detail recording field preserves gaps. TASKMANAGER_MEMORY_PREVIEW sets an existing output directory for compact Spanish captures in the process_memory test.
 Context menu: End task, Force quit, Reveal executable, Copy path, Properties. Delete confirms End task.
 Before selection rank matching rows by CPU, memory, page faults/sec or context switches/sec (macOS and demo). Preview with `--processes --animation`, `--faults --animation` or `--switches --animation`. Both cards fade out for 105 ms and in for 105 ms independently. Fault rankings and Properties switch together between all faults and copy-on-write faults on macOS (pti_cow_faults) or major faults on Linux (stat field 12). The optional recording field carries the kind, total and sampled rate. The native process_fault_rate_matches test brackets the current process with Mach TASK_EVENTS_INFO on macOS or getrusage on Linux and checks the ranking against Properties. Both paths passed on macOS and Ubuntu 24.04.4 ARM respectively. TASKMANAGER_FAULT_PREVIEW supplies an existing directory for compact Spanish replay captures.
 

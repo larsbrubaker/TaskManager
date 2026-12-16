@@ -93,6 +93,20 @@ impl FaultDetail {
     }
 }
 
+/// Resident components and private anonymous swap in bytes. Individual
+/// counters may be absent. Swap is separate from the three resident values.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MemoryDetail {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anonymous: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swap: Option<u64>,
+}
+
 /// One process.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct ProcessRow {
@@ -116,6 +130,8 @@ pub struct ProcessRow {
     pub memory: Reading<u64>,
     /// Private (unshared) memory, bytes.
     pub private_memory: Reading<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_detail: Option<MemoryDetail>,
     /// Largest footprint since the process started, bytes.
     pub peak_memory: Reading<u64>,
     pub threads: Reading<u32>,
@@ -219,6 +235,7 @@ impl ProcessRow {
         self.npu_pct = Reading::Unavailable;
         self.memory = Reading::Unavailable;
         self.private_memory = Reading::Unavailable;
+        self.memory_detail = None;
         self.threads = Reading::Unavailable;
         self.disk_read_bps = Reading::Unavailable;
         self.disk_write_bps = Reading::Unavailable;
