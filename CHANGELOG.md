@@ -2,6 +2,13 @@
 
 All notable changes to TaskManager are documented here.
 
+## 0.2.2
+
+- CPU graphs reuse matching history across samples to reduce pauses as new readings arrive.
+- GPU and Neural Engine graphs grow with the window while keeping device statistics visible.
+- Settings reopens at the last section, graph and device. The page and dialog remember their own selections.
+- Performance device cards and Energy ranking buttons respond even when live readings refresh during a click.
+
 ## 0.2.1
 
 - Live graphs scroll for the full sample interval, including while you inspect individual CPU histories. Reduced motion still shows new readings immediately.

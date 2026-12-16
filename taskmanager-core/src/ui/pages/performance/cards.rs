@@ -7,7 +7,99 @@ use std::cell::RefCell;
 pub(super) const STEP: f64 = 84.;
 const GRAPH: f64 = 74.;
 
-pub(super) fn device_row(
+// Retain click targets while the thumbnails update. A change in device
+// identity or order rebuilds the list and cancels a pending selection.
+pub(super) fn list(state: &AppState, fonts: &Fonts, slide: Rc<RefCell<navigation::Slide>>) -> View {
+    let (key, state, fonts) = (state.clone(), state.clone(), fonts.clone());
+    let all = Rc::new(RefCell::new(Vec::<Device>::new()));
+    let refresh = all.clone();
+    let sample = Cell::new(None);
+    let revision = Cell::new(0_u64);
+    Box::new(
+        Rebuilder::new(
+            revision_of(move || {
+                let data = key.telemetry();
+                let version = (
+                    key.settings_version(),
+                    key.device_version(),
+                    data.as_ref().map(|d| d.generation()),
+                );
+                if sample.replace(Some(version)) != Some(version) {
+                    let current = data
+                        .and_then(|d| d.latest().map(|s| devices(&d, s, key.settings())))
+                        .unwrap_or_default();
+                    let old = refresh.replace(current);
+                    if old
+                        .iter()
+                        .map(|d| &d.id)
+                        .ne(refresh.borrow().iter().map(|d| &d.id))
+                    {
+                        revision.set(revision.get().wrapping_add(1));
+                    }
+                }
+                (revision.get(), key.device_version(), key.settings_version())
+            }),
+            move || {
+                let devices = all.borrow();
+                if devices.is_empty() {
+                    return Box::new(label(&fonts, fonts.tr("Waiting for data…"), 14.)) as View;
+                }
+                let active = devices
+                    .iter()
+                    .position(|d| d.id == state.device())
+                    .unwrap_or_default();
+                let rows = devices
+                    .iter()
+                    .enumerate()
+                    .map(|(i, d)| {
+                        let (key, render, fonts, all, slide) = (
+                            state.clone(),
+                            state.clone(),
+                            fonts.clone(),
+                            all.clone(),
+                            slide.clone(),
+                        );
+                        let face = Rebuilder::new(
+                            move || key.telemetry().map_or(0, |d| d.generation()),
+                            move || {
+                                let Some(data) = render.telemetry() else {
+                                    return Box::new(agg_gui::Spacer::new()) as View;
+                                };
+                                device_row(
+                                    &render,
+                                    &data,
+                                    &fonts,
+                                    &all.borrow()[i],
+                                    i,
+                                    slide.clone(),
+                                )
+                            },
+                        )
+                        .with_h_anchor(HAnchor::STRETCH)
+                        .with_v_anchor(VAnchor::STRETCH);
+                        link(
+                            &state,
+                            d.id.clone(),
+                            Box::new(face),
+                            &format!("device-{}", d.key()),
+                        )
+                    })
+                    .collect();
+                navigation::list(
+                    rows,
+                    active,
+                    navigation::RowStyle::Device(STEP),
+                    slide.clone(),
+                    state.settings().motion,
+                    "device-marker",
+                )
+            },
+        )
+        .with_h_anchor(HAnchor::STRETCH),
+    )
+}
+
+fn device_row(
     state: &AppState,
     data: &TelemetryState,
     fonts: &Fonts,
@@ -109,12 +201,7 @@ pub(super) fn device_row(
 
         card = card.add_aligned(Box::new(graph));
     }
-    link(
-        state,
-        d.id.clone(),
-        Box::new(card),
-        &format!("device-{}", d.key()),
-    )
+    Box::new(card)
 }
 
 // Clip text and its background together. Blending the colors independently

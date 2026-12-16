@@ -80,23 +80,7 @@ pub fn build(state: &AppState, fonts: &Fonts) -> View {
     use cards::STEP;
     let slide = state.browse().performance.slide.clone();
     let viewport = slide.clone();
-    let list = live(state, fonts, None, move |state, data, fonts, all| {
-        let device = state.device();
-        let active = all.iter().position(|d| d.id == device).unwrap_or_default();
-        let rows = all
-            .iter()
-            .enumerate()
-            .map(|(i, d)| cards::device_row(state, data, fonts, d, i, slide.clone()))
-            .collect();
-        navigation::list(
-            rows,
-            active,
-            navigation::RowStyle::Device(STEP),
-            slide.clone(),
-            state.settings().motion,
-            "device-marker",
-        )
-    });
+    let list = cards::list(state, fonts, slide);
     let (key, state, fonts) = (state.clone(), state.clone(), fonts.clone());
     let right = Rebuilder::new(
         move || key.device_version(),
@@ -105,14 +89,7 @@ pub fn build(state: &AppState, fonts: &Fonts) -> View {
             let presentation = &visit.performance;
             let (pane, changed) = presentation.pane(&state);
             let input = presentation.slide.borrow_mut().detail_start();
-            let plots = pane.clone();
-            let cursor = LinkedCursor::default();
-            let mut detail_view = live(
-                &state,
-                &fonts,
-                Some(pane.clone()),
-                move |state, data, fonts, all| detail(state, data, fonts, all, &plots, &cursor),
-            );
+            let mut detail_view = live_detail(&state, &fonts, pane.clone());
             if state.device() == Id::SystemPower {
                 let ranking = visit
                     .energy_motion
@@ -165,27 +142,22 @@ pub(super) fn vertical_scroll(child: View) -> ScrollView {
         .with_v_anchor(VAnchor::STRETCH)
 }
 
-fn live(
-    state: &AppState,
-    fonts: &Fonts,
-    pane: Option<Rc<Pane>>,
-    render: impl Fn(&AppState, &TelemetryState, &Fonts, &[Device]) -> View + 'static,
-) -> View {
+fn live_detail(state: &AppState, fonts: &Fonts, pane: Rc<Pane>) -> View {
+    let cursor = LinkedCursor::default();
+    let plots = pane.clone();
     let (key, state, fonts) = (state.clone(), state.clone(), fonts.clone());
     Box::new(
         Rebuilder::new(
             revision_of(move || {
-                let device = pane.as_ref().map(|_| key.device());
+                let device = key.device();
                 let height = if matches!(
                     device,
-                    Some(
-                        Id::DiskRead(_)
-                            | Id::NetRx(_)
-                            | Id::MemoryUsed
-                            | Id::CpuTotal
-                            | Id::GpuUtil(_)
-                            | Id::NpuActive(_)
-                    )
+                    Id::DiskRead(_)
+                        | Id::NetRx(_)
+                        | Id::MemoryUsed
+                        | Id::CpuTotal
+                        | Id::GpuUtil(_)
+                        | Id::NpuActive(_)
                 ) {
                     agg_gui::widget::current_viewport().height.round() as u64
                 } else {
@@ -194,11 +166,11 @@ fn live(
                 (
                     key.device_version(),
                     height > 0 && transfer::narrow(),
-                    matches!(device, Some(Id::GpuUtil(_) | Id::NpuActive(_)))
+                    matches!(device, Id::GpuUtil(_) | Id::NpuActive(_))
                         .then(|| accelerator::width(&key)),
-                    pane.as_ref().map(|pane| pane.transfer.metric.get()),
+                    pane.transfer.metric.get(),
                     key.settings_version(),
-                    (device == Some(Id::CpuTotal)).then(|| {
+                    (device == Id::CpuTotal).then(|| {
                         let mode = key.cpu_mode();
                         (
                             mode,
@@ -213,7 +185,14 @@ fn live(
             move || {
                 if let Some(data) = state.telemetry() {
                     if let Some(s) = data.latest() {
-                        return render(&state, &data, &fonts, &devices(&data, s, state.settings()));
+                        return detail(
+                            &state,
+                            &data,
+                            &fonts,
+                            &devices(&data, s, state.settings()),
+                            &plots,
+                            &cursor,
+                        );
                     }
                 }
                 Box::new(label(&fonts, fonts.tr("Waiting for data…"), 14.))

@@ -426,7 +426,7 @@ fn logical(
                     data.history().get(&Id::CpuCoreKernel(i)),
                     100.,
                 )
-                .logical_grid(count);
+                .logical_grid(count, i, data.generation());
             let (graph, title) = grid.add(
                 graph,
                 history,

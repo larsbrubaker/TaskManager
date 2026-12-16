@@ -196,17 +196,18 @@ try {
         await page.waitForTimeout(50);
       }
       await page.screenshot({path: `${output}/web-npu.png`});
-      await page.mouse.click(326, 526); // Performance → Energy
-      await page.waitForTimeout(450);
-      assert(!neural.equals(await heading()), "Energy did not open");
+      const hold = async (x, y) => {
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.waitForTimeout(1200);
+        await page.mouse.up();
+      };
+      await hold(326, 526); // Performance → Energy across a live sample
       await waitForKey("energy", [255, 208, 60], {x: 505, y: 149, width: 13, height: 10});
+      assert(!neural.equals(await heading()), "Energy did not open");
       const metric = () => page.screenshot({clip: { x: 502, y: 411, width: 222, height: 22 }});
       const demand = await metric();
-      // Keep the button held through a live sample.
-      await page.mouse.move(1168, 422);
-      await page.mouse.down();
-      await page.waitForTimeout(1200);
-      await page.mouse.up();
+      await hold(1168, 422);
       await page.waitForTimeout(550);
       await page.mouse.move(1070, 236);
       await page.waitForTimeout(200);

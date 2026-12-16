@@ -729,3 +729,27 @@ fn transfer_plots_follow_the_selected_theme() {
         }
     }
 }
+
+#[test]
+fn live_thumbnails_preserve_a_device_press_across_samples() {
+    use agg_gui::{Modifiers, MouseButton};
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_interactive_demo();
+    state.set_page(Page::Performance);
+    let mut h = Harness::with_state(state.clone());
+    let button = h.rect("device-energy");
+    let x = button.x + button.width / 2.;
+    let y = h.size.height - button.y - button.height / 2.;
+    h.app.on_mouse_move(x, y);
+    h.app
+        .on_mouse_down(x, y, MouseButton::Left, Modifiers::default());
+    clock::advance(Duration::from_secs(1));
+    state.tick_demo();
+    h.frame();
+    h.app
+        .on_mouse_up(x, y, MouseButton::Left, Modifiers::default());
+    h.frame();
+    assert_eq!(state.device(), SeriesId::SystemPower);
+}

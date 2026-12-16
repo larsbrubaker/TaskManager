@@ -6,7 +6,7 @@ use agg_gui::widget::BackbufferState;
 use std::{cell::RefCell, ops::Range};
 
 impl TraceGraph {
-    pub(crate) fn logical_grid(mut self, count: usize) -> Self {
+    pub(crate) fn logical_grid(mut self, count: usize, core: usize, generation: u64) -> Self {
         if count >= 8
             && !self.style.dashed_overlay()
             && !self.style.compress
@@ -15,10 +15,21 @@ impl TraceGraph {
             && self
                 .traces
                 .iter()
-                .all(|t| t.previous.is_none() && t.points.len() > t.style.columns())
+                .all(|t| t.previous.is_none() && t.points.len() >= 16)
         {
             self.strip = Some(Box::new(Strip {
                 intervals: self.style.columns() - 1,
+                history: Some(GridHistory {
+                    core,
+                    generation,
+                    style: self.style,
+                    area: self.dark_panel || self.axes.is_some(),
+                    series: self
+                        .traces
+                        .iter()
+                        .map(|t| (t.channel, t.points.clone()))
+                        .collect(),
+                }),
                 key: None,
                 raster: None,
             }));
@@ -46,8 +57,46 @@ impl Part {
 // The GPU owns retained textures until its context is dropped. Recycle
 // keys across samples instead of allocating one texture per chart per tick.
 const LIMIT: usize = 64;
+// Redraw a different eighth of the grid each sample. Retain the exact
+// points, including gaps, so replay seeks and provider changes cannot
+// substitute a different series under a matching CPU number.
+struct GridHistory {
+    core: usize,
+    generation: u64,
+    style: Settings,
+    area: bool,
+    series: Vec<(Channel, Vec<Option<f64>>)>,
+}
+
+impl GridHistory {
+    fn follows(&self, prior: &Self) -> bool {
+        self.core == prior.core
+            && self.generation.checked_sub(prior.generation) == Some(1)
+            && !self
+                .generation
+                .wrapping_add(self.core as u64)
+                .is_multiple_of(8)
+            && self.style == prior.style
+            && self.area == prior.area
+            && self.series.len() == prior.series.len()
+            && self
+                .series
+                .iter()
+                .zip(&prior.series)
+                .all(|((channel, new), (old_channel, old))| {
+                    channel == old_channel && old.starts_with(&new[1..]) && new.len() >= old.len()
+                })
+    }
+}
+
+struct Slot {
+    key: u64,
+    saved: Option<(GridHistory, Surface, f64)>,
+}
 thread_local! {
-    static FREE: RefCell<Vec<u64>> = RefCell::new((0..LIMIT).map(|_| BackbufferState::new().id()).collect());
+    static FREE: RefCell<Vec<Slot>> = RefCell::new((0..LIMIT)
+        .map(|_| Slot { key: BackbufferState::new().id(), saved: None })
+        .collect());
 }
 
 #[derive(PartialEq)]
@@ -60,6 +109,7 @@ struct Surface {
 
 pub(super) struct Strip {
     intervals: usize,
+    history: Option<GridHistory>,
     key: Option<u64>,
     raster: Option<(Surface, f64)>,
 }
@@ -67,7 +117,12 @@ pub(super) struct Strip {
 impl Drop for Strip {
     fn drop(&mut self) {
         if let Some(key) = self.key {
-            let _ = FREE.try_with(|keys| keys.borrow_mut().push(key));
+            let saved = self
+                .history
+                .take()
+                .zip(self.raster.take())
+                .map(|(h, (surface, start))| (h, surface, start));
+            let _ = FREE.try_with(|slots| slots.borrow_mut().push(Slot { key, saved }));
         }
     }
 }
@@ -78,7 +133,27 @@ impl Strip {
     }
     fn lease(&mut self) -> Option<u64> {
         if self.key.is_none() {
-            self.key = FREE.with(|keys| keys.borrow_mut().pop());
+            let history = self.history.as_ref()?;
+            let slot = FREE.with(|slots| {
+                let mut slots = slots.borrow_mut();
+                let preferred = slots
+                    .iter()
+                    .position(|s| {
+                        s.saved
+                            .as_ref()
+                            .is_some_and(|(old, _, _)| old.core == history.core)
+                    })
+                    .or_else(|| slots.iter().rposition(|s| s.saved.is_none()));
+                preferred
+                    .map(|i| slots.swap_remove(i))
+                    .or_else(|| slots.pop())
+            })?;
+            if let Some((prior, surface, start)) = slot.saved {
+                if history.follows(&prior) {
+                    self.raster = Some((surface, start - 1.));
+                }
+            }
+            self.key = Some(slot.key);
         }
         self.key
     }
@@ -124,7 +199,11 @@ impl Strip {
         };
         if let Some((_, start)) = self.raster.as_ref().filter(|(prior, _)| prior == &surface) {
             let step = self.step(w);
-            let [left, (x, span), right] = bands(width, 8. + step, scale, t.tx);
+            // Each reuse exposes one more incoming segment. Widen the
+            // live edge enough to exclude the old endpoint and its glow.
+            let extra = (-start).ceil().max(0.) as usize;
+            let [left, (x, span), right] =
+                bands(width, 8. + step, step * extra as f64, scale, t.tx);
             ctx.save();
             ctx.clip_rect(x, 0., span, height);
             ctx.translate(step * (start - progress), 0.);
@@ -132,7 +211,7 @@ impl Strip {
             ctx.restore();
             if hit {
                 let n = self.guard(w);
-                for ((x, span), part) in [(left, Part::Old(n)), (right, Part::New(n))] {
+                for ((x, span), part) in [(left, Part::Old(n)), (right, Part::New(n + extra))] {
                     ctx.save();
                     ctx.clip_rect(x, 0., span, height);
                     draw(ctx, part);
@@ -151,10 +230,10 @@ impl Strip {
 // Split in device pixels so the clips meet even at fractional DPI.
 // WGPU floors the origin and rounds the span up. Inset by a quarter
 // pixel at each end to keep both roundings stable through the transform.
-fn bands(width: f64, edge: f64, scale: f64, tx: f64) -> [(f64, f64); 3] {
+fn bands(width: f64, edge: f64, incoming: f64, scale: f64, tx: f64) -> [(f64, f64); 3] {
     let start = tx.floor();
     let left = (tx + edge * scale).round();
-    let right = (tx + (width - edge) * scale).round();
+    let right = (tx + (width - edge - incoming) * scale).round();
     let end = start + (width * scale).ceil();
     [(start, left), (left, right), (right, end)]
         .map(|(a, b)| ((a + 0.25 - tx) / scale, (b - a - 0.5) / scale))
@@ -177,7 +256,7 @@ mod tests {
         TraceGraph::new(Channel::Cpu)
             .styled(style)
             .with_trace(Channel::Cpu, Some(&history), 100.)
-            .logical_grid(count)
+            .logical_grid(count, 0, 1)
     }
 
     #[test]
@@ -220,17 +299,92 @@ mod tests {
     }
 
     #[test]
+    fn incoming_samples_expand_only_the_right_clip() {
+        let a = bands(120., 10., 0., 2., 0.);
+        let b = bands(120., 10., 14., 2., 0.);
+        assert_eq!(a[0], b[0]);
+        assert_eq!(a[1].1 - b[1].1, 14.);
+        assert_eq!(b[2].1 - a[2].1, 14.);
+    }
+
+    #[test]
     fn clips_cover_every_device_pixel_once() {
         for scale in [1., 1.25, 1.5, 2., 3.] {
             for tx in [-4.125_f64, 0., 13.25, 24.99999] {
                 let mut cursor = tx.floor();
-                for (x, span) in bands(111.3, 9.85, scale, tx) {
+                for (x, span) in bands(111.3, 9.85, 12.45, scale, tx) {
                     assert_eq!((x * scale + tx).floor(), cursor);
                     cursor += (span * scale).ceil();
                 }
                 assert_eq!(cursor, tx.floor() + (111.3 * scale).ceil());
             }
         }
+    }
+
+    #[test]
+    fn a_new_sample_can_reuse_only_matching_history() {
+        let mut history = History::new(241);
+        for i in 0..65 {
+            history.push(Reading::Value(i as f32));
+        }
+        let make = |history: &History, smooth| {
+            TraceGraph::new(Channel::Cpu)
+                .styled(Settings {
+                    smooth,
+                    ..Settings::default()
+                })
+                .with_trace(Channel::Cpu, Some(history), 100.)
+                .logical_grid(10, 0, history.total_pushed())
+                .strip
+                .unwrap()
+        };
+        let mut prior = make(&history, true);
+        prior.lease().unwrap();
+        prior.raster = Some((
+            Surface {
+                size: (104., 54.),
+                scale: 2.,
+                dark: false,
+                context: 1,
+            },
+            0.25,
+        ));
+        drop(prior);
+        history.push(Reading::Unavailable);
+        let mut next = make(&history, true);
+        next.lease().unwrap();
+        assert_eq!(next.raster.as_ref().unwrap().1, -0.75);
+        drop(next);
+        history.push(Reading::Value(17.));
+        let mut changed = make(&history, false);
+        changed.lease().unwrap();
+        assert!(changed.raster.is_none());
+    }
+
+    #[test]
+    fn growing_history_accepts_gaps_but_rejects_replaced_data_and_skipped_samples() {
+        let mut history = History::new(241);
+        for i in 0..20 {
+            history.push(Reading::Value(i as f32));
+        }
+        let make = |history: &History, generation| {
+            TraceGraph::new(Channel::Cpu)
+                .with_trace(Channel::Cpu, Some(history), 100.)
+                .logical_grid(10, 0, generation)
+                .strip
+                .unwrap()
+                .history
+                .take()
+                .unwrap()
+        };
+        let prior = make(&history, 20);
+        history.push(Reading::Unavailable);
+        assert!(make(&history, 21).follows(&prior));
+        assert!(!make(&history, 22).follows(&prior));
+        assert!(!make(&history, 24).follows(&make(&history, 23)));
+        let mut replaced = make(&history, 21);
+        replaced.series[0].1[10] = None;
+        assert!(!replaced.follows(&prior));
     }
 
     #[test]
@@ -260,7 +414,8 @@ mod tests {
             );
             let strip = chart.strip.as_ref().unwrap();
             let n = strip.guard(104.);
-            let edge = ((8. + strip.step(104.)) * 2.).round() as usize;
+            let edge =
+                |steps: usize| ((8. + strip.step(104.) * steps as f64) * 2.).round() as usize;
             for progress in [0., 0.01, 0.6, 0.99] {
                 for area in [false, true] {
                     let render = |part| {
@@ -278,7 +433,11 @@ mod tests {
                         fb.pixels_flipped()
                     };
                     let full = render(Part::All);
-                    for (part, x) in [(Part::Old(n), 0), (Part::New(n), 220 - edge)] {
+                    for (part, x, edge) in [
+                        (Part::Old(n), 0, edge(1)),
+                        (Part::New(n), 220 - edge(1), edge(1)),
+                        (Part::New(n + 7), 220 - edge(8), edge(8)),
+                    ] {
                         let partial = render(part);
                         for y in 0..120 {
                             let i = 4 * (y * 220 + x);
