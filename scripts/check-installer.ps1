@@ -29,26 +29,51 @@ public static class InstallerPrompt {
     [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr hwnd);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)]
     private static extern int GetClassName(IntPtr hwnd, StringBuilder text, int count);
-    [DllImport("user32.dll")] private static extern IntPtr GetDlgItem(IntPtr dialog, int id);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, Visit visit, IntPtr context);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    private static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr count, StringBuilder value, uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)]
     private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr w, IntPtr l);
 
-    private static bool Matches(IntPtr h, uint client, string kind) {
+    private static readonly System.Collections.Generic.HashSet<string> seen = new System.Collections.Generic.HashSet<string>();
+    private static string Describe(IntPtr h, uint client, out string label) {
+        label = "";
         uint pid;
         var name = new StringBuilder(64);
-        return h != IntPtr.Zero && GetWindowThreadProcessId(h, out pid) != 0 && pid == client
-            && IsWindowVisible(h) && IsWindowEnabled(h)
-            && GetClassName(h, name, name.Capacity) > 0 && name.ToString() == kind;
+        if (GetWindowThreadProcessId(h, out pid) == 0 || pid != client || !IsWindowVisible(h)
+            || GetClassName(h, name, name.Capacity) == 0) return "";
+        var text = new StringBuilder(256);
+        IntPtr result;
+        // WM_GETTEXT reads controls owned by the verified client process.
+        SendMessageTimeout(h, 13, (IntPtr)text.Capacity, text, 2, 250, out result);
+        label = text.ToString().Replace("&", "").Trim();
+        string description = name + " [" + label + "]";
+        if (seen.Add(description)) Console.WriteLine("Installer control: " + description);
+        return name.ToString();
     }
 
     public static bool Answer(uint client, bool accept) {
         bool sent = false;
         EnumWindows((dialog, unused) => {
-            if (!Matches(dialog, client, "#32770")) return true;
-            var yes = GetDlgItem(dialog, 6); // IDYES
-            var no = GetDlgItem(dialog, 7);  // IDNO
-            if (!Matches(yes, client, "Button") || !Matches(no, client, "Button")) return true;
-            sent = PostMessage(accept ? yes : no, 0x00F5, IntPtr.Zero, IntPtr.Zero); // BM_CLICK
+            string title;
+            if (Describe(dialog, client, out title) == "" || !IsWindowEnabled(dialog)) return true;
+            bool prompt = false;
+            var buttons = new System.Collections.Generic.Dictionary<string, IntPtr>();
+            EnumChildWindows(dialog, (child, unusedChild) => {
+                string label;
+                string kind = Describe(child, client, out label);
+                if (label.IndexOf("uninstall this product", StringComparison.OrdinalIgnoreCase) >= 0
+                    || label.IndexOf("remove this product", StringComparison.OrdinalIgnoreCase) >= 0) prompt = true;
+                if ((kind == "Button" || kind == "MsiPushButton") && IsWindowEnabled(child))
+                    buttons[label] = child;
+                return true;
+            }, IntPtr.Zero);
+            if (!prompt || buttons.Count != 2) return true;
+            string answer;
+            if (buttons.ContainsKey("Yes") && buttons.ContainsKey("No")) answer = accept ? "Yes" : "No";
+            else if (buttons.ContainsKey("OK") && buttons.ContainsKey("Cancel")) answer = accept ? "OK" : "Cancel";
+            else return true;
+            sent = PostMessage(buttons[answer], 0x00F5, IntPtr.Zero, IntPtr.Zero); // BM_CLICK
             return !sent;
         }, IntPtr.Zero);
         return sent;
