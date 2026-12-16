@@ -19,7 +19,7 @@ Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -
 
 # Some per-user products have only Installer's own registration. Never
 # replace a personal Uninstall key (including one that forbids removal).
-# A machine copy of the same code stays separate so neither is actionable.
+# Preserve the source until the native reader checks for an Installer mirror.
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 if ($sid) {
     $path = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData\$sid\Products\*\InstallProperties"
@@ -33,7 +33,7 @@ if ($sid) {
             $bytes[$i] = [Convert]::ToByte(([string]$packed[2*$i+1] + $packed[2*$i]), 16)
         }
         $code = [guid]::new($bytes).ToString('B').ToUpperInvariant()
-        if (!$personal[$code]) { WriteApplication $_ 'User' $code }
+        if (!$personal[$code]) { WriteApplication $_ 'UserData' $code }
     }
 }
 'TM-END'

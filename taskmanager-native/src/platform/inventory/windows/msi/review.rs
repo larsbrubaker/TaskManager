@@ -227,9 +227,11 @@ function Get-ItemProperty {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let report =
+    let mut report =
         super::super::application_listing(&String::from_utf8(out.stdout).unwrap(), "fixture")
             .unwrap();
+    assert_eq!(report.rows[2][2], "UserData");
+    super::match_products(&mut report, |_, _, _, scope| scope == "User");
     assert_eq!(report.rows[0][0], "Machine");
     assert_eq!(report.rows[0][2], "Shared");
     assert_eq!(report.rows[1][0], "Existing");

@@ -19,19 +19,43 @@ pub(super) fn match_products(
     registered: impl Fn(&str, &str, &str, &str) -> bool,
 ) {
     let mut counts = std::collections::HashMap::new();
-    for app in &report.apps {
-        *counts
+    for (i, app) in report.apps.iter().enumerate() {
+        counts
             .entry(app.identifier.to_ascii_uppercase())
-            .or_insert(0usize) += 1;
+            .or_insert((0, i, app.windows_installer))
+            .0 += 1;
     }
-    for (row, app) in report.rows.iter().zip(&mut report.apps) {
-        let id = app.identifier.to_ascii_uppercase();
+    let mut mirrors = Vec::new();
+    for i in 0..report.apps.len() {
+        let id = report.apps[i].identifier.to_ascii_uppercase();
+        let (count, first, first_eligible) = counts[&id];
+        // The query emits Uninstall entries before personal InstallProperties.
+        // Windows can mirror a per-user MSI in HKLM. Only discard that row
+        // after Installer confirms exactly one context, owned by this user.
+        let personal = report.rows[i][2] == "UserData";
+        if personal {
+            report.rows[i][2] = "User".into();
+        }
+        let row = &report.rows[i];
+        let mirror = personal
+            && count == 2
+            && first != i
+            && report.rows[first][2] == "Shared"
+            && [0, 1, 3]
+                .into_iter()
+                .all(|n| report.rows[first][n] == row[n])
+            && first_eligible
+            && report.apps[first].publisher == report.apps[i].publisher;
+        let app = &mut report.apps[i];
         app.windows_installer = app.windows_installer
             && valid_code(&id)
-            && counts.get(&id) == Some(&1)
+            && (count == 1 || mirror)
             && row[0] != "—"
             && row[1] != "—"
             && registered(&id, &row[0], &row[1], &row[2]);
+        if app.windows_installer && mirror {
+            mirrors.push(first);
+        }
         if app.windows_installer {
             let mut digest = Sha256::new();
             for field in [&id, &row[0], &row[1], &row[2], &row[3], &app.publisher] {
@@ -42,6 +66,11 @@ pub(super) fn match_products(
         } else {
             app.revision = None;
         }
+    }
+    mirrors.sort_unstable();
+    for i in mirrors.into_iter().rev() {
+        report.rows.remove(i);
+        report.apps.remove(i);
     }
 }
 
@@ -218,6 +247,38 @@ mod tests {
         assert_eq!(report.rows[0][0], "Studio");
         assert_eq!(report.apps[0].identifier, CODE);
         assert!(super::super::application_listing(&format!("{full}{raw}"), "test").is_err());
+    }
+
+    #[test]
+    fn installer_mirror_requires_one_personal_context_and_matching_eligible_metadata() {
+        let pair = format!("Studio\t3\tShared\t\tExample\t123\t{CODE}\t\tMSI\nStudio\t3\tUserData\t\tExample\t123\t{CODE}\t\tMSI");
+        let check = |rows: &str, unique: bool| {
+            let mut report = super::super::application_rows(rows, "test").unwrap();
+            match_products(&mut report, |id, name, version, scope| {
+                unique && scope == "User" && id == CODE && name == "Studio" && version == "3"
+            });
+            report
+        };
+        let report = check(&pair, true);
+        assert_eq!(report.apps.len(), 1);
+        assert_eq!(report.rows[0][2], "User");
+        assert_eq!(report.apps[0].revision, Some(choice().revision));
+        for (rows, unique) in [
+            (pair.clone(), false),
+            (pair.replace("UserData", "User"), true),
+            (pair.replacen("MSI", "-", 1), true),
+            (pair.replacen("Example", "Other", 1), true),
+            (pair.replacen("Studio", "Other", 1), true),
+            (format!("{pair}\n{}", pair.lines().next().unwrap()), true),
+        ] {
+            let report = check(&rows, unique);
+            assert_eq!(report.rows.len(), rows.lines().count());
+            assert!(report.rows.iter().all(|r| r[2] != "UserData"));
+            assert!(report
+                .apps
+                .iter()
+                .all(|a| a.revision.is_none() && !a.windows_installer));
+        }
     }
 
     #[test]
