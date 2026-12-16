@@ -180,7 +180,7 @@ requests termination rights. Windows CI checks WM_CLOSE on a real test window. L
 
 Linux reads NUMA node links in sysinfo sample order, counts distinct package
 IDs and shows a base clock when all CPUs agree. The frequency driver, governor and power preference each require complete CPU coverage.
-Windows counts processor packages across groups and reports firmware virtualization when exposed. NUMA mapping requires a single group.
+Windows counts processor packages across groups and reports firmware virtualization when exposed. Windows reads NUMA membership across all groups. Single-group machines keep sysinfo order. On multi-group machines the Processor Information sampler pairs load and privileged time by numeric node and processor instance. The complete set must match the active count and any known node populations before indices are pinned. Subsequent gaps never shift another CPU. Only the machine total supplies aggregate load. Clock averages require complete coverage. Process CPU shares use all active processors. The Windows PDH check exercises this path even on a single-group runner. Physical multi-group verification remains open.
 macOS reads package count, Hypervisor support and guest status independently. Windows still needs hardware verification.
 Run
 `TASKMANAGER_NUMA_PREVIEW="$PWD/target/numa.png" cargo test -p taskmanager-core --test performance numa_charts`
@@ -500,7 +500,7 @@ Implementations:
     without root, `launchctl`/plists for startup items and services, `kextstat`-style
     listing via `KextManager` for drivers, `proc_pidinfo` + `proc_pidfdinfo` for sockets,
     `/Applications` bundles for installed apps, `system_profiler -json` for System Info.
-  - **Windows**: PDH counters (single-group per-CPU kernel time, page activity, disk active time), DXGI and PDH for
+  - **Windows**: PDH counters (per-CPU kernel time across groups, page activity, disk active time), DXGI and PDH for
     GPU engines, `GetSystemPowerStatus`, Services via the SCM, startup items from Run keys
     and the Startup folder, installed apps from Uninstall keys, drivers via
     `EnumDeviceDrivers`/SetupAPI, TCP/UDP tables via `GetExtendedTcpTable`, WMI for

@@ -170,6 +170,10 @@ impl NativeProvider {
     /// CPU load (sysinfo), clocks and the kernel split (OS module). Load needs two
     /// readings, so it is `Unavailable` on the first sample.
     fn sample_cpu(&mut self, measured: bool, issues: &mut Vec<String>) -> CpuSample {
+        #[cfg(windows)]
+        if let Some(sample) = self.kernel.grouped_sample(issues) {
+            return sample;
+        }
         self.sys
             .refresh_cpu_specifics(CpuRefreshKind::nothing().with_cpu_usage().with_frequency());
         let kernel = self.kernel.sample().unwrap_or_else(|why| {
@@ -274,6 +278,8 @@ impl TelemetryProvider for NativeProvider {
             devices::net_infos(&self.networks)
         };
         let mut info = machine::read_machine_info(&self.sys, &self.disks, networks);
+        #[cfg(windows)]
+        self.kernel.configure(&info.cpu);
         info.sensors = devices::sensor_infos(&self.components);
         info.gpus = self.graphics.discover();
         #[cfg(target_os = "macos")]

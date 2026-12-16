@@ -104,6 +104,12 @@ jobs:
         timeout-minutes: 3
         run: bash scripts/check-systemd.sh
 
+      - name: Check Windows Processor Information against all active logical CPUs
+        if: runner.os == 'Windows'
+        env:
+          TASKMANAGER_CHECK_PDH: "1"
+        run: cargo test -p taskmanager-native windows_processor_information_matches_active_cpu_inventory -- --nocapture
+
       - name: Compare Memory and Settings with Linux page lists
         if: runner.os == 'Linux'
         env:

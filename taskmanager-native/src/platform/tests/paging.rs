@@ -137,7 +137,7 @@ fn windows_live_memory_and_kernel_counters() {
     assert!(ram.commit_limit.unwrap().into_value().unwrap() > 0);
     assert!(ram.commit_peak.unwrap().into_value().unwrap() >= commit);
     assert!(second.memory.page_ins.is_value() && second.memory.page_outs.is_value());
-    if let Some(n) = topology::windows_processor_count() {
+    if let Some(n) = topology::windows_total() {
         assert_eq!(second.cpu.per_cpu.len(), n);
         assert!(second.cpu.kernel_pct.is_value());
         for processor in &second.cpu.per_cpu {

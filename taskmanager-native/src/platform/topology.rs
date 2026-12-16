@@ -1,6 +1,8 @@
-//! Static CPU topology. Keep the same index order as sysinfo's per-CPU samples.
+//! Static CPU topology in the same order as the platform sampler.
 //! Never substitute a socket number for a missing NUMA node.
 use taskmanager_core::telemetry::CpuInfo;
+#[cfg(any(windows, test))]
+pub(super) mod grouped;
 
 #[cfg(any(target_os = "linux", test))]
 pub(super) fn linux<'a>(
@@ -81,36 +83,64 @@ pub(super) fn linux<'a>(
 }
 
 #[cfg(windows)]
-pub(super) fn windows_processor_count() -> Option<usize> {
-    use windows_sys::Win32::System::Threading::{
-        GetActiveProcessorCount, GetActiveProcessorGroupCount,
-    };
-    // sysinfo uses group-local Processor(n) counters. Group identity is
-    // ambiguous on a host with multiple groups.
-    // SAFETY: both calls take only scalar inputs. Group zero exists on Windows.
-    let (groups, count) = unsafe { (GetActiveProcessorGroupCount(), GetActiveProcessorCount(0)) };
-    (groups == 1 && (1..=64).contains(&count)).then_some(count as usize)
+pub(super) fn windows_total() -> Option<usize> {
+    use windows_sys::Win32::System::Threading::{GetActiveProcessorCount, ALL_PROCESSOR_GROUPS};
+    // SAFETY: a scalar request for the number of active processors across all groups.
+    let count = unsafe { GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) };
+    (count > 0).then_some(count as usize)
+}
+
+#[cfg(windows)]
+pub(super) fn multiple_groups() -> bool {
+    // SAFETY: scalar query with no arguments.
+    unsafe { windows_sys::Win32::System::Threading::GetActiveProcessorGroupCount() > 1 }
 }
 
 #[cfg(windows)]
 pub(super) fn windows(cpu: &mut CpuInfo) {
-    use windows_sys::Win32::System::Threading::GetNumaProcessorNode;
-    let Some(count) = windows_processor_count() else {
-        return;
+    use windows_sys::Win32::System::{
+        Kernel::PROCESSOR_NUMBER,
+        Threading::{
+            GetActiveProcessorCount, GetActiveProcessorGroupCount, GetNumaProcessorNodeEx,
+        },
     };
-    if count != cpu.logical_cores {
+    let Some(count) = windows_total() else { return };
+    // SAFETY: scalar query with no arguments.
+    let groups = unsafe { GetActiveProcessorGroupCount() };
+    if groups > 1 {
+        cpu.logical_cores = count;
+    } else if count != cpu.logical_cores {
         return;
     }
     let mut nodes = Vec::new();
-    for i in 0..count {
-        let mut node = u8::MAX;
-        // SAFETY: i is a processor index in group zero, node points to a writable byte.
-        if unsafe { GetNumaProcessorNode(i as u8, &mut node) } == 0 || node == u8::MAX {
+    for group in 0..groups {
+        // SAFETY: group is an index returned by the active group query.
+        let active = unsafe { GetActiveProcessorCount(group) };
+        if !(1..=64).contains(&active) {
             return;
         }
-        nodes.push(u32::from(node));
+        for number in 0..active {
+            let processor = PROCESSOR_NUMBER {
+                Group: group,
+                Number: number as u8,
+                Reserved: 0,
+            };
+            let mut node = u16::MAX;
+            // SAFETY: processor is initialized and node is a writable USHORT.
+            if unsafe { GetNumaProcessorNodeEx(&processor, &mut node) } == 0 || node == u16::MAX {
+                return;
+            }
+            nodes.push(u32::from(node));
+        }
     }
-    cpu.numa_nodes = nodes;
+    if nodes.len() == count {
+        // Single-group sysinfo indices are in processor order. The multi-group
+        // sampler orders the numeric PDH pairs by node, then processor.
+        if groups > 1 {
+            nodes.sort_unstable();
+        }
+        cpu.numa_nodes = nodes;
+    }
 }
 
 /// Match the numbered Processor instances used by sysinfo for idle time.

@@ -9,7 +9,7 @@
 //!   Force quit alone asks for terminate rights. Both verify the creation stamp.
 //! - Kernel CPU split: `GetSystemTimes` deltas (kernel time includes idle, so kernel share
 //!   = (kernel − idle) / (kernel + user)). Per-processor privileged time comes from PDH
-//!   on systems where processor indices are unambiguous.
+//!   on single-group hosts. Multi-group load and kernel share use Processor Information.
 //! - Memory composition: `GetPerformanceInfo` (committed = commit total, cached = system
 //!   cache, wired = non-paged kernel pool). PDH provides page I/O and fault totals.
 //! - Thread counts: one Toolhelp32 process snapshot per tick gives every process's thread
@@ -21,6 +21,7 @@
 //!
 //! Every `unsafe` block is a Win32 FFI call and says why it is sound.
 
+mod groups;
 pub(crate) mod pdh;
 pub(super) mod storage;
 
@@ -248,6 +249,7 @@ pub fn is_system_mount(mount: &Path) -> bool {
 /// Machine-wide kernel share and per-logical-processor privileged time.
 pub struct KernelCpu {
     processors: Option<pdh::Query<2>>,
+    grouped: Option<groups::Sampler>,
     pub(super) demand: Reading<u32>,
     previous: Option<(u64, u64, u64)>,
 }
@@ -257,11 +259,31 @@ impl KernelCpu {
         Self {
             previous: None,
             demand: Reading::Unavailable,
+            grouped: groups::Sampler::discover(),
             processors: pdh::Query::new([
                 r"\Processor(*)\% Privileged Time",
                 r"\System\Processor Queue Length",
             ]),
         }
+    }
+
+    pub(super) fn configure(&mut self, cpu: &taskmanager_core::telemetry::CpuInfo) {
+        if super::topology::multiple_groups() {
+            if !self.grouped.as_ref().is_some_and(|s| s.layout.matches(cpu)) {
+                self.grouped = Some(groups::Sampler::new(cpu));
+            }
+            self.previous = None;
+        } else {
+            self.grouped = None;
+        }
+    }
+
+    pub(super) fn grouped_sample(
+        &mut self,
+        issues: &mut Vec<String>,
+    ) -> Option<taskmanager_core::telemetry::CpuSample> {
+        let sampler = self.grouped.as_mut()?;
+        Some(sampler.sample(&mut self.demand, issues))
     }
 
     pub fn sample(&mut self) -> Result<Option<KernelSplit>, String> {
@@ -276,7 +298,9 @@ impl KernelCpu {
             .into();
         // GetSystemTimes also covers only the caller's primary group on
         // large systems. Never report that group as the whole machine.
-        let Some(count) = super::topology::windows_processor_count() else {
+        let Some(count) =
+            super::topology::windows_total().filter(|_| !super::topology::multiple_groups())
+        else {
             self.previous = None;
             return Ok(None);
         };

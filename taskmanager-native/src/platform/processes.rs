@@ -195,6 +195,9 @@ impl ProcessSampler {
         self.disk_read.begin_tick();
         self.disk_written.begin_tick();
 
+        #[cfg(windows)]
+        let logical_cpus = super::topology::windows_total().unwrap_or_else(|| sys.cpus().len());
+        #[cfg(not(windows))]
         let logical_cpus = sys.cpus().len();
         let per_pid_threads = threads.and_then(|t| t.per_pid.as_ref());
         self.names.begin_tick();
