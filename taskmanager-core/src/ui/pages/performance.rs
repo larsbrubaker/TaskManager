@@ -1,6 +1,7 @@
 //! A persistent device list with live thumbnails and a detail pane. The two
 //! scroll views outlive the sampling rebuilds, keeping the user's position.
 
+mod accelerator;
 mod cards;
 pub(super) mod cpu;
 pub(super) mod demand;
@@ -174,12 +175,18 @@ fn live(
     Box::new(
         Rebuilder::new(
             revision_of(move || {
-                let detail_pane = pane.is_some();
-                let height = if detail_pane
-                    && matches!(
-                        key.device(),
-                        Id::DiskRead(_) | Id::NetRx(_) | Id::MemoryUsed | Id::CpuTotal
-                    ) {
+                let device = pane.as_ref().map(|_| key.device());
+                let height = if matches!(
+                    device,
+                    Some(
+                        Id::DiskRead(_)
+                            | Id::NetRx(_)
+                            | Id::MemoryUsed
+                            | Id::CpuTotal
+                            | Id::GpuUtil(_)
+                            | Id::NpuActive(_)
+                    )
+                ) {
                     agg_gui::widget::current_viewport().height.round() as u64
                 } else {
                     0
@@ -187,9 +194,11 @@ fn live(
                 (
                     key.device_version(),
                     height > 0 && transfer::narrow(),
+                    matches!(device, Some(Id::GpuUtil(_) | Id::NpuActive(_)))
+                        .then(|| accelerator::width(&key)),
                     pane.as_ref().map(|pane| pane.transfer.metric.get()),
                     key.settings_version(),
-                    (detail_pane && key.device() == Id::CpuTotal).then(|| {
+                    (device == Some(Id::CpuTotal)).then(|| {
                         let mode = key.cpu_mode();
                         (
                             mode,
@@ -413,22 +422,11 @@ fn detail(
             &pane.transfer,
         ));
     } else if let Id::GpuUtil(id) = &d.id {
-        let engines = gpu_engines(state, data, fonts, id, cursor);
-        let height = match engines.len() {
-            0 => 286.,
-            1 => 204.,
-            _ => 154.,
-        };
-        body = body.add(gpu::overview(
-            data,
-            fonts,
-            state.settings(),
-            d,
-            id,
-            cursor,
-            height,
-        ));
-        for row in engines {
+        let overview = gpu::plots(data, fonts, state.settings(), d, id, cursor);
+        let engines = engine_series(data, id);
+        let (height, engine_height) = accelerator::gpu(state, d, overview.len(), engines.len());
+        body = body.add(gpu::overview(fonts, state.settings(), overview, height));
+        for row in gpu_engines(state, fonts, data, &engines, cursor, engine_height) {
             body = body.add(row);
         }
     } else if cpu {
@@ -479,15 +477,30 @@ fn detail(
         } else {
             d.graph(data, state.settings())
         };
-        let neural = matches!(d.id, Id::NpuActive(_))
-            .then(|| neural::power(data, fonts, state.settings(), cursor))
+        let neural = matches!(d.id, Id::NpuActive(_));
+        let power = neural
+            .then(|| neural::power_plot(data, fonts, state.settings(), cursor))
             .flatten();
-        if let Some(plot) = neural {
-            body = body
-                .add(fixed(160., Box::new(graph.percent_above_counts(fonts))))
-                .add(plot);
+        let height = if neural {
+            accelerator::neural(state, d)
         } else {
-            body = body.add(fixed(262., Box::new(graph)));
+            262.
+        };
+        if let Some(plot) = power {
+            let extra = ((height - 318.) / 2.).floor().max(0.);
+            body = body
+                .add(fixed(
+                    160. + extra,
+                    Box::new(graph.percent_above_counts(fonts)),
+                ))
+                .add(neural::power_chart(
+                    fonts,
+                    state.settings(),
+                    plot,
+                    148. + extra,
+                ));
+        } else {
+            body = body.add(fixed(height.max(262.), Box::new(graph)));
         }
     }
     let stats = if matches!(d.id, Id::DiskRead(_) | Id::NetRx(_)) {
@@ -601,18 +614,18 @@ pub(super) fn engine_series<'a>(data: &'a TelemetryState, id: &str) -> Vec<Engin
 
 fn gpu_engines(
     state: &AppState,
-    data: &TelemetryState,
     fonts: &Fonts,
-    id: &str,
+    data: &TelemetryState,
+    plots: &[EnginePlot<'_>],
     cursor: &LinkedCursor,
+    height: f64,
 ) -> Vec<View> {
-    let plots = engine_series(data, id);
     let mut panel = 3;
     plots
         .chunks(2)
         .map(|pair| {
-            let height = if plots.len() > 2 { 100. } else { 128. };
-            let mut charts = agg_gui::widgets::WeightedWrapRow::new(238., height, 10.);
+            let mut charts =
+                agg_gui::widgets::WeightedWrapRow::new(accelerator::ENGINE_WIDTH, height, 10.);
             for &EnginePlot {
                 history,
                 title,

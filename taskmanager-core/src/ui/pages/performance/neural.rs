@@ -65,6 +65,10 @@ pub(super) fn power(
     cursor: &LinkedCursor,
 ) -> Option<View> {
     let plot = power_plot(data, f, style, cursor)?;
+    Some(power_chart(f, style, plot, 148.))
+}
+
+pub(super) fn power_chart(f: &Fonts, style: Settings, plot: DevicePlot, height: f64) -> View {
     let channel = plot.channel;
     let color = if style.colored {
         ink(channel)
@@ -86,15 +90,15 @@ pub(super) fn power(
                 .with_name("npu-watts"),
         ));
     let graph = plot.graph.with_name(plot.name);
-    Some(fixed(
-        148.,
+    fixed(
+        height,
         Box::new(
             column()
                 .with_gap(4.)
                 .add(Box::new(header))
                 .add_flex(Box::new(graph), 1.),
         ),
-    ))
+    )
 }
 
 // Numbered cells represent inventory only. Never color individual cells by

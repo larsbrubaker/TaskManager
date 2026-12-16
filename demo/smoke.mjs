@@ -169,7 +169,7 @@ try {
       await page.mouse.click(326, 270); // Performance → GPU
       await page.waitForTimeout(400);
       assert(!drive.equals(await heading()), "GPU did not open");
-      const engine = () => page.screenshot({clip: {x: 725, y: 398, width: 85, height: 40}});
+      const engine = () => page.screenshot({clip: {x: 725, y: 435, width: 85, height: 40}});
       const resting = await engine();
       await page.mouse.move(1198, 280);
       const gpuDeadline = Date.now() + 2000;
@@ -184,10 +184,10 @@ try {
       const neural = await heading();
       assert(!gpu.equals(neural), "NPU did not open");
       // Check the cursor lines well above the baseline in both plots.
-      const neuralPlots = () => Promise.all([250, 434].map(y =>
+      const neuralPlots = () => Promise.all([250, 502].map(y =>
         page.screenshot({clip: {x: 1170, y, width: 48, height: 35}})));
       const unlinked = await neuralPlots();
-      await page.mouse.move(1198, 480);
+      await page.mouse.move(1198, 548);
       const neuralDeadline = Date.now() + 2000;
       for (;;) {
         const linked = await neuralPlots();

@@ -376,3 +376,72 @@ fn large_cpu_grid_defers_hidden_titles_and_scrolls_to_the_latest_sample() {
         assert!(h.label_text("core-127").contains("42.0%"));
     }
 }
+
+#[test]
+fn accelerator_charts_share_extra_height_and_shrink_without_a_sample() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_interactive_demo();
+    state.edit_settings(|s| s.motion = taskmanager_core::settings::Motion::Off);
+    let mut h = Harness::with_state(state.clone());
+    for (device, plots, footer) in [
+        (
+            SeriesId::GpuUtil("gpu0".into()),
+            &[
+                "gpu-util-plot",
+                "gpu-memory-plot",
+                "gpu-renderer-plot",
+                "gpu-Decode-plot",
+            ][..],
+            "stat-Maximum",
+        ),
+        (
+            SeriesId::NpuActive("ane0".into()),
+            &["npu-active-plot", "npu-power-plot"][..],
+            "stat-Peak",
+        ),
+    ] {
+        state.show_performance(device);
+        h.size = Size::new(1242., 791.);
+        h.frame();
+        let initial: Vec<_> = plots.iter().map(|name| h.rect(name)).collect();
+        let baseline = h.rect(footer);
+        h.size.height += 300.;
+        h.frame();
+        for (plot, r) in plots.iter().zip(&initial) {
+            let tall = h.rect(plot);
+            assert!(
+                tall.height >= r.height + 95.,
+                "{plot} did not grow: {r:?} -> {tall:?}"
+            );
+            assert_eq!(tall.width, r.width);
+        }
+        let bottom = h.rect(footer);
+        assert!(
+            (bottom.y - baseline.y).abs() < 4.,
+            "{footer} drifted: {baseline:?} to {bottom:?}"
+        );
+        assert!((44. ..110.).contains(&bottom.y), "{footer} {bottom:?}");
+        h.size = Size::new(800., 1250.);
+        h.frame();
+        let narrow = h.rect(footer);
+        assert!(
+            (44. ..110.).contains(&narrow.y),
+            "{footer} at narrow width {narrow:?}"
+        );
+        state.set_sidebar_visible(false);
+        h.frame();
+        let expanded = h.rect(footer);
+        assert!(
+            (44. ..110.).contains(&expanded.y),
+            "{footer} without sidebar {expanded:?}"
+        );
+        state.set_sidebar_visible(true);
+        h.size = Size::new(1242., 791.);
+        h.frame();
+        for (plot, r) in plots.iter().zip(&initial) {
+            assert_eq!(h.rect(plot), *r);
+        }
+    }
+}

@@ -4,12 +4,9 @@ use super::*;
 use crate::{format::format_bytes, settings::Settings};
 
 pub(super) fn overview(
-    data: &TelemetryState,
     fonts: &Fonts,
     style: Settings,
-    device: &Device,
-    id: &str,
-    cursor: &LinkedCursor,
+    plots: Vec<DevicePlot>,
     height: f64,
 ) -> View {
     let panel = |plot: DevicePlot| -> View {
@@ -43,8 +40,8 @@ pub(super) fn overview(
                 .add_flex(Box::new(graph.with_name(name)), 1.),
         )
     };
-    let mut row = agg_gui::widgets::WeightedWrapRow::new(130., height, 10.);
-    for plot in plots(data, fonts, style, device, id, cursor) {
+    let mut row = agg_gui::widgets::WeightedWrapRow::new(accelerator::OVERVIEW_WIDTH, height, 10.);
+    for plot in plots {
         row.push(panel(plot), 1.);
     }
     Box::new(row)
@@ -90,7 +87,7 @@ pub(in crate::ui::pages) fn preview(
     charts
 }
 
-fn plots(
+pub(super) fn plots(
     data: &TelemetryState,
     fonts: &Fonts,
     style: Settings,
