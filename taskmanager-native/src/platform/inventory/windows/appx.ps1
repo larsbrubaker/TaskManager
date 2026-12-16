@@ -15,7 +15,7 @@ function Get-VisiblePackage {
         if (!$titles.ContainsKey($family)) { continue }
         $title = $titles[$family]
         $allowed = $title -and $p.Status -eq 'Ok' -and
-            $p.SignatureKind -in @('Store','Enterprise') -and
+            $p.SignatureKind -in @('Store','Enterprise','Developer') -and
             $false -eq $p.NonRemovable -and $false -eq $p.IsDevelopmentMode -and
             $false -eq $p.IsFramework -and $false -eq $p.IsResourcePackage -and
             $false -eq $p.IsBundle

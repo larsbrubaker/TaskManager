@@ -341,10 +341,10 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   Products registered in multiple scopes stay read-only. Unique, verified
   MSI products offer **Uninstall…**. Review the product, then
   choose **Continue in Windows Installer** to open the interactive removal
-  dialog. For eligible Store or enterprise MSIX and AppX packages with one Start
+  dialog. For eligible MSIX and AppX packages signed by the Store, an enterprise or a trusted developer with one Start
   menu entry, check the full package ID before choosing **Remove app**. This
   affects your account only and may delete local app data. Task Manager checks
-  the registration again and verifies removal before reporting success.
+  the registration again and verifies removal before reporting success. Development-mode registrations stay read-only.
   The list refreshes after successful removal. Packages with a resource ID
   appear in the list and stay read-only in Task Manager. For these and other
   Windows entries without a direct uninstall button,

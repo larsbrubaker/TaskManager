@@ -82,6 +82,12 @@ jobs:
         timeout-minutes: 5
         run: ./scripts/check-installer.ps1 -Scope User
 
+      - name: Cancel and confirm removal of a disposable signed MSIX
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: powershell
+        timeout-minutes: 5
+        run: ./scripts/check-msix.ps1
+
       - name: Check interface MTU and packet sizes in Performance (read only)
         env:
           TASKMANAGER_CHECK_MTU: "1"

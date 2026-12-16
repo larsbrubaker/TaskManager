@@ -80,7 +80,7 @@ pub(super) fn parse(text: &str) -> Result<Report, String> {
         }
         let mut eligible = resource.is_empty()
             && mode == "allow"
-            && matches!(signature, "Store" | "Enterprise")
+            && matches!(signature, "Store" | "Enterprise" | "Developer")
             && !publisher.trim().is_empty();
         if let Some(index) = names.insert(name.to_ascii_lowercase(), report.apps.len()) {
             report.apps[index].revision = None;
@@ -177,6 +177,9 @@ pub(super) fn run(id: &str) -> Result<(), String> {
     }
 }
 
+#[cfg(all(test, windows))]
+mod hosted;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,9 +221,14 @@ mod tests {
         for bad in ["Studio.*", "Studio;Editor", "abc_def", ".."] {
             assert!(parse(&format!("{}\nTM-END", ENTRY.replace("Studio.Editor", bad))).is_err());
         }
-        assert!(listing(&ENTRY.replace("Store", "System")).apps[0]
-            .revision
-            .is_none());
+        for signature in ["None", "System", "Unknown"] {
+            assert!(listing(&ENTRY.replace("Store", signature)).apps[0]
+                .revision
+                .is_none());
+        }
+        let developer = listing(&ENTRY.replace("Store", "Developer"));
+        assert!(developer.apps[0].revision.is_some());
+        assert!(choice().verify(&developer).is_err());
         assert!(listing(&ENTRY.replace("allow", "deny")).apps[0]
             .revision
             .is_none());
@@ -290,6 +298,8 @@ mod tests {
         let fixture = r#"
 $family = 'Studio.Editor_8wekyb3d8bbwe'
 $script:blocked = $true
+$script:development = $false
+$script:signature = 'Developer'
 $script:removed = $false
 function Get-MockStartApps {
     [PSCustomObject]@{AppID=($family+'!App');Name='Studio Editor'}
@@ -298,8 +308,8 @@ function Get-MockPackage {
     if (!$script:removed) {
         [PSCustomObject]@{
             PackageFullName=$env:TM_REVIEWED_PACKAGE;PackageFamilyName=$family
-            Publisher='Studio Tools'; SignatureKind='Store';Status='Ok'
-            IsDevelopmentMode=$false;NonRemovable=$script:blocked
+            Publisher='Studio Tools'; SignatureKind=$script:signature;Status='Ok'
+            IsDevelopmentMode=$script:development;NonRemovable=$script:blocked
             IsFramework=$false;IsResourcePackage=$false;IsBundle=$false
         }
     }
@@ -311,6 +321,14 @@ function Remove-MockPackage($Package) {
 try { Remove-ReviewedPackage } catch {}
 if ($script:removed) { throw 'Protected package removed' }
 $script:blocked=$false
+$script:development=$true
+try { Remove-ReviewedPackage } catch {}
+if ($script:removed) { throw 'Development registration removed' }
+$script:development=$false
+$script:signature='None'
+try { Remove-ReviewedPackage } catch {}
+if ($script:removed) { throw 'Unsigned package removed' }
+$script:signature='Developer'
 Read-Inventory
 Remove-ReviewedPackage
 "#;
@@ -334,6 +352,11 @@ Remove-ReviewedPackage
         );
         let text = String::from_utf8(out.stdout).unwrap();
         let inventory = text.trim_end().strip_suffix("TM-REMOVED").unwrap();
-        assert_eq!(choice().verify(&parse(inventory).unwrap()), Ok(0));
+        let reviewed = parse(inventory).unwrap();
+        assert_eq!(
+            reviewed.apps[0].revision,
+            listing(&ENTRY.replace("Store", "Developer")).apps[0].revision
+        );
+        assert!(reviewed.apps[0].revision.is_some());
     }
 }
