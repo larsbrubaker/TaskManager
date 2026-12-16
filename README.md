@@ -264,6 +264,8 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   filter the table. Click it again or choose Inventory to clear the category
   while keeping your search. On macOS the switch changes
   the launchd setting for eligible login agents in your current login domain.
+  On macOS and Linux the details pane shows the program on the left and
+  its startup file on the right. Hover over either to see the full text.
   Confirm the named item in the details pane. The setting applies to future launches
   and leaves running jobs alone. Task Manager checks that the same definition
   still has the requested state. After a failed change, **Last known state**

@@ -100,6 +100,12 @@ jobs:
           TASKMANAGER_CHECK_MAC_OVERRIDE: "1"
         run: cargo test -p taskmanager-native --bin taskmanager hosted_macos_startup_override_round_trip -- --nocapture
 
+      - name: Verify Startup Apps review, recovery and switch motion with an isolated home
+        if: runner.os == 'macOS' && runner.environment == 'github-hosted'
+        env:
+          TASKMANAGER_CHECK_MAC_REVIEW: hosted
+        run: cargo test -p taskmanager-native --bin taskmanager mac_login_review -- --nocapture
+
       - name: Compare services, startup filters and packaged apps with Windows (read only)
         if: runner.os == 'Windows'
         env:

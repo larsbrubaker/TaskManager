@@ -588,3 +588,91 @@ fn failed_startup_change_keeps_the_selection_read_only_until_refresh() {
     h.click("inventory-filter-4");
     assert_eq!(h.label_text("inventory-count"), "0 of 1 shown");
 }
+
+#[test]
+fn long_login_agent_keeps_its_distinct_suffix_during_confirmation() {
+    use taskmanager_core::{language::Language, platform::inventory::StartupItem};
+    let _time = clock::scoped_virtual(None);
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    for language in [Language::English, Language::Spanish] {
+        let state = AppState::new();
+        state.start_demo();
+        state.edit_settings(|s| s.language = language);
+        let service = Arc::new(Delayed::default());
+        state.set_services(service.clone());
+        state.set_page(Page::StartupApps);
+        let mut h = Harness::with_state(state);
+        h.size = Size::new(800., 600.);
+        let mut report = Report::default();
+        for suffix in ["cloud", "local"] {
+            let name = format!("org.example.desktop.background.synchronization.{suffix}");
+            let path = format!("/Users/Example/Library/LaunchAgents/{name}.plist");
+            report.startup.insert(
+                path.clone(),
+                StartupItem {
+                    enabled: true,
+                    editable: true,
+                    revision: [1; 32],
+                },
+            );
+            report.rows.push([
+                name,
+                "User".into(),
+                "/Applications/Example.app/Contents/MacOS/Sync".into(),
+                path,
+            ]);
+        }
+        service
+            .0
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap()
+            .send(Ok(report))
+            .unwrap();
+        h.frame();
+        service_click(&mut h, MouseButton::Left, 36.);
+        clock::advance(Duration::from_millis(300));
+        h.frame();
+        let shown = |id| {
+            agg_gui::widget::find_widget_by_id(h.app.root(), id)
+                .unwrap()
+                .as_any()
+                .unwrap()
+                .downcast_ref::<agg_gui::Label>()
+                .unwrap()
+                .shown_text()
+                .to_string()
+        };
+        let title = shown("startup-selection");
+        assert!(
+            title.starts_with(language.text("Disable")) && title.contains(".cloud?"),
+            "{title}"
+        );
+        let program = shown("startup-program");
+        assert!(program.ends_with("/Sync"), "{program}");
+        assert!(
+            h.rect("startup-program").x + h.rect("startup-program").width
+                < h.rect("startup-detail").x
+        );
+        let detail = shown("startup-detail");
+        assert!(detail.contains(".cloud.plist"), "{detail}");
+        assert!(h
+            .tooltip("startup-selection")
+            .unwrap()
+            .contains("background.synchronization.cloud"));
+        assert!(h
+            .tooltip("startup-detail")
+            .unwrap()
+            .contains("/Library/LaunchAgents/"));
+        if let Some(prefix) = std::env::var_os("TASKMANAGER_LOGIN_PREVIEW") {
+            let mut fb = Framebuffer::new(800, 600);
+            h.app.paint(&mut GfxCtx::new(&mut fb));
+            std::fs::write(
+                format!("{}-{language:?}.png", prefix.to_string_lossy()),
+                agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 800, 600).unwrap(),
+            )
+            .unwrap();
+        }
+    }
+}

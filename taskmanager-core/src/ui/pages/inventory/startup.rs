@@ -129,6 +129,13 @@ fn file_kind(name: &str) -> Option<Registration> {
     .find_map(|(suffix, kind)| ext.eq_ignore_ascii_case(suffix).then_some(kind))
 }
 
+// Login definitions often differ only at the end of a long bundle ID.
+// Identify the file from the report so recordings work on other platforms.
+fn definition_file(report: &Report, i: usize) -> bool {
+    let path = &report.rows[i][3];
+    report.startup_sources.is_none() && (path.ends_with(".plist") || path.ends_with(".desktop"))
+}
+
 /// Use the original row index. Validate the recorded basename as well so
 /// mismatched metadata never turns an argument into a copyable path.
 fn matched_file(report: &Report, i: usize) -> Option<&str> {
@@ -410,7 +417,7 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
     let mut heading = line(&title, 16., false)
         .with_v_anchor(VAnchor::CENTER)
         .with_name("startup-selection");
-    if file.is_some() {
+    if file.is_some() || definition_file(&d.report, i) {
         heading = heading.with_ellipsis_mode(agg_gui::EllipsisMode::PathMiddle);
     }
     let mut bar = row()
@@ -469,6 +476,22 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
     for action in actions {
         bar = bar.add(action);
     }
+    if definition_file(&d.report, i) {
+        // Elide the program and definition independently. Treating both
+        // as one path can join the executable directory to the plist name.
+        let path = |text: &str, id: &str| {
+            reveal(
+                line(text, 13., true)
+                    .with_name(id)
+                    .with_ellipsis_mode(agg_gui::EllipsisMode::PathMiddle),
+            )
+        };
+        let bottom = row()
+            .add_flex(path(&r[2], "startup-program"), 1.)
+            .add(Box::new(label(f, "·", 13.).with_color(caption)))
+            .add_flex(path(&r[3], "startup-detail"), 1.);
+        return card(body.add(fixed(33., Box::new(bar))).add(Box::new(bottom)));
+    }
     let value = alternate.filter(|_| !command).unwrap_or(&r[2]);
     let mut detail = line(
         &format!("{}   ·   {}", value, location(&d.report, i, f.language)),
@@ -505,7 +528,10 @@ fn compact(text: &str, width: f64, measure: impl Fn(&str) -> f64) -> String {
     let shown = elide_text(text, width, PathMiddle, &measure);
     if let Some(i) = text.rfind('.') {
         let (stem, ext) = text.split_at(i);
-        if !shown.ends_with(ext) && !ext.contains('\\') && measure(ext) + measure("…") <= width {
+        if !shown.ends_with(ext)
+            && !ext.contains(['/', '\\'])
+            && measure(ext) + measure("…") <= width
+        {
             let stem = elide_text(stem, width - measure(ext), PathMiddle, measure);
             return format!("{stem}{ext}");
         }
@@ -520,11 +546,19 @@ pub(super) fn paint_file(
     cell: &CellInfo<'_>,
     ctx: &mut dyn DrawCtx,
 ) -> bool {
-    if !matches!(cell.col, 1 | 3) || source(&d.report, i) != Some(StartupSource::Folder) {
+    if !matches!(cell.col, 1 | 3) {
         return false;
     }
     let [name, _, command, _] = &d.report.rows[i];
-    let text = if cell.col == 1 {
+    let text = if definition_file(&d.report, i) {
+        if cell.col == 1 {
+            name.as_str()
+        } else {
+            command.as_str()
+        }
+    } else if source(&d.report, i) != Some(StartupSource::Folder) {
+        return false;
+    } else if cell.col == 1 {
         if let Some(path) = matched_file(&d.report, i) {
             path.rsplit('\\').next().unwrap_or(name)
         } else if direct_path(name, command).is_some() {
