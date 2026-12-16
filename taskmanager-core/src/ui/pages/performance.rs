@@ -145,10 +145,46 @@ pub(super) fn vertical_scroll(child: View) -> ScrollView {
 fn live_detail(state: &AppState, fonts: &Fonts, pane: Rc<Pane>) -> View {
     let cursor = LinkedCursor::default();
     let plots = pane.clone();
+    let current = Rc::new(RefCell::new(Vec::<Device>::new()));
+    let cache = current.clone();
+    let last = Cell::new(None);
+    let controls_version = Cell::new(0u64);
+    let shape = RefCell::new(None);
     let (key, state, fonts) = (state.clone(), state.clone(), fonts.clone());
     Box::new(
         Rebuilder::new(
             revision_of(move || {
+                let data = key.telemetry();
+                let sample = (
+                    key.settings_version(),
+                    data.as_ref().map(|t| t.generation()),
+                );
+                if last.replace(Some(sample)) != Some(sample) {
+                    let all = data
+                        .as_ref()
+                        .and_then(|t| t.latest().map(|s| devices(t, s, key.settings())))
+                        .unwrap_or_default();
+                    let controls = data.as_ref().filter(|_| !all.is_empty()).and_then(|t| {
+                        let d = selected(&key, &all);
+                        stable_controls(d).then(|| {
+                            (
+                                d.id.clone(),
+                                d.subtitle.clone(),
+                                t.machine().cpu.core_classes.len() > 1,
+                                t.machine().cpu.numa_count() > 1,
+                                transfer::Views::choices(t, d)
+                                    .into_iter()
+                                    .map(|c| c.0)
+                                    .collect::<Vec<_>>(),
+                            )
+                        })
+                    });
+                    if controls.is_none() || *shape.borrow() != controls {
+                        controls_version.set(controls_version.get().wrapping_add(1));
+                        shape.replace(controls);
+                    }
+                    cache.replace(all);
+                }
                 let device = key.device();
                 let height = if matches!(
                     device,
@@ -171,28 +207,21 @@ fn live_detail(state: &AppState, fonts: &Fonts, pane: Rc<Pane>) -> View {
                     pane.transfer.metric.get(),
                     key.settings_version(),
                     (device == Id::CpuTotal).then(|| {
-                        let mode = key.cpu_mode();
+                        let mode = data.as_ref().map_or(key.cpu_mode(), |t| cpu::mode(&key, t));
                         (
                             mode,
                             (mode == Mode::Logical).then(|| cpu::column_limit(&key)),
                             cpu::column_limit(&key) < 5,
                         )
                     }),
-                    key.telemetry().map(|t| t.generation()),
+                    controls_version.get(),
                     height,
                 )
             }),
             move || {
                 if let Some(data) = state.telemetry() {
-                    if let Some(s) = data.latest() {
-                        return detail(
-                            &state,
-                            &data,
-                            &fonts,
-                            &devices(&data, s, state.settings()),
-                            &plots,
-                            &cursor,
-                        );
+                    if !current.borrow().is_empty() {
+                        return detail(&state, &data, &fonts, &current, &plots, &cursor);
                     }
                 }
                 Box::new(label(&fonts, fonts.tr("Waiting for data…"), 14.))
@@ -255,32 +284,30 @@ fn device_value(fonts: &Fonts, d: &Device, compact: bool) -> String {
     fonts.tr(&d.value).to_owned()
 }
 
-fn detail(
+fn stable_controls(d: &Device) -> bool {
+    matches!(d.id, Id::CpuTotal | Id::DiskRead(_) | Id::NetRx(_))
+}
+
+fn stack(d: &Device) -> FlexColumn {
+    FlexColumn::new().with_h_anchor(HAnchor::STRETCH).with_gap(
+        if matches!(d.id, Id::DiskRead(_) | Id::NetRx(_)) && transfer::compact() {
+            4.
+        } else if d.id == Id::MemoryUsed {
+            8.
+        } else {
+            10.
+        },
+    )
+}
+
+fn heading(
+    mut body: FlexColumn,
     state: &AppState,
     data: &TelemetryState,
     fonts: &Fonts,
-    all: &[Device],
-    pane: &Pane,
-    cursor: &LinkedCursor,
-) -> View {
-    let views = &pane.views;
-    let d = selected(state, all);
-    let mut body = FlexColumn::new()
-        .with_h_anchor(HAnchor::STRETCH)
-        .with_gap(
-            if matches!(d.id, Id::DiskRead(_) | Id::NetRx(_)) && transfer::compact() {
-                4.
-            } else if d.id == Id::MemoryUsed {
-                8.
-            } else {
-                10.
-            },
-        )
-        .with_padding(6.);
+    d: &Device,
+) -> FlexColumn {
     let heading = header::title(fonts, state.settings(), d);
-    if d.id == Id::SystemPower {
-        return energy::detail(body.add(heading), state, data, fonts, d, cursor);
-    }
     body = body.add(heading);
     // The two directional meters already show utilization. A third bar
     // would measure the same traffic against the adaptive chart scale.
@@ -296,8 +323,64 @@ fn detail(
                 .with_tooltip(d.meter_scale(fonts)),
         ));
     }
+    body
+}
+
+// The title and charts change each tick. Keep the intervening controls
+// mounted until the device, available metrics or selected tab changes.
+fn live_part(
+    state: &AppState,
+    fonts: &Fonts,
+    current: &Rc<RefCell<Vec<Device>>>,
+    render: impl Fn(&AppState, &TelemetryState, &Fonts, &Device) -> View + 'static,
+) -> View {
+    let (key, state, fonts, current) =
+        (state.clone(), state.clone(), fonts.clone(), current.clone());
+    Box::new(
+        Rebuilder::new(
+            move || key.telemetry().map_or(0, |t| t.generation()),
+            move || {
+                let Some(data) = state.telemetry() else {
+                    return Box::new(agg_gui::Spacer::new()) as View;
+                };
+                render(&state, &data, &fonts, selected(&state, &current.borrow()))
+            },
+        )
+        .with_h_anchor(HAnchor::STRETCH),
+    )
+}
+
+fn detail(
+    state: &AppState,
+    data: &TelemetryState,
+    fonts: &Fonts,
+    current: &Rc<RefCell<Vec<Device>>>,
+    pane: &Rc<Pane>,
+    cursor: &LinkedCursor,
+) -> View {
+    let views = &pane.views;
+    let all = current.borrow();
+    let d = selected(state, &all);
+    let mut body = stack(d).with_padding(6.);
+    if d.id == Id::SystemPower {
+        return energy::detail(
+            body.add(header::title(fonts, state.settings(), d)),
+            state,
+            data,
+            fonts,
+            d,
+            cursor,
+        );
+    }
+    if stable_controls(d) {
+        body = body.add(live_part(state, fonts, current, |s, t, f, d| {
+            Box::new(heading(stack(d), s, t, f, d))
+        }));
+    } else {
+        body = heading(body, state, data, fonts, d);
+    }
     if matches!(&d.id, Id::Hotspot | Id::Sensor(_)) {
-        return thermals::detail(body, state, data, fonts, d, all);
+        return thermals::detail(body, state, data, fonts, d, &all);
     }
     let cpu = d.id == Id::CpuTotal;
     let selection = cpu::mode(state, data);
@@ -373,6 +456,28 @@ fn detail(
         Box::new(subtitle)
     };
     body = body.add(subtitle);
+    if stable_controls(d) {
+        let (pane, cursor) = (pane.clone(), cursor.clone());
+        return Box::new(
+            body.add(live_part(state, fonts, current, move |s, t, f, d| {
+                charts(stack(d), s, t, f, d, &pane, &cursor)
+            })),
+        );
+    }
+    charts(body, state, data, fonts, d, pane, cursor)
+}
+
+fn charts(
+    mut body: FlexColumn,
+    state: &AppState,
+    data: &TelemetryState,
+    fonts: &Fonts,
+    d: &Device,
+    pane: &Pane,
+    cursor: &LinkedCursor,
+) -> View {
+    let views = &pane.views;
+    let cpu = d.id == Id::CpuTotal;
     if let Some(cores) = d.inventory_cores {
         if let Some(grid) = neural::core_grid(fonts, state.settings(), cores) {
             body = body.add(grid);

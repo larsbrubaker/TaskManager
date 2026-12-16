@@ -546,17 +546,14 @@ pub(super) struct Views {
 }
 
 impl Views {
-    pub(super) fn controls(
-        &self,
+    pub(super) fn choices(
         data: &TelemetryState,
-        f: &Fonts,
-        style: Settings,
         d: &Device,
-    ) -> Option<View> {
+    ) -> Vec<(Metric, &'static str, &'static str, &'static str)> {
         let (rates, size, tip) = match d.id {
             Id::DiskRead(_) => ("IOPS", "Request size", "Average request size"),
             Id::NetRx(_) => ("Packets/s", "Packet size", "Average packet size"),
-            _ => return None,
+            _ => return Vec::new(),
         };
         let (error_tip, error_tab) = if matches!(d.id, Id::DiskRead(_)) {
             ("Disk errors/s", "transfer-disk-errors")
@@ -590,6 +587,16 @@ impl Views {
                 choices.push(choice);
             }
         }
+        choices
+    }
+    pub(super) fn controls(
+        &self,
+        data: &TelemetryState,
+        f: &Fonts,
+        style: Settings,
+        d: &Device,
+    ) -> Option<View> {
+        let choices = Self::choices(data, d);
         let active = choices
             .iter()
             .position(|c| c.0 == self.metric.get())
@@ -750,7 +757,7 @@ fn operations(
             changed,
             style.motion,
             Box::new(plot),
-            views.tabs.borrow().input,
+            views.tabs.borrow_mut().plot_start(),
         ),
     ))
 }

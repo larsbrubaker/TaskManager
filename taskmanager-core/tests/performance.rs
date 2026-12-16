@@ -1,6 +1,8 @@
 //! Click through the actual dashboard into Performance, including a live refresh
 //! during the core grid view and non-default devices at minimum window size.
 mod common;
+#[path = "performance/controls.rs"]
+mod controls;
 #[path = "performance/gpu_memory.rs"]
 mod gpu_memory;
 #[path = "performance/memory.rs"]

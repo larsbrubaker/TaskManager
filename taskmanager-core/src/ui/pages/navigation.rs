@@ -419,9 +419,10 @@ impl Widget for Viewport {
 // resize during a jump cannot send the selection outside the tab strip.
 #[derive(Default)]
 pub(super) struct TabSlide {
-    // The plot is built before the row measures its buttons. Both use
-    // the same input time, even if the first layout misses several frames.
-    pub(super) input: Option<web_time::Instant>,
+    // Layout can measure tabs before or after building the live plot.
+    // Each takes the original click time independently.
+    plot_input: Option<web_time::Instant>,
+    input: Option<web_time::Instant>,
     goal: Option<usize>,
     origin: [f64; 2],
     current: [f64; 2],
@@ -431,6 +432,10 @@ pub(super) struct TabSlide {
 impl TabSlide {
     pub(super) fn changed(&mut self) {
         self.input = Some(agg_gui::clock::now());
+        self.plot_input = self.input;
+    }
+    pub(super) fn plot_start(&mut self) -> Option<web_time::Instant> {
+        self.plot_input.take()
     }
     fn track(&mut self, goal: usize, mode: Motion, row_width: f64, tab: Rect) -> [f64; 2] {
         if row_width <= 0. {

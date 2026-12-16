@@ -268,7 +268,7 @@ impl Views {
             changed,
             style.motion,
             Box::new(body),
-            self.tabs.borrow().input,
+            self.tabs.borrow_mut().plot_start(),
         )
     }
 }
