@@ -70,7 +70,6 @@ pub(super) fn detail(
     data: &TelemetryState,
     fonts: &Fonts,
     d: &Device,
-    switch: &Rc<Rankings>,
     cursor: &LinkedCursor,
 ) -> View {
     let style = state.settings();
@@ -147,61 +146,102 @@ pub(super) fn detail(
             label(fonts, fonts.tr("System power unavailable"), 13.).with_dim(true),
         ));
     }
-    body = body.add(super::super::power::summary(state, fonts, true));
+    Box::new(body.add(super::super::power::summary(state, fonts, true)))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+struct Counters {
+    interrupt: bool,
+    idle: bool,
+}
+
+fn counters(data: &TelemetryState, hidden: Option<crate::Pid>) -> Counters {
+    let mut found = Counters::default();
+    if let Some(table) = data.latest().and_then(|sample| sample.processes.value()) {
+        for p in table
+            .iter()
+            .filter(|p| !p.is_exited() && Some(p.key.pid) != hidden)
+        {
+            found.interrupt |= p.interrupt_wakeups.is_value() || p.wakeups_per_sec.is_value();
+            found.idle |= p.idle_wakeups.is_value() || p.idle_wakeups_per_sec.is_value();
+            if found.interrupt && found.idle {
+                break;
+            }
+        }
+    }
+    found
+}
+
+// A sample must not replace a button between pointer down and up. Keep
+// the controls outside the live overview and refresh just the rows.
+pub(super) fn with_rankings(
+    overview: View,
+    state: &AppState,
+    fonts: &Fonts,
+    switch: &Rc<Rankings>,
+) -> View {
     let (watch, render, fade) = (switch.clone(), switch.clone(), switch.clone());
-    let (state, fonts) = (state.clone(), fonts.clone());
+    let (key, state, fonts) = (state.clone(), state.clone(), fonts.clone());
+    let cached = Rc::new(std::cell::Cell::new(None));
+    let available_counters = cached.clone();
     let list = Rebuilder::new(
+        revision_of(move || {
+            let motion = key.settings().motion;
+            let wakeups = watch.wakeups.advance(motion);
+            let idle = watch.idle.advance(motion);
+            let available = key.telemetry().and_then(|data| {
+                data.latest()?;
+                let sample = (data.generation(), key.hidden_pid());
+                if let Some((last, flags)) = cached.get() {
+                    if last == sample {
+                        return Some(flags);
+                    }
+                }
+                let flags = counters(&data, key.hidden_pid());
+                cached.set(Some((sample, flags)));
+                Some(flags)
+            });
+            if available.is_none() {
+                cached.set(None);
+            }
+            (key.settings_version(), wakeups, idle, available)
+        }),
         move || {
-            let wakeups = watch.wakeups.advance(style.motion);
-            let idle = watch.idle.advance(style.motion);
-            u64::from(wakeups) | (u64::from(idle) << 1)
-        },
-        move || {
-            let Some(data) = state.telemetry() else {
+            let Some((_, flags)) = available_counters.get() else {
                 return Box::new(agg_gui::Spacer::new()) as View;
             };
-            ranking_card(&state, &data, &fonts, &render)
+            ranking_card(&state, flags, &fonts, &render)
         },
     )
     .with_h_anchor(HAnchor::STRETCH);
     Box::new(
-        body.add(Box::new(
-            agg_gui::widgets::Opacity::from_fn(
-                move || {
-                    let alpha = fade.wakeups.level().abs();
-                    if fade.wakeups.shown.get() {
-                        alpha * fade.idle.level().abs()
-                    } else {
-                        alpha
-                    }
-                },
-                Box::new(list),
-            )
-            .with_h_anchor(HAnchor::STRETCH),
-        )),
+        Container::new()
+            .with_fit_height(true)
+            .with_h_anchor(HAnchor::STRETCH)
+            .add(overview)
+            .add(Box::new(
+                agg_gui::widgets::Opacity::from_fn(
+                    move || {
+                        let alpha = fade.wakeups.level().abs();
+                        if fade.wakeups.shown.get() {
+                            alpha * fade.idle.level().abs()
+                        } else {
+                            alpha
+                        }
+                    },
+                    Box::new(list),
+                )
+                .with_margin(agg_gui::Insets::from_sides(6., 6., 4., 6.))
+                .with_h_anchor(HAnchor::STRETCH),
+            )),
     )
 }
 
-fn ranking_card(
-    state: &AppState,
-    data: &TelemetryState,
-    fonts: &Fonts,
-    switch: &Rc<Rankings>,
-) -> View {
+fn ranking_card(state: &AppState, flags: Counters, fonts: &Fonts, switch: &Rc<Rankings>) -> View {
     use crate::ui::SecondaryButton as _;
     let style = state.settings();
     let wakeups = switch.wakeups.shown.get();
-    let supported = |has: fn(&ProcessRow) -> bool| {
-        data.latest()
-            .and_then(|s| s.processes.value())
-            .is_some_and(|table| {
-                table
-                    .iter()
-                    .any(|p| !p.is_exited() && Some(p.key.pid) != state.hidden_pid() && has(p))
-            })
-    };
-    let idle_available =
-        wakeups && supported(|p| p.idle_wakeups.is_value() || p.idle_wakeups_per_sec.is_value());
+    let idle_available = wakeups && flags.idle;
     let idle = idle_available && switch.idle.shown.get();
     let (metric, channel, title) = if idle {
         (Metric::Idle, Channel::Thermals, "Package idle wakeups/sec")
@@ -209,20 +249,6 @@ fn ranking_card(
         (Metric::Interrupt, Channel::Network, "Interrupt wakeups/sec")
     } else {
         (Metric::Demand, Channel::Energy, "Estimated energy demand")
-    };
-    let color = ink(channel);
-    let rows = ranked(data, state.hidden_pid(), metric);
-    let peak = if wakeups {
-        rows.first().map_or(0., |p| p.1)
-    } else {
-        100.
-    };
-    let level = |n: f64, peak: f64| {
-        if peak > 0. {
-            (100. * (n / peak)) as f32
-        } else {
-            0.
-        }
     };
     let short = match metric {
         Metric::Demand => "Energy",
@@ -263,7 +289,7 @@ fn ranking_card(
             }),
         ));
     }
-    if wakeups || supported(|p| p.interrupt_wakeups.is_value() || p.wakeups_per_sec.is_value()) {
+    if wakeups || flags.interrupt {
         let toggle = switch.clone();
         let next = if wakeups { "Energy" } else { "Wakeups/sec" };
         header = header.add(Box::new(
@@ -277,7 +303,63 @@ fn ranking_card(
                 }),
         ));
     }
-    let mut list = column().with_gap(3.).add(Box::new(header));
+    let (key, state, fonts) = (state.clone(), state.clone(), fonts.clone());
+    let rows = Rebuilder::new(
+        move || key.telemetry().map_or(0, |data| data.generation()),
+        move || {
+            let Some(data) = state.telemetry() else {
+                return Box::new(agg_gui::Spacer::new()) as View;
+            };
+            ranking_rows(&state, &data, &fonts, metric, channel)
+        },
+    )
+    .with_h_anchor(HAnchor::STRETCH);
+    let v = current_visuals();
+    Box::new(
+        Container::new()
+            .with_fit_height(true)
+            .with_background(v.window_fill)
+            .with_border(v.separator, 1.0)
+            .with_corner_radius(10.0)
+            .with_padding(10.)
+            .with_h_anchor(HAnchor::STRETCH)
+            .add(Box::new(
+                FlexColumn::new()
+                    .with_h_anchor(HAnchor::STRETCH)
+                    .with_gap(3.)
+                    .add(Box::new(header))
+                    .add(Box::new(rows)),
+            )),
+    )
+}
+
+fn ranking_rows(
+    state: &AppState,
+    data: &TelemetryState,
+    fonts: &Fonts,
+    metric: Metric,
+    channel: Channel,
+) -> View {
+    let style = state.settings();
+    let wakeups = !matches!(metric, Metric::Demand);
+    let idle = matches!(metric, Metric::Idle);
+    let color = ink(channel);
+    let rows = ranked(data, state.hidden_pid(), metric);
+    let peak = if wakeups {
+        rows.first().map_or(0., |p| p.1)
+    } else {
+        100.
+    };
+    let level = |n: f64, peak: f64| {
+        if peak > 0. {
+            (100. * (n / peak)) as f32
+        } else {
+            0.
+        }
+    };
+    let mut list = FlexColumn::new()
+        .with_h_anchor(HAnchor::STRETCH)
+        .with_gap(3.);
     if rows.is_empty() {
         list = list.add(Box::new(
             label(
@@ -401,12 +483,5 @@ fn ranking_card(
             .with_tooltip(note)
             .with_name("energy-note"),
     ));
-    fixed(
-        if rows.is_empty() {
-            94.
-        } else {
-            66. + rows.len() as f64 * 32.
-        },
-        card(list),
-    )
+    Box::new(list)
 }

@@ -107,23 +107,23 @@ pub fn build(state: &AppState, fonts: &Fonts) -> View {
             let input = presentation.slide.borrow_mut().detail_start();
             let plots = pane.clone();
             let cursor = LinkedCursor::default();
-            let ranking = state
-                .browse()
-                .energy_motion
-                .get_or_init(|| energy::Rankings::new(&state))
-                .clone();
+            let mut detail_view = live(
+                &state,
+                &fonts,
+                Some(pane.clone()),
+                move |state, data, fonts, all| detail(state, data, fonts, all, &plots, &cursor),
+            );
+            if state.device() == Id::SystemPower {
+                let ranking = visit
+                    .energy_motion
+                    .get_or_init(|| energy::Rankings::new(&state));
+                detail_view = energy::with_rankings(detail_view, &state, &fonts, ranking);
+            }
             // Keep the newest sample and its hover target clear of the thumb.
             let content = Box::new(
-                vertical_scroll(live(
-                    &state,
-                    &fonts,
-                    Some(pane.clone()),
-                    move |state, data, fonts, all| {
-                        detail(state, data, fonts, all, &ranking, &plots, &cursor)
-                    },
-                ))
-                .with_offset_cell(pane.offset.clone())
-                .with_bar_visibility(agg_gui::ScrollBarVisibility::AlwaysVisible),
+                vertical_scroll(detail_view)
+                    .with_offset_cell(pane.offset.clone())
+                    .with_bar_visibility(agg_gui::ScrollBarVisibility::AlwaysVisible),
             ) as View;
             let prefs = state.clone();
             presentation
@@ -281,7 +281,6 @@ fn detail(
     data: &TelemetryState,
     fonts: &Fonts,
     all: &[Device],
-    ranking: &Rc<energy::Rankings>,
     pane: &Pane,
     cursor: &LinkedCursor,
 ) -> View {
@@ -301,7 +300,7 @@ fn detail(
         .with_padding(6.);
     let heading = header::title(fonts, state.settings(), d);
     if d.id == Id::SystemPower {
-        return energy::detail(body.add(heading), state, data, fonts, d, ranking, cursor);
+        return energy::detail(body.add(heading), state, data, fonts, d, cursor);
     }
     body = body.add(heading);
     // The two directional meters already show utilization. A third bar

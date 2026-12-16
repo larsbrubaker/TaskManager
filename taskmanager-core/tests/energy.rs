@@ -396,3 +396,41 @@ fn demo_idle_ranking_preserves_differences_between_busy_processes() {
         h.label_text("energy-score-4")
     );
 }
+
+#[test]
+fn ranking_button_keeps_a_press_across_a_sample() {
+    use agg_gui::{Modifiers, MouseButton};
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_interactive_demo();
+    state.show_performance(SeriesId::SystemPower);
+    let mut h = Harness::with_state(state.clone());
+    for (id, expected) in [
+        ("energy-switch", "Interrupt wakeups/sec"),
+        ("energy-idle", "Package idle wakeups/sec"),
+        ("energy-switch", "Estimated energy demand"),
+    ] {
+        let button = h.rect(id);
+        assert!(button.y + button.height < h.rect("energy-plot").y);
+        h.mark("energy-score-0");
+        let x = button.x + button.width / 2.;
+        let y = h.size.height - button.y - button.height / 2.;
+        h.app.on_mouse_move(x, y);
+        h.app
+            .on_mouse_down(x, y, MouseButton::Left, Modifiers::default());
+        clock::advance(Duration::from_secs(1));
+        state.tick_demo();
+        h.frame();
+        assert!(
+            !h.is_marked("energy-score-0"),
+            "scores should still refresh"
+        );
+        h.app
+            .on_mouse_up(x, y, MouseButton::Left, Modifiers::default());
+        h.frame();
+        clock::advance(Duration::from_millis(300));
+        h.frame();
+        assert_eq!(h.label_text("energy-heading"), expected);
+    }
+}

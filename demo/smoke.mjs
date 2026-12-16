@@ -202,7 +202,11 @@ try {
       await waitForKey("energy", [255, 208, 60], {x: 505, y: 149, width: 13, height: 10});
       const metric = () => page.screenshot({clip: { x: 502, y: 411, width: 222, height: 22 }});
       const demand = await metric();
-      await page.mouse.click(1168, 422);
+      // Keep the button held through a live sample.
+      await page.mouse.move(1168, 422);
+      await page.mouse.down();
+      await page.waitForTimeout(1200);
+      await page.mouse.up();
       await page.waitForTimeout(550);
       await page.mouse.move(1070, 236);
       await page.waitForTimeout(200);
