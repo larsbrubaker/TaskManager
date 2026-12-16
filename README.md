@@ -28,6 +28,10 @@ Use these shortcuts while the desktop window is active.
 | Show or hide the sidebar | Cmd+B | Ctrl+B |
 | Select the current page’s search text | Cmd+F | Ctrl+F |
 
+Settings keeps section names visible at 800 × 600 in English and Spanish.
+The highlight slides and changes width to fit the destination. When the
+names no longer fit, hover over a section icon to see its name.
+
 In Settings, Page Up and Page Down move one section at a time. Home and End
 jump to the first and last sections. Escape dismisses an open menu first,
 then closes the floating panel or returns to the previous page.

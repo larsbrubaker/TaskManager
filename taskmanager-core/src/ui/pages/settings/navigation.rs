@@ -12,6 +12,8 @@ const GAP: f64 = 12.;
 const PAD: f64 = 14.;
 pub(super) const WIDTH: f64 = 780.;
 const HEIGHT: f64 = 40.;
+const TAB_FONT: f64 = 13.;
+const TAB_GAP: f64 = 4.;
 pub(super) const PREVIEW: f64 = 126.;
 pub(super) struct Section {
     pub name: &'static str,
@@ -114,7 +116,19 @@ pub(super) fn build(
         .with_offset_cell(offset)
         .with_h_anchor(HAnchor::STRETCH)
         .with_v_anchor(VAnchor::STRETCH);
+    // Measure once per localized panel, including room for the focus ring.
+    let tab_widths = stops
+        .iter()
+        .map(|stop| {
+            agg_gui::measure_text_metrics(&f.ui, f.tr(stop.name), TAB_FONT)
+                .width
+                .ceil()
+                + 10.
+                + TAB_GAP
+        })
+        .collect();
     Box::new(Panel {
+        tab_widths,
         controls,
         floating,
         fonts: f.clone(),
@@ -165,6 +179,7 @@ struct Panel {
     fonts: Fonts,
     bounds: Rect,
     stops: Vec<Stop>,
+    tab_widths: Vec<f64>,
     content_height: f64,
     navigation: Navigation,
     icons: bool,
@@ -187,14 +202,29 @@ struct Position {
     pinned: bool,
     highlights: Vec<Highlight>,
     active: usize,
-    position: f64,
     scroll_start: f64,
     rebased_at: f64,
     progress: f64,
-    position_start: f64,
     slide: Option<Transition>,
 }
 impl Position {
+    // The card crossfade already contains every interrupted jump. Blend
+    // the current button bounds with those weights so both edges follow
+    // the same easing even across a resize or a third destination.
+    fn indicator(&self, tabs: impl Iterator<Item = (f64, f64)>) -> (f64, f64) {
+        self.highlights
+            .iter()
+            .zip(tabs)
+            .fold((0., 0.), |(x, w), (h, (left, width))| {
+                (x + h.level * left, w + h.level * width)
+            })
+    }
+
+    #[cfg(test)]
+    fn position(&self) -> f64 {
+        self.indicator((0..).map(|i| (i as f64, 1.))).0
+    }
+
     // The controls can be replaced by a theme or language change before
     // layout. Keep the latest destination and its input time with the scroll.
     fn request(&mut self, index: usize) {
@@ -220,7 +250,6 @@ impl Position {
         self.scroll_start = self.offset.get();
         self.rebased_at = 0.;
         self.progress = 0.;
-        self.position_start = self.position;
         for h in &mut self.highlights {
             h.start = h.level;
         }
@@ -301,7 +330,6 @@ impl Position {
                 self.offset.set(offset.round().min(limit));
                 self.progress = t;
             }
-            self.position = mix(self.position_start, self.active as f64);
             for (i, h) in self.highlights.iter_mut().enumerate() {
                 h.level = mix(h.start, f64::from(i == self.active));
             }
@@ -345,7 +373,7 @@ impl Panel {
                         .with_ghost()
                         .with_compact()
                         .with_active_fn(|| false)
-                        .with_font_size(if icons { 16. } else { 13. })
+                        .with_font_size(if icons { 16. } else { TAB_FONT })
                         .with_h_anchor(HAnchor::STRETCH)
                         .with_name(format!("jump-{}", stop.name.to_ascii_lowercase()))
                         .with_tooltip(title)
@@ -357,7 +385,7 @@ impl Panel {
     }
     fn track(&self, w: f64) -> (f64, f64) {
         let span = (w.min(WIDTH) - 2. * PAD).max(0.);
-        ((w - span) / 2., span / self.stops.len() as f64)
+        ((w - span) / 2., span)
     }
 }
 
@@ -414,22 +442,43 @@ impl Widget for Panel {
         );
         self.children[0].layout(Size::new(size.width, height));
         self.children[0].set_bounds(Rect::new(0., 0., size.width, height));
-        let (x, step) = self.track(size.width);
-        self.buttons(step < 96.);
-        for (i, button) in self.children[1..].iter_mut().enumerate() {
-            let measured = button.layout(Size::new((step - 4.).max(0.), HEIGHT));
+        let (mut x, span) = self.track(size.width);
+        let minimum = self.tab_widths.iter().sum::<f64>();
+        let widest = self.tab_widths.iter().copied().fold(0., f64::max);
+        let count = self.stops.len() as f64;
+        self.buttons(span < minimum);
+        // Start with equal targets on a wide bar. As space runs out,
+        // shrink shorter titles first and keep the longest fully legible.
+        let equal = span / count;
+        let scale = if self.icons || equal >= widest {
+            0.
+        } else {
+            (widest * count - span) / (widest * count - minimum)
+        };
+        for (button, &min) in self.children[1..].iter_mut().zip(&self.tab_widths) {
+            let step = equal + (min - minimum / count) * scale;
+            let measured = button.layout(Size::new((step - TAB_GAP).max(0.), HEIGHT));
             button.set_bounds(Rect::new(
-                x + step * i as f64 + 2.,
+                x + TAB_GAP / 2.,
                 height + (HEIGHT - measured.height) / 2.,
                 measured.width,
                 measured.height,
             ));
+            x += step;
         }
         size
     }
     fn paint(&mut self, ctx: &mut dyn DrawCtx) {
-        let (x, step) = self.track(self.bounds.width);
-        if step < 17. {
+        let (x, span) = self.track(self.bounds.width);
+        let (left, width) = self
+            .navigation
+            .0
+            .borrow()
+            .indicator(self.children[1..].iter().map(|b| {
+                let r = b.bounds();
+                (r.x, r.width)
+            }));
+        if width < 13. {
             return;
         }
         let v = ctx.visuals();
@@ -437,16 +486,15 @@ impl Widget for Panel {
         ctx.save();
         ctx.translate(0., (self.bounds.height - HEIGHT).max(0.));
         ctx.begin_path();
-        ctx.rect(x, 0., step * self.stops.len() as f64, 1.);
+        ctx.rect(x, 0., span, 1.);
         ctx.set_fill_color(line);
         ctx.fill();
-        let left = x + step * self.navigation.0.borrow().position;
         ctx.begin_path();
-        ctx.rounded_rect(left + 2., 6., step - 4., 28., 7.);
+        ctx.rounded_rect(left, 6., width, 28., 7.);
         ctx.set_fill_color(accent.with_alpha(0.16));
         ctx.fill();
         ctx.begin_path();
-        ctx.rounded_rect(left + 8., 0., step - 16., 2.5, 1.25);
+        ctx.rounded_rect(left + 6., 0., width - 12., 2.5, 1.25);
         ctx.set_fill_color(accent);
         ctx.fill();
         ctx.restore();
@@ -517,7 +565,7 @@ mod tests {
         p.advance(&stops, 400., Motion::Off);
         assert_eq!(p.highlights[1].level, 1.);
         assert_eq!(p.highlights[2].level, 0.);
-        assert_eq!(p.position, 1.);
+        assert_eq!(p.position(), 1.);
         assert!(p.slide.is_none());
     }
     #[test]
@@ -534,9 +582,9 @@ mod tests {
             p.advance(&stops, 1000., Motion::Fps120);
             agg_gui::clock::advance(Duration::from_millis(85));
             p.advance(&stops, 1000., Motion::Fps120);
-            assert!(p.position > 0. && p.position < 1.);
-            assert!((p.offset.get() - p.position * 930.).abs() <= 1.);
-            assert!((p.highlights[1].level - p.position).abs() < 1e-6);
+            assert!(p.position() > 0. && p.position() < 1.);
+            assert!((p.offset.get() - p.position() * 930.).abs() <= 1.);
+            assert!((p.highlights[1].level - p.position()).abs() < 1e-6);
         }
     }
 
@@ -555,13 +603,13 @@ mod tests {
                 p.advance(&stops, 1200., mode);
                 agg_gui::clock::advance(Duration::from_millis(34));
                 p.advance(&stops, 1200., mode);
-                let before = (p.position, p.offset.get());
+                let before = (p.position(), p.offset.get());
                 p.request(0);
                 p.advance(&stops, 1200., mode);
-                assert_eq!(before, (p.position, p.offset.get()));
+                assert_eq!(before, (p.position(), p.offset.get()));
                 agg_gui::clock::advance(Duration::from_millis(35));
                 p.advance(&stops, 1200., mode);
-                assert!(p.position > 0. && p.position < before.0);
+                assert!(p.position() > 0. && p.position() < before.0);
                 agg_gui::clock::advance(Duration::from_millis(115));
                 p.advance(&stops, 1200., mode);
                 assert!(
@@ -569,7 +617,7 @@ mod tests {
                     "still moving at {mode:?}, distance {top}"
                 );
                 assert_eq!(
-                    (p.position, p.offset.get(), p.highlights[0].level),
+                    (p.position(), p.offset.get(), p.highlights[0].level),
                     (0., 0., 1.)
                 );
             }
@@ -600,7 +648,7 @@ mod tests {
             assert!(p.offset.get() < 680. && p.offset.get() > 0.);
             agg_gui::clock::advance(Duration::from_millis(245));
             p.advance(&stops, 1200., mode);
-            assert_eq!((p.offset.get(), p.position), (0., 0.));
+            assert_eq!((p.offset.get(), p.position()), (0., 0.));
             assert!(p.slide.is_none());
         }
     }
@@ -624,9 +672,9 @@ mod tests {
                     p.request(1);
                 }
                 p.advance(&stops, limit, Motion::Fps60);
-                assert!((p.offset.get() - limit * p.position).abs() <= 0.5);
+                assert!((p.offset.get() - limit * p.position()).abs() <= 0.5);
             }
-            assert_eq!(p.position, 1.);
+            assert_eq!(p.position(), 1.);
             assert_eq!(p.highlights[1].level, 1.);
             assert!(p.slide.is_none());
         }
