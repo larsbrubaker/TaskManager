@@ -1,7 +1,11 @@
 //! Shared split-view layout and row transitions for snapshot inventories.
 use super::*;
 use crate::ui::instruments::transition::Transition;
-use agg_gui::{CellInfo, DrawCtx, SizedBox};
+use agg_gui::{clock, CellInfo, DrawCtx, SizedBox};
+
+fn still_revealing(fade: &Transition) -> bool {
+    fade.is_animating() && !fade.ended_by(clock::now())
+}
 
 /// One clock for changed row labels. The table remains fully interactive
 /// and switch positions, confirmation controls and column headers stay opaque.
@@ -13,16 +17,28 @@ pub(super) struct FilterReveal {
 }
 impl FilterReveal {
     pub fn start(&self, old: &[usize], new: &[usize], mode: crate::settings::Motion) {
-        self.clear();
-        if old == new || new.is_empty() || mode == crate::settings::Motion::Off {
+        if new.is_empty() || mode == crate::settings::Motion::Off {
+            self.clear();
             return;
         }
-        self.changed.borrow_mut().extend(
-            new.iter()
-                .enumerate()
-                .map(|(pos, id)| old.get(pos) != Some(id)),
-        );
-        if self.changed.borrow().contains(&true) {
+        // Refiltering during a reveal must neither dim the same slot again
+        // nor snap a still-brightening label to full opacity.
+        let continuing = self.motion.borrow().as_ref().is_some_and(still_revealing);
+        if !continuing {
+            self.clear();
+            if old == new {
+                return;
+            }
+        }
+        let mut changed = self.changed.borrow_mut();
+        changed.resize(new.len(), false);
+        for (pos, id) in new.iter().enumerate() {
+            changed[pos] |= old.get(pos) != Some(id);
+        }
+        if !changed.contains(&true) {
+            self.motion.take();
+            changed.clear();
+        } else if !continuing {
             self.opacity.set(0.5);
             self.motion
                 .replace(Some(Transition::navigation(0.5, 1., mode)));
@@ -164,24 +180,25 @@ pub(super) fn reveal(b: &Browser, key: String, body: View) -> View {
 
 fn reveal_clock(b: &Browser, key: String) -> Rc<RefCell<Transition>> {
     let mut last = b.selection.last.borrow_mut();
-    // A mark, copy confirmation or drawer tick can rebuild the details
-    // without changing the selection. Keep the original animation clock.
-    match last.as_ref() {
-        Some(shown) if shown.key == key => shown.fade.clone(),
-        _ => {
-            let from = if last.is_some() { 0.45 } else { 1. };
-            let fade = Rc::new(RefCell::new(Transition::navigation(
-                from,
-                1.,
-                b.state.settings().motion,
-            )));
-            *last = Some(Reveal {
-                key,
-                fade: fade.clone(),
-            });
-            fade
+    // Rebuilds retain the same clock. Rapid selections join it until its
+    // deadline, even if the previous selection missed its final paint.
+    if let Some(shown) = last.as_mut() {
+        if shown.key == key || still_revealing(&shown.fade.borrow()) {
+            shown.key = key;
+            return shown.fade.clone();
         }
     }
+    let from = if last.is_some() { 0.45 } else { 1. };
+    let fade = Rc::new(RefCell::new(Transition::navigation(
+        from,
+        1.,
+        b.state.settings().motion,
+    )));
+    *last = Some(Reveal {
+        key,
+        fade: fade.clone(),
+    });
+    fade
 }
 pub(super) fn highlight(
     b: &Browser,
@@ -442,4 +459,37 @@ pub(super) fn build(b: Rc<Browser>, f: &Fonts, toolbar: View, stats: View) -> Vi
             ))
             .add_flex(Box::new(split), 1.),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::Motion;
+    use std::time::Duration;
+
+    #[test]
+    fn filter_reveal_tracks_only_visible_slots_until_the_original_deadline() {
+        let _clock = clock::scoped_virtual(None);
+        let reveal = FilterReveal::default();
+        let frame = motion::Frame::default();
+        let mode = Motion::Fps60;
+        let alpha = |row| reveal.ink(row, Color::rgb(1., 1., 1.)).a;
+        reveal.start(&[1, 2, 3], &[1, 3, 4], mode);
+        clock::advance(Duration::from_millis(80));
+        reveal.poll(mode, &frame);
+        let mid = alpha(1);
+        assert!(mid > 0.5 && mid < 1.);
+        assert_eq!(alpha(0), 1.);
+        reveal.start(&[1, 3, 4], &[2, 3], mode);
+        assert_eq!([alpha(0), alpha(1), alpha(2)], [mid, mid, 1.]);
+        reveal.start(&[2, 3], &[2, 3], mode);
+        assert_eq!(alpha(0), mid);
+        // A new input after an idle window starts a fresh reveal even
+        // without a paint at the end of the prior transition.
+        clock::advance(Duration::from_millis(130));
+        reveal.start(&[2, 3], &[2, 4], mode);
+        assert_eq!([alpha(0), alpha(1)], [1., 0.5]);
+        reveal.poll(Motion::Off, &frame);
+        assert_eq!(alpha(1), 1.);
+    }
 }

@@ -58,7 +58,13 @@ fn selection_titles_ease_without_restarting_or_dimming_actions() {
             mid == crop(&mut h, id, 0),
             "repeat click restarted the fade"
         );
-        let end = crop(&mut h, id, 150);
+        select(&mut h, 0);
+        select(&mut h, 1);
+        assert!(
+            mid == crop(&mut h, id, 0),
+            "rapid selection flashed on {page:?}"
+        );
+        let end = crop(&mut h, id, 140);
         assert!(mid != end);
         assert!(end == crop(&mut h, id, 120));
         assert!(action == crop(&mut h, button, 0));

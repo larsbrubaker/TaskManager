@@ -1,5 +1,6 @@
 //! Windows settings handoff with a captured request and a simulated host response.
 use super::*;
+use std::time::Duration;
 
 #[derive(Default)]
 struct WindowsInventory(
@@ -68,7 +69,6 @@ impl PlatformServices for WindowsInventory {
 
 #[test]
 fn windows_settings_handoff_handles_failure_retry_and_replay() {
-    use std::time::Duration;
     let _clock = clock::scoped_virtual(None);
     ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
     let state = AppState::new();
@@ -356,7 +356,6 @@ fn windows_logon_switch_requires_confirmation_and_preserves_source_filters() {
 
 #[test]
 fn packaged_startup_filter_is_read_only_and_keeps_distinct_tasks_on_refresh() {
-    use std::time::Duration;
     use taskmanager_core::platform::inventory::StartupSource;
     let _time = clock::scoped_virtual(None);
     ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
@@ -419,11 +418,11 @@ fn packaged_startup_filter_is_read_only_and_keeps_distinct_tasks_on_refresh() {
     };
     let first = row_name(&mut h, 0);
     let middle = row_name(&mut h, 60);
-    let end = row_name(&mut h, 170);
-    assert!(
-        first != middle && middle != end,
-        "filtered row appeared instantly"
-    );
+    h.click("inventory-filter-0");
+    h.click("inventory-filter-5");
+    assert!(middle == row_name(&mut h, 0), "rapid filter change flashed");
+    let end = row_name(&mut h, 150);
+    assert!(first != middle && middle != end, "row did not fade");
     assert_eq!(end, row_name(&mut h, 100));
     let r = h.rect("inventory-search");
     let (x, y) = (r.x + 35., h.size.height - r.y + 158.);
@@ -590,7 +589,6 @@ fn incomplete_startup_counts_distinguish_missing_partial_and_zero() {
 #[test]
 fn recovery_frames_fade_in_exact_shares_and_cancel_when_the_total_is_lost() {
     use agg_gui::widget::find_widget_by_id;
-    use std::time::Duration;
     use taskmanager_core::{platform::inventory::StartupSource, settings::Motion};
     let _time = clock::scoped_virtual(None);
     for mode in [Motion::Fps30, Motion::Fps60, Motion::Fps120, Motion::Off] {
