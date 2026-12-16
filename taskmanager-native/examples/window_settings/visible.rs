@@ -2,8 +2,38 @@
 //! preferences, system-wide input or global shortcut registration.
 use super::*;
 use agg_gui_shell::{RedrawPolicy, ShellConfig, ShellControl, ShellError, ShellHost};
-use std::{cell::Cell, rc::Rc, time::Instant};
-use taskmanager_core::{settings::MeterIcon, ui::instruments::indicator::Readings};
+use std::{cell::Cell, rc::Rc, sync::mpsc, time::Instant};
+use taskmanager_core::{
+    platform::demo::{demo_platform, DEFAULT_DEMO_SEED},
+    settings::MeterIcon,
+    ui::instruments::indicator::Readings,
+    SampleProducer, Snapshot,
+};
+
+/// Follow the native sampler's bounded delivery and UI wakeup path. The
+/// provider is seeded and never queries personal process or device data.
+fn sample_on_worker(state: &AppState) -> std::io::Result<mpsc::Receiver<Arc<Snapshot>>> {
+    let (provider, services) = demo_platform(DEFAULT_DEMO_SEED);
+    let mut producer = SampleProducer::new(Box::new(provider));
+    producer.set_interval(state.settings().interval.duration());
+    state.set_services(Arc::new(services));
+    state.start_native(producer.machine_info());
+    state.ingest(producer.force_sample(Instant::now()));
+    let queue = ui_thread::current_queue();
+    let (send, receive) = mpsc::sync_channel(2);
+    std::thread::Builder::new()
+        .name("settings-demo-sampler".into())
+        .spawn(move || loop {
+            std::thread::sleep(producer.due_in(Instant::now()));
+            if let Some(sample) = producer.tick(Instant::now()) {
+                if send.send(sample).is_err() {
+                    break;
+                }
+                queue.signal_async_state_change();
+            }
+        })?;
+    Ok(receive)
+}
 
 pub(super) fn run() -> Result<(), Box<dyn std::error::Error>> {
     let done = Rc::new(Cell::new(false));
@@ -21,7 +51,7 @@ pub(super) fn run() -> Result<(), Box<dyn std::error::Error>> {
             .with_shared_text_cache();
         let state = AppState::new();
         state.enable_desktop(None);
-        state.start_interactive_demo();
+        let samples = sample_on_worker(&state).map_err(ShellError::app)?;
         state.set_page(Page::Performance);
         let mut theme = theme::WindowTheme::new(window.clone(), &state);
         theme.sync(&state);
@@ -39,6 +69,8 @@ pub(super) fn run() -> Result<(), Box<dyn std::error::Error>> {
             Live {
                 window,
                 state,
+                samples,
+                painted: false,
                 theme,
                 desktop,
                 original,
@@ -66,7 +98,7 @@ enum Stage {
     Hide,
     Close,
     Pending,
-    Hidden(Readings),
+    Hidden(Readings, Instant),
     Restored,
     Disable,
     Return,
@@ -77,6 +109,8 @@ enum Stage {
 struct Live {
     window: Arc<Window>,
     state: AppState,
+    samples: mpsc::Receiver<Arc<Snapshot>>,
+    painted: bool,
     theme: theme::WindowTheme,
     desktop: desktop::Desktop,
     #[cfg(target_os = "macos")]
@@ -143,6 +177,7 @@ impl Live {
     fn advance(&mut self, stage: Stage) {
         eprintln!("Visible Settings: {stage:?}");
         self.stage = stage;
+        self.painted = false;
         let delay = Duration::from_millis(500);
         self.ready = Instant::now() + delay;
         agg_gui::animation::request_layout();
@@ -151,11 +186,18 @@ impl Live {
 }
 
 impl ShellHost for Live {
+    // RedrawRequested can paint outside the idle pass, especially on
+    // Windows. Observe both paint paths before driving the next control.
+    fn on_frame(&mut self, _: &mut App, _: &agg_gui_shell::Frame) {
+        self.painted = Instant::now() >= self.ready;
+    }
+
     fn on_close_requested(&mut self, _: &mut App) -> bool {
         assert!(matches!(self.stage, Stage::Pending));
         assert!(!self.desktop.close(&self.state));
         assert_eq!(self.window.is_visible(), Some(false));
-        self.stage = Stage::Hidden(self.state.desktop_readings());
+        eprintln!("Visible Settings received native close and hid the window");
+        self.stage = Stage::Hidden(self.state.desktop_readings(), Instant::now());
         false
     }
 
@@ -172,12 +214,16 @@ impl ShellHost for Live {
             "stalled at {:?}",
             self.stage
         );
-        self.state.tick_demo();
+        let mut latest = None;
+        for sample in self.samples.try_iter() {
+            latest = Some(sample.taken_at);
+            self.state.ingest(sample);
+        }
         self.theme.sync(&self.state);
         assert!(!self.desktop.sync(&self.state), "unexpected Quit");
         // A hidden window need not paint. Wait for the next real demo sample.
-        if let Hidden(before) = self.stage {
-            if self.state.desktop_readings() == before {
+        if let Hidden(before, hidden_at) = self.stage {
+            if latest.is_none_or(|at| at <= hidden_at) || self.state.desktop_readings() == before {
                 return;
             }
             assert_eq!(self.window.is_visible(), Some(false));
@@ -188,7 +234,7 @@ impl ShellHost for Live {
             self.advance(Restored);
             return;
         }
-        if Instant::now() < self.ready || !control.painted() {
+        if !self.painted {
             return;
         }
         let next = match self.stage {
@@ -235,6 +281,7 @@ impl ShellHost for Live {
                 assert!(self.state.settings().hide_on_close);
                 self.verify_icon();
                 check_hint(app, "hides");
+                eprintln!("Visible Settings sending native close");
                 self.stage = Pending;
                 self.close_window();
                 return;
@@ -266,7 +313,7 @@ impl ShellHost for Live {
                 eprintln!("Visible Settings requested shell exit");
                 return;
             }
-            Pending | Hidden(_) | Exiting => return,
+            Pending | Hidden(..) | Exiting => return,
         };
         self.advance(next);
     }

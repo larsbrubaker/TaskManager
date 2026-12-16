@@ -674,7 +674,7 @@ and back to the original artwork.
 On macOS or Windows, append `-- --visible` to the example command to run
 a short demo in a real window. It opens Settings with the keyboard shortcut,
 sets live meters and toggles Always on Top. It closes through the OS, checks
-for a fresh meter reading while hidden, then turns off the tray or menu bar
+for a new sample taken on a worker after the window hid, then turns off the tray or menu bar
 item and checks that the window returns. It restores the original app icon
 and uses Quit in Settings. Input goes directly to the demo, which leaves
 saved preferences alone. Windows CI adds `--warp` for software rendering.
