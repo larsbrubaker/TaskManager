@@ -49,6 +49,7 @@ pub(super) fn run() -> Result<(), Box<dyn std::error::Error>> {
             },
         ))
     })?;
+    eprintln!("Visible Settings shell returned");
     assert!(done.get(), "shell exited before Settings Quit");
     Ok(())
 }
@@ -158,6 +159,12 @@ impl ShellHost for Live {
         false
     }
 
+    fn on_exit(&mut self, _: &mut App) {
+        assert!(matches!(self.stage, Stage::Exiting));
+        self.completed.set(true);
+        eprintln!("Visible Settings reached shell shutdown");
+    }
+
     fn on_idle(&mut self, app: &mut App, control: &mut ShellControl<'_>) {
         use Stage::*;
         assert!(
@@ -167,12 +174,7 @@ impl ShellHost for Live {
         );
         self.state.tick_demo();
         self.theme.sync(&self.state);
-        if self.desktop.sync(&self.state) {
-            assert!(matches!(self.stage, Exiting));
-            self.completed.set(true);
-            control.request_exit();
-            return;
-        }
+        assert!(!self.desktop.sync(&self.state), "unexpected Quit");
         // A hidden window need not paint. Wait for the next real demo sample.
         if let Hidden(before) = self.stage {
             if self.state.desktop_readings() == before {
@@ -256,7 +258,13 @@ impl ShellHost for Live {
             }
             Quit => {
                 press(app, "pref-quit");
-                Exiting
+                // Consume Quit in this idle pass. A real input event has
+                // already run before the host synchronizes the desktop.
+                assert!(self.desktop.sync(&self.state), "Quit was not delivered");
+                self.stage = Exiting;
+                control.request_exit();
+                eprintln!("Visible Settings requested shell exit");
+                return;
             }
             Pending | Hidden(_) | Exiting => return,
         };
