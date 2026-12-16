@@ -47,7 +47,19 @@ impl Directory {
     }
 }
 
-pub(super) fn merge(report: &mut Report, files: Vec<Row>, account: Option<&str>) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Owner {
+    Current,
+    Other,
+    Unknown,
+}
+
+pub(super) fn merge(
+    report: &mut Report,
+    files: Vec<Row>,
+    account: Option<&str>,
+    command_owners: &[Owner],
+) -> bool {
     let sources = report.startup_sources.get_or_insert_with(Vec::new);
     let (common, personal): (Vec<_>, Vec<_>) = files.into_iter().partition(shared);
     let mut complete = true;
@@ -63,6 +75,12 @@ pub(super) fn merge(report: &mut Report, files: Vec<Row>, account: Option<&str>)
         let mut owners = vec![None; files.len()];
         for (i, (row, source)) in report.rows.iter().zip(sources.iter()).enumerate() {
             if *source != StartupSource::Folder || shared(row) != shared_scope {
+                continue;
+            }
+            // Only the current account's personal folder was scanned.
+            // Keep other users' commands, but never count them as our files.
+            let owner = command_owners[i];
+            if !shared_scope && owner == Owner::Other {
                 continue;
             }
             // An unrelated display title might represent any file in this
@@ -82,7 +100,7 @@ pub(super) fn merge(report: &mut Report, files: Vec<Row>, account: Option<&str>)
                 owners[index] = (!covered[index]
                     && indices.len() == 1
                     && by_name
-                    && (shared_scope || personal))
+                    && (shared_scope || owner == Owner::Current || personal))
                     .then_some(i);
                 covered[index] = true;
             }

@@ -1,9 +1,18 @@
 # A failed CIM enumeration can still have streamed valid registrations.
+$sid = $null
+try { $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value } catch {}
 $seenValues = @{}
 $desktopPartial = $false
 try {
     Get-CimInstance Win32_StartupCommand | ForEach-Object {
-        WriteRow $_.Name $_.User $_.Command $_.Location
+        # Only compare user accounts. A group or missing SID cannot
+        # disambiguate a personal file. Never send the SID to the UI.
+        $row = WriteRow $_.Name $_.User $_.Command $_.Location
+        if ($sid -and $_.Location -in 'Startup','User Startup' -and
+            $_.UserSID -match '^S-1-(5-21|12-1)(-\d+){4}$') {
+            $scope = if ($_.UserSID -eq $sid) { 'current' } else { 'other' }
+            $row + [char]9 + $scope
+        } else { $row }
         if ($_.Location -match '\\Run(Once)?$') {
             $location = $_.Location -replace '^HKEY_CURRENT_USER\\','HKCU\' -replace '^HKEY_LOCAL_MACHINE\\','HKLM\' -replace '^HKEY_USERS\\','HKU\'
             $seenValues[$location + [char]0 + $_.Name] = $true
@@ -17,8 +26,6 @@ try {
 # A successful CIM query can omit individual registrations. Keep CIM's
 # display command when the same key and value name were already reported.
 $registryPartial = $false
-$sid = $null
-try { $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value } catch {}
 foreach ($kind in 'Run','RunOnce','Policies\Explorer\Run') {
     $run = "Microsoft\Windows\CurrentVersion\$kind"
     foreach ($root in 'HKCU\Software','HKLM\Software','HKLM\Software\WOW6432Node') {

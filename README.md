@@ -287,8 +287,8 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   establish whether a program is enabled. Task Manager checks the personal
   and shared Startup folders for shortcuts, executables, batch files, web
   links, ClickOnce files and Windows scripts missing from the Windows report.
-  If a name could refer to several files, the list keeps the Windows entry
-  and marks the folder count with a **+** to avoid counting it twice.
+  Task Manager checks account IDs when available so another user’s command cannot hide your file.
+  An ambiguous match keeps the Windows entry and marks the folder count with a **+**.
   The scan includes hidden files with recognized extensions. Search for
   **Executable** to find EXE and COM files, or **Windows script** for
   VBScript (VBS and VBE), JScript (JS and JSE) and WSF files. WSH settings

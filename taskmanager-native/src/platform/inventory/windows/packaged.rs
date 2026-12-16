@@ -18,6 +18,7 @@ pub(super) fn parse(text: &str) -> Result<Report, String> {
     let mut lines = text.trim_start_matches('\u{feff}').lines();
     let mut desktop = String::new();
     let mut files = Vec::new();
+    let mut owners = Vec::new();
     let mut listing_files = false;
     let mut account = None;
     let mut desktop_partial = false;
@@ -42,7 +43,22 @@ pub(super) fn parse(text: &str) -> Result<Report, String> {
                     folder_partial = true;
                 }
             }
+            Some(line) if line.trim().is_empty() => continue,
             Some(line) => {
+                // Only the optional fifth column conveys ownership. User
+                // names, commands and paths can contain the same words.
+                let (line, owner) = match line.rsplit_once('\t') {
+                    Some((row, scope)) if row.matches('\t').count() == 3 => {
+                        let owner = match scope {
+                            "current" => folders::Owner::Current,
+                            "other" => folders::Owner::Other,
+                            _ => return Err("Unrecognized Windows startup listing".into()),
+                        };
+                        (row, owner)
+                    }
+                    _ => (line, folders::Owner::Unknown),
+                };
+                owners.push(owner);
                 desktop.push_str(line);
                 desktop.push('\n');
             }
@@ -51,7 +67,7 @@ pub(super) fn parse(text: &str) -> Result<Report, String> {
     }
     let mut report = windows_startup(&desktop)?;
     let scanned = !folder_partial && !desktop_partial;
-    folder_partial |= !folders::merge(&mut report, files, account);
+    folder_partial |= !folders::merge(&mut report, files, account, &owners);
     // An interrupted listing may omit another file with the same stem or
     // another command referring to this file. Keep the rows without a link.
     if !scanned {
@@ -147,3 +163,6 @@ pub(super) fn parse(text: &str) -> Result<Report, String> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod owners;
