@@ -258,7 +258,8 @@ fn unreadable_disk_io_is_unavailable() {
     sleep(GAP);
     let snapshot = sample(&mut provider);
     let init = row(&snapshot, 1).expect("pid 1 is listed");
-    assert!(!os::disk_io_readable(1));
+    assert!(std::fs::read("/proc/1/io").is_err());
+    assert!(init.io_syscalls.is_none());
     assert!(init.disk_total_read.is_unavailable() && init.disk_read_bps.is_unavailable());
     let me = row(&snapshot, std::process::id()).expect("we are listed");
     assert!(me.disk_total_read.is_value());
@@ -754,7 +755,7 @@ mod linux_desktop;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod load;
 mod process_faults;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod process_io;
 #[cfg(any(target_os = "macos", windows))]
 mod services;

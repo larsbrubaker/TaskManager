@@ -219,8 +219,12 @@ pub(super) fn append(
     }
     let subset = p.fault_detail.filter(|_| b.motion.subset.shown.get());
     let has_messages = p.messages_sent.is_value() || p.messages_received.is_value();
-    let io_details = b.motion.io_details.shown.get();
-    let operations = p.io_operations.filter(|_| io_details);
+    // Some kernels report system calls without storage byte accounting.
+    // Show the available pair directly when there is nothing to switch to.
+    let has_bytes = p.disk_total_read.is_value() || p.disk_total_written.is_value();
+    let io_details = !has_bytes || b.motion.io_details.shown.get();
+    let counts = p.io_syscalls.or(p.io_operations);
+    let operations = counts.filter(|_| io_details);
     let count = |n| display(n, |v: u32| format_count(v.into()));
     // Keep both memory cells in the first column. Only offer a second
     // pair when it contains a reading, including a measured zero.
@@ -278,7 +282,11 @@ pub(super) fn append(
         ),
         if let Some(ops) = operations {
             (
-                "Read operations since launch",
+                if p.io_syscalls.is_some() {
+                    "Read system calls since launch"
+                } else {
+                    "Read operations since launch"
+                },
                 "read-ops",
                 format_count(ops[0]),
             )
@@ -297,7 +305,11 @@ pub(super) fn append(
         },
         if let Some(ops) = operations {
             (
-                "Write operations since launch",
+                if p.io_syscalls.is_some() {
+                    "Write system calls since launch"
+                } else {
+                    "Write operations since launch"
+                },
                 "write-ops",
                 format_count(ops[1]),
             )
@@ -489,7 +501,8 @@ pub(super) fn append(
             };
             let memory = anon && mapped && matches!(*id, "anon" | "file" | "shmem" | "swap");
             let events = switches && page_ins && matches!(*id, "switch-rate" | "page-in-rate");
-            let io_pair = (has_messages || p.io_operations.is_some())
+            let io_pair = has_bytes
+                && (has_messages || counts.is_some())
                 && matches!(
                     *id,
                     "read"
@@ -624,11 +637,18 @@ pub(super) fn append(
                     } else {
                         "property-write-toggle"
                     };
-                    let hint = match (p.io_operations.is_some(), io_details) {
-                        (true, false) => "Show read and write operations",
-                        (true, true) => "Show bytes read and written",
-                        (false, false) => "Show task messages sent and received",
-                        (false, true) => "Show disk read and write totals",
+                    let hint = if io_details {
+                        if p.io_operations.is_some() {
+                            "Show bytes read and written"
+                        } else {
+                            "Show disk read and write totals"
+                        }
+                    } else if p.io_syscalls.is_some() {
+                        "Show read and write system calls"
+                    } else if p.io_operations.is_some() {
+                        "Show read and write operations"
+                    } else {
+                        "Show task messages sent and received"
                     };
                     toggle_cell(b, f, name, hint, cell, |b| &b.motion.io_details)
                 }

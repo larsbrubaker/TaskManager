@@ -652,3 +652,62 @@ fn windows_io_operations_survive_replay_and_fade_as_a_pair() {
     assert_eq!(h.tooltip("property-read").as_deref(), Some("1 234 B"));
     assert_eq!(h.tooltip("property-written").as_deref(), Some("0 B"));
 }
+
+#[test]
+fn linux_io_calls_keep_their_meaning_with_or_without_storage_accounting() {
+    use taskmanager_core::language::Language;
+    let _time = clock::scoped_virtual(None);
+    for storage in [true, false] {
+        ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+        let key = ProcessKey::new(17, 444);
+        let state = AppState::new();
+        state.start_native(Default::default());
+        state.edit_settings(|s| {
+            s.motion = Motion::Off;
+            s.language = Language::Spanish;
+        });
+        let mut row = ProcessRow::new(key, "Editor");
+        if storage {
+            row.disk_total_read = Value(0);
+            row.disk_total_written = Value(4096);
+        }
+        let mut json = serde_json::to_value(row).unwrap();
+        assert!(json.get("io_syscalls").is_none());
+        json["io_syscalls"] = serde_json::json!([0, 4294967298u64]);
+        json["cpu_split"] =
+            serde_json::json!({"user":Duration::from_secs(5),"kernel":Duration::from_secs(1)});
+        let row: ProcessRow = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(&row).unwrap()["io_syscalls"],
+            json["io_syscalls"]
+        );
+        let mut s = Snapshot::new(clock::now());
+        s.generation = 1;
+        s.processes = Value(ProcessTable::new(vec![row]));
+        state.ingest(s.into());
+        state.show_process(key);
+        let mut h = Harness::with_state(state);
+        h.size = Size::new(800., 600.);
+        h.frame();
+        h.click("process-properties");
+        assert_eq!(h.visible("property-read-toggle"), storage);
+        if storage {
+            assert_eq!(
+                h.tooltip("property-read-toggle").as_deref(),
+                Some("Ver llamadas de lectura y escritura")
+            );
+            h.click("property-read-toggle");
+        }
+        assert_eq!(
+            h.tooltip("property-read-ops-caption").as_deref(),
+            Some("Llamadas de lectura desde el inicio")
+        );
+        assert_eq!(h.label_text("property-read-ops"), "0");
+        assert_eq!(h.label_text("property-write-ops"), "4 294 967 298");
+        assert_eq!(h.property("property-write-ops", "ellipsis_active"), "false");
+        if storage {
+            h.click("property-write-toggle");
+            assert_eq!(h.tooltip("property-written").as_deref(), Some("4 096 B"));
+        }
+    }
+}

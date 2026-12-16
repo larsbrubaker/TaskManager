@@ -1,6 +1,6 @@
 //! The process table: sysinfo's process list, keyed by the OS's fine-grained start stamp.
 //!
-//! Each tick refreshes sysinfo's processes (CPU time, memory, disk I/O, executable, owner),
+//! Each tick refreshes sysinfo's processes (CPU time, memory, executable, owner),
 //! then for every process reads its start stamp through the OS module
 //! (`os::read_identity`) to build its [`ProcessKey`] (PLAN §4.4). If the stamp cannot be
 //! read (permission: Windows protected processes) the key falls back to sysinfo's
@@ -183,9 +183,6 @@ impl ProcessSampler {
             .with_user(UpdateKind::OnlyIfNotSet)
             // Threads come from the OS module; sysinfo's per-task walk (Linux) is costly.
             .without_tasks();
-        // macOS and Windows read I/O counters with the process details.
-        #[cfg(target_os = "linux")]
-        let refresh = refresh.with_disk_usage();
         sys.refresh_processes_specifics(ProcessesToUpdate::All, true, refresh);
         if sys.processes().is_empty() {
             return Err("process listing failed".into());
@@ -276,10 +273,9 @@ impl ProcessSampler {
         })
     }
 
-    /// CPU share and time, memory, disk rates and totals. On platforms where sysinfo's
-    /// all-zero usage means "not allowed to read", those stay `Unavailable`; disk figures
-    /// also stay `Unavailable` when the OS module says the I/O counters are unreadable
-    /// (Linux `/proc/<pid>/io` of another user's process).
+    /// Linux reads byte totals alongside the process start stamp. Other
+    /// platforms query the identified task handle here. A missing counter
+    /// leaves a gap in that direction's rate history.
     fn fill_usage(
         &mut self,
         row: &mut ProcessRow,
@@ -298,21 +294,16 @@ impl ProcessSampler {
         row.cpu_time = Reading::Value(Duration::from_millis(cpu_ms));
         row.memory = Reading::Value(memory);
         #[cfg(any(target_os = "macos", windows))]
-        let Some((read, written)) = os::sample_task(row) else {
-            return;
-        };
-        #[cfg(target_os = "linux")]
-        let (read, written) = {
-            if !os::disk_io_readable(row.key.pid.0) {
-                return;
-            }
-            let disk = process.disk_usage();
-            (disk.total_read_bytes, disk.total_written_bytes)
-        };
-        row.disk_read_bps = self.disk_read.rate(key, read, elapsed);
-        row.disk_write_bps = self.disk_written.rate(key, written, elapsed);
-        row.disk_total_read = Reading::Value(read);
-        row.disk_total_written = Reading::Value(written);
+        if let Some((read, written)) = os::sample_task(row) {
+            row.disk_total_read = Reading::Value(read);
+            row.disk_total_written = Reading::Value(written);
+        }
+        if let Reading::Value(read) = row.disk_total_read {
+            row.disk_read_bps = self.disk_read.rate(key, read, elapsed);
+        }
+        if let Reading::Value(written) = row.disk_total_written {
+            row.disk_write_bps = self.disk_written.rate(key, written, elapsed);
+        }
     }
 }
 

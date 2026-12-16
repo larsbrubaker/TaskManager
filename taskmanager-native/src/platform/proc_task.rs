@@ -1,5 +1,5 @@
-//! Linux process counters. Pin a single proc directory while reading both
-//! files, so a recycled PID cannot supply a new process's peak memory.
+//! Linux process counters. Pin a single proc directory while reading stat,
+//! status and io so a recycled PID cannot supply another task’s counters.
 use super::os_api::{Identity, StampError};
 use std::{
     ffi::CStr,
@@ -8,7 +8,9 @@ use std::{
     os::fd::{AsRawFd, FromRawFd},
 };
 use taskmanager_core::{
-    platform::parse::proc_stat::{parse_proc_pid_stat, status_memory, StatusMemory},
+    platform::parse::proc_stat::{
+        parse_proc_pid_stat, process_io, status_memory, ProcessIo, StatusMemory,
+    },
     process::ProcessRow,
 };
 
@@ -19,6 +21,7 @@ pub(super) struct Counters {
     faults: Option<u64>,
     major: Option<u64>,
     memory: StatusMemory,
+    io: ProcessIo,
 }
 
 impl Counters {
@@ -37,6 +40,9 @@ impl Counters {
         row.fault_detail = self.major.map(|n| FaultDetail::new(FaultKind::Major, n));
         row.peak_memory = self.memory.peak.into();
         row.memory_detail = self.memory.detail;
+        row.disk_total_read = self.io.read_bytes.into();
+        row.disk_total_written = self.io.write_bytes.into();
+        row.io_syscalls = self.io.syscalls;
     }
 }
 
@@ -85,6 +91,10 @@ pub(super) fn sample(
         out.priority = stat.priority;
         out.faults = stat.page_faults;
         out.major = stat.major_faults;
+        out.io = read(dir, c"io")
+            .ok()
+            .and_then(|data| std::str::from_utf8(&data).ok().map(process_io))
+            .unwrap_or_default();
         out.memory = read(dir, c"status")
             .ok()
             .map(|data| status_memory(&String::from_utf8_lossy(&data)))
@@ -118,6 +128,7 @@ mod tests {
         let id = sample(&dir, 17, Some(&mut counters)).unwrap();
         assert_eq!(id.stamp, 444);
         assert_eq!(id.threads, Some(8));
+        assert_eq!(counters.io, ProcessIo::default());
         assert_eq!(counters.memory.peak, None);
         assert_eq!(counters.memory.detail, None);
         assert!(sample(&dir, 18, None).is_err());
@@ -126,12 +137,25 @@ mod tests {
             "VmHWM: 64 kB\nRssAnon: 12 kB\nVmSwap: 8 kB",
         )
         .unwrap();
+        fs::write(
+            path.join("io"),
+            "syscr: 42\nsyscw: 0\nread_bytes: 4096\nwrite_bytes: 1024\n",
+        )
+        .unwrap();
         fs::rename(&path, root.path().join("old")).unwrap();
         fs::create_dir(&path).unwrap();
+        fs::write(
+            path.join("io"),
+            "syscr: 9\nsyscw: 9\nread_bytes: 99\nwrite_bytes: 99\n",
+        )
+        .unwrap();
         fs::write(path.join("status"), "VmHWM: 999 kB").unwrap();
         sample(&dir, 17, Some(&mut counters)).unwrap();
         let mut row = ProcessRow::new(ProcessKey::new(17, 444), "test");
         counters.apply(&mut row);
+        assert_eq!(row.io_syscalls, Some([42, 0]));
+        assert_eq!(row.disk_total_read, Reading::Value(4096));
+        assert_eq!(row.disk_total_written, Reading::Value(1024));
         let times = row.cpu_split.unwrap();
         assert!(times.user > std::time::Duration::ZERO);
         assert!(times.kernel >= times.user * 2);

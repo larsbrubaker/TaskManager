@@ -124,9 +124,53 @@ fn kib_bytes(field: &str) -> Option<u64> {
     kib.checked_mul(1024)
 }
 
+/// Storage accounting and read/write syscall counts can be enabled separately.
+#[derive(Default, Debug, PartialEq)]
+pub struct ProcessIo {
+    pub read_bytes: Option<u64>,
+    pub write_bytes: Option<u64>,
+    pub syscalls: Option<[u64; 2]>,
+}
+
+/// Parse /proc/<pid>/io by key. rchar and wchar include cached I/O and
+/// must never stand in for bytes transferred to the storage layer.
+pub fn process_io(text: &str) -> ProcessIo {
+    let mut io = ProcessIo::default();
+    let (mut reads, mut writes) = (None, None);
+    for line in text.lines() {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        let field = match name {
+            "read_bytes" => &mut io.read_bytes,
+            "write_bytes" => &mut io.write_bytes,
+            "syscr" => &mut reads,
+            "syscw" => &mut writes,
+            _ => continue,
+        };
+        *field = value.trim().parse().ok();
+    }
+    io.syscalls = reads.zip(writes).map(|(r, w)| [r, w]);
+    io
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn io_counts_are_independent_of_storage_bytes() {
+        let io = process_io("rchar: 20\nsyscw: 4294967298\nsyscr: 0\nwchar: 9");
+        assert_eq!(io.syscalls, Some([0, 4294967298]));
+        assert_eq!((io.read_bytes, io.write_bytes), (None, None));
+        let io = process_io(
+            "write_bytes: 0\nsyscr: 9\nsyscw: -1\nread_bytes: 4096\ncancelled_write_bytes: 10",
+        );
+        assert_eq!(io.syscalls, None);
+        assert_eq!((io.read_bytes, io.write_bytes), (Some(4096), Some(0)));
+        let io = process_io("write_bytes: 8192\nread_bytes: invalid");
+        assert_eq!((io.read_bytes, io.write_bytes), (None, Some(8192)));
+    }
 
     /// A real line (systemd on a desktop), fields 1–52.
     const SYSTEMD: &str = "1 (systemd) S 0 1 1 0 -1 4194560 85938 9273546 104 4185 \

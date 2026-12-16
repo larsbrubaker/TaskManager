@@ -14,8 +14,7 @@
 //! - `end_verified(key, force)` — re-read the stamp, refuse on mismatch, then end the
 //!   process;
 //! - `sample_task(row)` (macOS, Windows) — identity-checked task details and I/O totals;
-//! - `disk_io_readable(pid)` (Linux) — whether sysinfo's disk counters for a process are a
-//!   measurement rather than a zero it reports for an unreadable counter;
+//! - `read_task(pid, counters)` (Linux) — stat, status and I/O from one proc directory;
 //! - `process_cpu_time()` — our own CPU time so far (for `TASKMANAGER_STATS`);
 //! - `is_system_mount(path)` — whether a volume is the one the OS boots from;
 //! - `sysinfo_uid(u32) -> Option<sysinfo::Uid>` — a raw uid from an identity read as
