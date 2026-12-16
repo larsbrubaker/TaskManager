@@ -23,6 +23,17 @@ public static class InstallerPrompt {
     [DllImport("msi.dll", CharSet=CharSet.Unicode)]
     public static extern int MsiQueryProductState(string product);
 
+    [DllImport("msi.dll", CharSet=CharSet.Unicode)]
+    private static extern int MsiEnumProductsEx(string product, string sid, uint contexts, uint index,
+        IntPtr code, out uint context, IntPtr userSid, IntPtr length);
+
+    public static uint Context(string product) {
+        uint context;
+        int result = MsiEnumProductsEx(product, null, 7, 0, IntPtr.Zero, out context, IntPtr.Zero, IntPtr.Zero);
+        if (result != 0) throw new InvalidOperationException("Could not enumerate fixture: " + result);
+        return context;
+    }
+
     private delegate bool Visit(IntPtr hwnd, IntPtr context);
     [DllImport("user32.dll")] private static extern bool EnumWindows(Visit visit, IntPtr context);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
@@ -121,7 +132,9 @@ try {
     if ($LASTEXITCODE) { throw 'Fixture compilation failed' }
     & (Join-Path $wix 'light.exe') -nologo -out $package $obj
     if ($LASTEXITCODE) { throw 'Fixture linking failed' }
-    $setup = Start-Process $msi -Wait -PassThru -ArgumentList "/i `"$package`" /qn /norestart"
+    # Request the intended context explicitly even under the runner's admin account.
+    $properties = if ($Scope -eq 'User') { 'ALLUSERS=2 MSIINSTALLPERUSER=1' } else { 'ALLUSERS=1' }
+    $setup = Start-Process $msi -Wait -PassThru -ArgumentList "/i `"$package`" /qn /norestart $properties"
     if ($setup.ExitCode) { throw "Fixture installation failed: $($setup.ExitCode)" }
     $installed = $true
     function Assert-Fixture {
@@ -132,6 +145,21 @@ try {
     }
     Assert-Fixture
     $registration = "${hive}:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$code"
+    $context = [InstallerPrompt]::Context($code)
+    $uninstall = "Software\Microsoft\Windows\CurrentVersion\Uninstall\$code"
+    $packed = -join ([guid]::Parse($code).ToByteArray() | ForEach-Object { $_.ToString('X2')[1,0] -join '' })
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $personal = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData\$sid\Products\$packed\InstallProperties"
+    Write-Host "Fixture context $context, HKLM $(Test-Path -LiteralPath HKLM:\$uninstall), HKCU $(Test-Path -LiteralPath HKCU:\$uninstall), personal InstallProperties $(Test-Path -LiteralPath $personal)"
+    foreach ($location in @("HKLM:\$uninstall", "HKCU:\$uninstall", $personal)) {
+        if (Test-Path -LiteralPath $location) {
+            $record = Get-ItemProperty -LiteralPath $location
+            Write-Host "Fixture metadata matches name $($record.DisplayName -eq $name), publisher $($record.Publisher -eq 'TaskManager CI'), version $($record.DisplayVersion -eq '1.0.0'), installer $($record.WindowsInstaller -eq 1), restricted $([bool]($record.NoRemove -or $record.SystemComponent -or $record.ParentKeyName))"
+        }
+    }
+    if (($Scope -eq 'User' -and $context -notin 1,2) -or ($Scope -eq 'Shared' -and $context -ne 4)) {
+        throw "Installer created the wrong context for $Scope"
+    }
     # Some personal installations are visible only via InstallProperties.
     # The native test requires an exact Installer context match in either case.
     if ($Scope -eq 'Shared' -or (Test-Path -LiteralPath $registration)) {
