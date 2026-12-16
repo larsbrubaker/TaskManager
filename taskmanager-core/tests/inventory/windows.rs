@@ -373,10 +373,10 @@ fn packaged_startup_filter_is_read_only_and_keeps_distinct_tasks_on_refresh() {
         .unwrap();
         for id in ["Backup", "Calendar"] {
             report.rows.push([
-                "Studio".into(),
+                format!("Studio Creative Collection · {id}"),
                 "Morgan".into(),
-                "Studio.exe".into(),
-                format!("Studio_abc!App · {id}"),
+                r"Tools\Studio.exe".into(),
+                format!("Studio.CreativeCollection_abc!App · {id}"),
             ]);
             report.startup_sources.as_mut().unwrap().push(source);
         }
@@ -433,7 +433,7 @@ fn packaged_startup_filter_is_read_only_and_keeps_distinct_tasks_on_refresh() {
         .on_mouse_up(x, y, agg_gui::MouseButton::Left, Default::default());
     h.frame();
     let detail = h.label_text("startup-detail");
-    assert!(detail.contains("Studio_abc!App"));
+    assert!(detail.contains("Studio.CreativeCollection_abc!App"));
     assert!(h.visible("startup-read-only"));
     assert!(!h.visible("startup-toggle") && !h.visible("startup-apply"));
     assert!(h.label_text("inventory-note").contains("Windows Settings"));
@@ -452,6 +452,7 @@ fn packaged_startup_filter_is_read_only_and_keeps_distinct_tasks_on_refresh() {
         )
         .unwrap();
     }
+    assert_eq!(h.label_text("startup-program"), r"Tools\Studio.exe");
     h.click("inventory-filter-2");
     clock::advance(Duration::from_millis(55));
     h.frame();

@@ -28,7 +28,11 @@ fn powershell_reads_packaged_startup_tasks_with_distinct_ids_and_partial_access(
 function Get-Item {}
 function Get-ChildItem {}
 function Get-CimInstance { [pscustomobject]@{Name='Desktop';User='Morgan';Command='Desk.exe';Location='Startup'} }
-function Get-StartApps { [pscustomobject]@{AppID='Mail_xyz!Main'; Name='Mail & Calendar'} }
+function Get-StartApps {
+    foreach ($app in 'Main','Reader') {
+        [pscustomobject]@{AppID="Mail_xyz!$app"; Name='Mail & Calendar'}
+    }
+}
 function Get-AppxPackage {
     foreach ($id in 'inaccessible','readable') {
         [pscustomobject]@{PackageFullName=$id; PackageFamilyName='Mail_xyz'; Name='Mail'}
@@ -85,7 +89,8 @@ function Get-AppxPackageManifest($Package) {
     assert_eq!(report.rows[1][0], "Café Tray");
     assert_eq!(report.rows[1][2], "Tray.exe");
     assert_eq!(report.rows[2][0], "Mail & Calendar · Other");
-    assert_eq!(report.rows[3][0], "Mail & Calendar · Notify");
+    assert_eq!(report.rows[3][0], "Mail & Calendar · Notify · Main");
+    assert_eq!(report.rows[4][0], "Mail & Calendar · Notify · Reader");
     assert_eq!(report.rows[3][2], "Mail.exe");
     assert_ne!(
         report.rows[2][0], report.rows[3][0],
@@ -734,5 +739,27 @@ fn attach_only_unique_scoped_startup_files_and_keep_the_command() {
     for partial in ["TM-FOLDER-PARTIAL", "TM-DESKTOP-PARTIAL"] {
         let partial = parse(&format!("{partial}\n{source}")).unwrap();
         assert!(partial.startup_files.is_empty());
+    }
+}
+
+#[test]
+fn shared_app_and_task_ids_distinguish_package_families_in_either_order() {
+    let a = "Studio\tMe\tEditor.exe\tStudio.Pro_xyz!App · Backup";
+    let b = "Studio\tMe\tEditor.exe\tStudio.Basic_xyz!App · Backup";
+    let c = "Studio\tMe\tEditor.exe\tStudio.Basic_xyz!App · Calendar";
+    for rows in [[a, b, c], [c, b, a]] {
+        let listing = format!("TM-PACKAGES\n{}\nTM-END", rows.join("\n"));
+        let report = parse(&listing).unwrap();
+        assert_eq!(report.rows.len(), 3);
+        for row in report.rows {
+            let expected = if row[3].ends_with("Calendar") {
+                "Studio · Calendar"
+            } else if row[3].contains("Pro") {
+                "Studio · Backup · Studio.Pro_xyz"
+            } else {
+                "Studio · Backup · Studio.Basic_xyz"
+            };
+            assert_eq!(row[0], expected);
+        }
     }
 }

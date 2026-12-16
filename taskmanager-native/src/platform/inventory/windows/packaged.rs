@@ -84,7 +84,6 @@ pub(super) fn parse(text: &str) -> Result<Report, String> {
     };
     let first = report.rows.len();
     let mut seen = std::collections::HashSet::new();
-    let mut names = std::collections::HashMap::new();
     let sources = report.startup_sources.get_or_insert_with(Vec::new);
     for line in lines {
         let Some(row) = windows_row(line) else {
@@ -102,18 +101,37 @@ pub(super) fn parse(text: &str) -> Result<Report, String> {
             continue;
         }
         if seen.insert(row[3].to_lowercase()) {
-            *names.entry(row[0].to_lowercase()).or_insert(0usize) += 1;
             report.rows.push(row);
             sources.push(StartupSource::PackagedApp);
         }
     }
-    // A single Start title may cover several independent task declarations.
-    // Qualify every duplicate, regardless of manifest enumeration order.
-    for row in &mut report.rows[first..] {
-        if names[&row[0].to_lowercase()] > 1 {
-            if let Some((_, task)) = row[3].split_once(" · ") {
-                row[0] = format!("{} · {task}", row[0]);
+    // Add only as much identity as needed. Task IDs can recur in
+    // different applications, and application IDs in different packages.
+    for part in 0..3 {
+        let mut names = std::collections::HashMap::new();
+
+        for row in &report.rows[first..] {
+            let name = row[0].to_lowercase();
+            let family = row[3].split_once('!').unwrap().0.to_lowercase();
+            let (count, first_family, mixed) =
+                names.entry(name).or_insert((0, family.clone(), false));
+            *count += 1;
+            *mixed |= *first_family != family;
+        }
+        for [title, _, _, id] in &mut report.rows[first..] {
+            let (count, _, mixed) = &names[&title.to_lowercase()];
+            if *count < 2 {
+                continue;
             }
+            let (key, task) = id.split_once(" · ").unwrap();
+            let (family, app) = key.split_once('!').unwrap();
+            let suffix = match part {
+                0 => task,
+                1 if *mixed => family,
+                _ => app,
+            };
+            title.push_str(" · ");
+            title.push_str(suffix);
         }
     }
     if partial {

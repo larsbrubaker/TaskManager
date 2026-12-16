@@ -440,7 +440,7 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
         .with_v_anchor(VAnchor::CENTER)
         .with_name("startup-selection");
     let task = source(&d.report, i) == Some(StartupSource::LogonTask);
-    if file.is_some() || task || definition_file(&d.report, i) {
+    if file.is_some() || task || package || definition_file(&d.report, i) {
         heading = heading.with_ellipsis_mode(agg_gui::EllipsisMode::PathMiddle);
     }
     let mut bar = row()
@@ -505,7 +505,7 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
     for action in actions {
         bar = bar.add(action);
     }
-    if task || definition_file(&d.report, i) {
+    if task || package || definition_file(&d.report, i) {
         // Elide the program and definition independently. Treating both
         // as one path can join the executable directory to the plist name.
         let path = |text: &str, id: &str| {
@@ -568,6 +568,32 @@ fn compact(text: &str, width: f64, measure: impl Fn(&str) -> f64) -> String {
     shown
 }
 
+// Keep the distinguishing task or application visible alongside the title.
+fn package_label(text: &str, width: f64, measure: impl Fn(&str) -> f64) -> String {
+    use agg_gui::{elide_text, EllipsisMode::Middle};
+    if measure(text) <= width {
+        return text.into();
+    }
+    if let Some((title, suffix)) = text.rsplit_once(" · ") {
+        let end = format!("… · {suffix}");
+        let available = width - measure(&end);
+        if available > 0. {
+            let mut prefix = "";
+            for (i, c) in title.char_indices() {
+                let next = &title[..i + c.len_utf8()];
+                if measure(next) > available {
+                    break;
+                }
+                prefix = next;
+            }
+            if !prefix.is_empty() {
+                return format!("{}{end}", prefix.trim_end());
+            }
+        }
+    }
+    elide_text(text, width, Middle, measure)
+}
+
 pub(super) fn paint_file(
     b: &Browser,
     d: &Listing,
@@ -580,8 +606,10 @@ pub(super) fn paint_file(
     }
     let name = name(&d.report, i);
     let command = &d.report.rows[i][2];
-    let text = if source(&d.report, i) == Some(StartupSource::LogonTask)
-        || definition_file(&d.report, i)
+    let text = if matches!(
+        source(&d.report, i),
+        Some(StartupSource::LogonTask | StartupSource::PackagedApp)
+    ) || definition_file(&d.report, i)
     {
         if cell.col == 1 {
             name
@@ -604,9 +632,13 @@ pub(super) fn paint_file(
         return false;
     };
     ctx.set_font_size(13.);
-    let shown = compact(text, cell.rect.width - 18., |s| {
-        ctx.measure_text(s).map_or(0., |m| m.width)
-    });
+    let width = cell.rect.width - 18.;
+    let measure = |s: &str| ctx.measure_text(s).map_or(0., |m| m.width);
+    let shown = if cell.col == 1 && source(&d.report, i) == Some(StartupSource::PackagedApp) {
+        package_label(text, width, measure)
+    } else {
+        compact(text, width, measure)
+    };
     draw_text(
         ctx,
         cell.rect,
@@ -712,6 +744,16 @@ mod tests {
             r#""C:\Apps\Viewer.exe" "C:\Shared\Calendar.url""#,
         ] {
             assert!(direct_path("Calendar.url", command).is_none(), "{command}");
+        }
+    }
+
+    #[test]
+    fn narrow_package_names_keep_the_qualifier() {
+        for id in ["Backup", "Calendar", "日程"] {
+            let title = format!("Studio Creative Collection · {id}");
+            let shown = super::package_label(&title, 16., |s| s.chars().count() as f64);
+            assert!(shown.starts_with("Stud") && shown.ends_with(id), "{shown}");
+            assert!(shown.chars().count() <= 16);
         }
     }
 
