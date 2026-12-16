@@ -53,8 +53,10 @@ fn check_survives_navigation_and_dismissal_preserves_the_release() {
     );
     let mut h = render(&state);
     assert!(requests.borrow().is_empty());
+    h.mark("check-updates");
     h.click("pref-auto-update");
     assert!(state.settings().check_at_launch);
+    assert!(h.is_marked("check-updates"));
     assert!(requests.borrow().is_empty());
     h.click("check-updates");
     assert_eq!(h.label_text("updates-status"), "Checking GitHub…");
@@ -119,4 +121,61 @@ fn startup_check_retries_after_disconnect_and_malformed_data() {
     assert_eq!(state.update_status(), Status::Current);
     assert!(!h.visible("update-available"));
     assert!(!h.visible("view-update"));
+}
+
+#[test]
+fn release_caption_eases_in_place_and_stops_immediately_with_motion_off() {
+    use taskmanager_core::settings::Motion;
+    let _time = clock::scoped_virtual(None);
+    let state = desktop();
+    state.enable_updates(
+        || {
+            let (tx, rx) = mpsc::channel();
+            tx.send(Ok(release("v99.1.0"))).unwrap();
+            Ok(rx)
+        },
+        |_| Ok(()),
+    );
+    let mut h = render(&state);
+    h.click("check-updates");
+    state.poll_updates();
+    h.frame();
+    let rect = h.rect("updates-status");
+    let pixels = |h: &mut Harness| {
+        let mut fb = agg_gui::Framebuffer::new(1100, 700);
+        h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+        assert_eq!(h.rect("updates-status"), rect);
+        let mut result = vec![];
+        for y in rect.y as usize..(rect.y + rect.height) as usize {
+            let start = (y * 1100 + rect.x as usize) * 4;
+            result.extend_from_slice(&fb.pixels()[start..start + rect.width as usize * 4]);
+        }
+        result
+    };
+    h.mark("view-update");
+    let first = pixels(&mut h);
+    clock::advance(Duration::from_millis(60));
+    h.frame();
+    let middle = pixels(&mut h);
+    assert!(first != middle);
+    state.edit_settings(|p| p.motion = Motion::Off);
+    h.frame();
+    let settled = pixels(&mut h);
+    assert!(middle != settled);
+    state.edit_settings(|p| p.motion = Motion::Fps120);
+    h.frame();
+    assert!(h.is_marked("view-update"));
+    assert!(pixels(&mut h) == settled);
+    clock::advance(Duration::from_secs(1));
+    h.frame();
+    assert!(pixels(&mut h) == settled);
+    if let Ok(path) = std::env::var("TASKMANAGER_UPDATE_PREVIEW") {
+        let mut fb = agg_gui::Framebuffer::new(1100, 700);
+        h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+        std::fs::write(
+            path,
+            agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 1100, 700).unwrap(),
+        )
+        .unwrap();
+    }
 }

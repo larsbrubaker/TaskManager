@@ -30,6 +30,8 @@ pub(super) struct Updates {
     pending: RefCell<Option<CheckJob>>,
     status: RefCell<Status>,
     version: Cell<u64>,
+    status_version: Cell<u64>,
+    result_at: Cell<Option<Instant>>,
     dismissed: Cell<bool>,
 }
 
@@ -81,11 +83,28 @@ impl AppState {
     pub(crate) fn update_version(&self) -> u64 {
         self.inner.updates.version.get()
     }
+    // Dismissing a header announcement leaves the Settings actions intact.
+    pub(crate) fn update_line_key(&self) -> (u64, Option<crate::settings::Motion>) {
+        let u = &self.inner.updates;
+        (
+            u.status_version.get(),
+            u.pending.borrow().is_some().then(|| self.settings().motion),
+        )
+    }
+    pub(crate) fn update_result_at(&self) -> Option<Instant> {
+        self.inner.updates.result_at.get()
+    }
     fn publish_update(&self, status: Status) {
         let u = &self.inner.updates;
+        let reveal = matches!(
+            status,
+            Status::Current | Status::Available(_) | Status::Failed(_)
+        ) && self.settings().motion != crate::settings::Motion::Off;
+        u.result_at.set(reveal.then(agg_gui::clock::now));
         *u.status.borrow_mut() = status;
         u.dismissed.set(false);
         Self::changed(&u.version);
+        u.status_version.set(u.version.get());
     }
     pub fn check_updates(&self) {
         let u = &self.inner.updates;

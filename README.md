@@ -588,9 +588,9 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   Names and paths keep their original spelling. Some tooltips and platform
   messages remain in English. Inventory search accepts translated and original states.
 - **Updates** in desktop Settings checks GitHub for a newer stable release.
-  Choose Check now or turn on Check at startup. Startup checks default to off.
-  Dismiss the title bar notice to keep the link in Settings for later. View release
-  opens GitHub in your browser. Downloads and installation are manual.
+  Choose Check now or enable Check at startup (off by default). Results fade in
+  at your animation rate or appear immediately with motion off. Dismissing the title
+  bar notice keeps View release in Settings. It opens GitHub for a manual download.
   Demo and screenshot modes skip update checks.
 - **Desktop** in Settings shows live CPU, GPU and memory percentages. Pick
   any combination independently for the app icon and menu bar or system tray.
