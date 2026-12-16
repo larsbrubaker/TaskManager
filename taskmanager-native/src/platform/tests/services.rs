@@ -15,16 +15,58 @@ const NOTE: &str = "Jobs visible to the current launchd session";
 #[cfg(windows)]
 const NOTE: &str = "Windows services";
 
-fn wait(app: &mut App, fb: &mut Framebuffer) {
+fn report_ready(note: &str) -> Result<bool, &'static str> {
+    if note == NOTE {
+        return Ok(true);
+    }
+    if note == "Reading inventory…" {
+        return Ok(false);
+    }
+    // The raw provider error can include paths and service names.
+    let error = note
+        .strip_prefix("Refresh failed. Showing previous results. · ")
+        .unwrap_or(note);
+    Err(match error {
+        "Inventory worker stopped" => "worker stopped",
+        "Incomplete Windows service listing" => "incomplete listing",
+        "Unrecognized Windows service listing" => "malformed listing",
+        "Duplicate Windows service name" => "ambiguous listing",
+        _ => "provider error",
+    })
+}
+
+#[test]
+fn service_report_status_distinguishes_failures_from_a_slow_read() {
+    assert_eq!(report_ready("Reading inventory…"), Ok(false));
+    assert_eq!(report_ready(NOTE), Ok(true));
+    for prefix in ["", "Refresh failed. Showing previous results. · "] {
+        assert_eq!(
+            report_ready(&format!("{prefix}Incomplete Windows service listing")),
+            Err("incomplete listing")
+        );
+        assert_eq!(
+            report_ready(&format!("{prefix}private provider output")),
+            Err("provider error")
+        );
+    }
+}
+
+fn wait(app: &mut App, fb: &mut Framebuffer, phase: &str) {
     let start = Instant::now();
     loop {
         frame(app, fb);
-        if text(app, "inventory-note") == NOTE {
-            return;
+        let elapsed = start.elapsed();
+        match report_ready(&text(app, "inventory-note")) {
+            Ok(true) => {
+                eprintln!("Services {phase} completed in {elapsed:?}");
+                return;
+            }
+            Ok(false) => {}
+            Err(reason) => panic!("Services {phase} failed after {elapsed:?} ({reason})"),
         }
         assert!(
-            start.elapsed() < Duration::from_secs(20),
-            "service report did not arrive"
+            elapsed < Duration::from_secs(20),
+            "Services {phase} still reading after {elapsed:?}"
         );
         sleep(Duration::from_millis(30));
     }
@@ -44,7 +86,7 @@ fn live_services_selection_survives_refresh() {
     state.set_page(Page::Services);
     let mut app = build_app(&state, &install_theme_and_fonts(1.).unwrap());
     let mut fb = Framebuffer::new(1100, 700);
-    wait(&mut app, &mut fb);
+    wait(&mut app, &mut fb, "initial load");
     click(&mut app, &mut fb, "inventory-search");
     app.on_text_input(job);
     frame(&mut app, &mut fb);
@@ -74,7 +116,7 @@ fn live_services_selection_survives_refresh() {
     };
     verify(&app);
     click(&mut app, &mut fb, "inventory-refresh");
-    wait(&mut app, &mut fb);
+    wait(&mut app, &mut fb, "refresh");
     verify(&app);
     agg_gui::ui_thread::unbind_current_thread();
 }

@@ -39,7 +39,7 @@ pub(crate) fn uninstall(
 
 const PRELUDE: &str = r#"$ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[System.Text.Encoding]::UTF8
-function WriteRow($a,$b,$c,$d) { (($a,$b,$c,$d | ForEach-Object { [string]$_ -replace '[\r\n\t]', ' ' }) -join [char]9) }
+function WriteRow($a,$b,$c,$d) { ([string[]]($a,$b,$c,$d) -replace '[\r\n\t]', ' ') -join [char]9 }
 "#;
 
 const SERVICE_QUERY: &str = r#"Get-CimInstance Win32_Service | ForEach-Object {
@@ -213,6 +213,31 @@ fn test_shell() -> Option<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inventory_fields_preserve_empty_columns_and_sanitize_delimiters() {
+        let Some(shell) = test_shell() else { return };
+        let script = format!(
+            r#"{PRELUDE}
+WriteRow $null 0 $false "First`tline`r`nSecond"
+WriteRow 'C:\Example folder' $true '' $null"#
+        );
+        let output = std::process::Command::new(shell)
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            text.trim_start_matches('\u{feff}')
+                .lines()
+                .collect::<Vec<_>>(),
+            [
+                "\t0\tFalse\tFirst line  Second",
+                "C:\\Example folder\tTrue\t\t"
+            ]
+        );
+    }
 
     #[test]
     fn windows_service_scan_requires_a_complete_unambiguous_listing() {
