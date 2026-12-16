@@ -6,7 +6,7 @@
 //! hour of sampling.
 
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use taskmanager_core::platform::demo::{demo_platform, DemoProvider, DEFAULT_DEMO_SEED};
@@ -40,15 +40,21 @@ fn run(provider: &mut DemoProvider, t0: Instant, n: u64) -> Vec<Snapshot> {
 }
 
 /// An hour of snapshots through the real sampler (seed 42), and how long it took.
-fn sampled_hour() -> (Vec<Arc<Snapshot>>, Duration) {
-    let (provider, _services) = demo_platform(DEFAULT_DEMO_SEED);
-    let started = Instant::now();
-    let mut sampler = Sampler::new(Box::new(provider));
-    let t0 = Instant::now();
-    let snapshots = (0..3600)
-        .filter_map(|i| sampler.tick(t0 + secs(i)))
-        .collect::<Vec<_>>();
-    (snapshots, started.elapsed())
+// Both tests use identical input. Building two hours concurrently makes
+// the timing check measure contention with the plausibility check.
+fn sampled_hour() -> (&'static [Arc<Snapshot>], Duration) {
+    static HOUR: OnceLock<(Vec<Arc<Snapshot>>, Duration)> = OnceLock::new();
+    let (samples, elapsed) = HOUR.get_or_init(|| {
+        let (provider, _services) = demo_platform(DEFAULT_DEMO_SEED);
+        let started = Instant::now();
+        let mut sampler = Sampler::new(Box::new(provider));
+        let t0 = Instant::now();
+        let snapshots = (0..3600)
+            .filter_map(|i| sampler.tick(t0 + secs(i)))
+            .collect::<Vec<_>>();
+        (snapshots, started.elapsed())
+    });
+    (samples, *elapsed)
 }
 
 #[test]
