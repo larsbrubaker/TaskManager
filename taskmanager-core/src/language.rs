@@ -95,7 +95,7 @@ impl Language {
                 "Asigna un color distinto a cada recurso."
             }
             "Sampling interval" => "Intervalo de muestreo",
-            "Time between live readings. Replay keeps its recorded timing." => "Tiempo entre lecturas. La reproducción conserva los tiempos originales.",
+            "Live only. Replay keeps the original timing." => "Solo en vivo. Se respeta el ritmo de la grabación.",
             "Dashed secondary lines" => "Líneas secundarias discontinuas",
             "Distinguish overlaid traces, including kernel time." => {
                 "Distingue las series superpuestas, incluido el tiempo del núcleo."

@@ -51,6 +51,8 @@ struct Mix {
     selected: Plot,
     shown: Plot,
     compact: bool,
+    compact_source: bool,
+    choices: [bool; CHOICES.len()],
     selected_ids: [Option<String>; CHOICES.len()],
     shown_id: Option<String>,
     revision: u64,
@@ -65,6 +67,8 @@ impl Default for Mix {
             selected: Plot::Cpu,
             shown: Plot::Cpu,
             compact: false,
+            compact_source: false,
+            choices: [false; CHOICES.len()],
             selected_ids: Default::default(),
             shown_id: None,
             revision: 0,
@@ -103,6 +107,7 @@ impl Mix {
         self.fade = Some(Transition::fade_phase(start, mode));
     }
     fn advance(&mut self, choices: [bool; CHOICES.len()], mode: Motion) {
+        self.choices = choices;
         if !choices[self.selected as usize] {
             self.choose(Plot::Cpu, Motion::Off);
         }
@@ -136,90 +141,17 @@ impl Preview {
             mix.compact = width < 680.;
             mix.revision = mix.revision.wrapping_add(1);
         }
+        // Resize the tabs immediately, but defer replacing menu captions
+        // until an in-progress keyboard or pointer selection is committed.
+        let open = std::cell::LazyCell::new(menu_open);
+        if mix.compact_source != mix.compact && !*open {
+            mix.compact_source = mix.compact;
+        }
         if let Some(data) = s.telemetry() {
-            mix.refresh(&data, menu_open);
+            mix.refresh(&data, || *open);
         }
         let choices = available(s, &mix.inventory);
         mix.advance(choices, s.settings().motion);
-    }
-    pub(super) fn controls(&self, s: &AppState, f: &Fonts) -> View {
-        let version = self.clone();
-        let (key, state, f, preview) = (s.clone(), s.clone(), f.clone(), self.clone());
-        Box::new(
-            Rebuilder::new(
-                move || {
-                    let mix = version.0.borrow();
-                    mix.controls_key(available(&key, &mix.inventory), key.settings().motion)
-                },
-                move || {
-                    let mut buttons = row().with_gap(5.);
-                    let choices = available(&state, &preview.0.borrow().inventory);
-                    if choices[1..].contains(&true)
-                        || preview.0.borrow().inventory.entries(Plot::Cpu).len() > 1
-                    {
-                        if let Some(menu) = picker::build(&state, &f, &preview) {
-                            buttons = buttons.add_flex(menu, 1.);
-                        } else {
-                            let mix = preview.0.borrow();
-                            let caption = mix.source_caption(&f);
-                            buttons = buttons.add_flex(
-                                Box::new(
-                                    label(&f, caption, 13.)
-                                        .with_name("preview-source")
-                                        .with_h_anchor(HAnchor::STRETCH)
-                                        .with_align(agg_gui::LabelAlign::Right)
-                                        .with_ellipsis_if_clipped(true)
-                                        .with_tooltip(caption)
-                                        .with_color(caption_color(&current_visuals())),
-                                ),
-                                1.,
-                            );
-                        }
-                        let mut tabs = FlexRow::new().with_gap(2.);
-                        let mut index = 0;
-                        let compact = preview.0.borrow().compact;
-                        for (plot, title, id, icon) in CHOICES {
-                            if !choices[plot as usize] {
-                                continue;
-                            }
-                            let (click, s) = (preview.clone(), state.clone());
-                            if preview.0.borrow().selected == plot {
-                                index = tabs.children().len();
-                            }
-                            let button = if compact {
-                                Button::new(icon.to_string(), f.ui.clone())
-                                    .with_tooltip(f.tr(title))
-                                    .with_compact()
-                                    .with_min_size(agg_gui::Size::new(27., 24.))
-                                    .with_font_size(15.)
-                            } else {
-                                Button::new(f.tr(title), f.ui.clone()).with_font_size(12.)
-                            };
-                            tabs = tabs.add(Box::new(
-                                button
-                                    .with_ghost()
-                                    .with_active_fn(|| false)
-                                    .with_name(id)
-                                    .on_click(move || {
-                                        click.0.borrow_mut().choose(plot, s.settings().motion);
-                                        agg_gui::animation::request_draw();
-                                    }),
-                            ));
-                        }
-                        buttons = buttons.add(nav::tabs(
-                            tabs,
-                            index,
-                            preview.0.borrow().tabs.clone(),
-                            state.settings().motion,
-                            "preview-marker",
-                        ));
-                    }
-                    Box::new(buttons)
-                },
-            )
-            .with_h_anchor(HAnchor::STRETCH)
-            .with_v_anchor(VAnchor::CENTER),
-        )
     }
     pub(super) fn chart(&self, s: &AppState, f: &Fonts) -> View {
         let (key, state, f, version, preview) =

@@ -663,3 +663,89 @@ fn neural_picker_skips_inventory_until_samples_arrive() {
     assert!(h.visible("preview-device"));
     assert!(h.tooltip("settings-npu").unwrap().contains("Discrete"));
 }
+
+#[test]
+fn preview_strip_preserves_focus_targets_and_an_open_picker_across_rate_changes() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_demo();
+    state.set_page(Page::Settings);
+    state.edit_settings(|p| p.motion = Motion::Fps60);
+    let mut h = Harness::with_state(state.clone());
+    h.size = Size::new(1100., 700.);
+    h.frame();
+    h.click("jump-graphs");
+    clock::advance(Duration::from_millis(500));
+    h.frame();
+    h.mark("preview-network");
+    h.click_before_frame("preview-network");
+    clock::advance(Duration::from_millis(60));
+    h.frame();
+    let marker = h.rect("preview-marker");
+    assert!(marker.x > h.rect("preview-cpu").x + 5. && marker.x < h.rect("preview-network").x);
+    assert!(h.is_marked("preview-network"));
+    h.click("preview-cpu");
+    assert_eq!(marker, h.rect("preview-marker"));
+    h.click("preview-network");
+    h.click("preview-device");
+    state.edit_settings(|p| p.motion = Motion::Off);
+    h.frame();
+    assert!(h.is_marked("preview-network"));
+    h.app.on_key_down(Key::ArrowDown, Modifiers::default());
+    h.app.on_key_down(Key::Enter, Modifiers::default());
+    h.frame();
+    assert_eq!(h.property("preview-device", "selected"), "1");
+    assert!((h.rect("preview-marker").x - h.rect("preview-network").x - 5.).abs() < 0.01);
+    for (width, key, expected) in [(800., Key::ArrowUp, "0"), (1100., Key::ArrowDown, "1")] {
+        h.click("preview-device");
+        h.app.on_key_down(key, Modifiers::default());
+        h.size.width = width;
+        h.frame();
+        h.app.on_key_down(Key::Enter, Modifiers::default());
+        h.frame();
+        assert_eq!(h.property("preview-device", "selected"), expected);
+        assert!((h.rect("preview-marker").x - h.rect("preview-network").x - 5.).abs() < 0.01);
+    }
+}
+
+#[test]
+fn preview_strip_leaves_room_for_the_device_name_at_intermediate_widths() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_demo();
+    state.set_page(Page::Settings);
+    state.edit_settings(|p| p.motion = Motion::Off);
+    let mut h = Harness::with_state(state);
+    h.size = Size::new(1100., 700.);
+    h.frame();
+    h.click("jump-graphs");
+    h.click("preview-network");
+    use taskmanager_core::language::Language;
+    for lang in [Language::English, Language::Spanish] {
+        h.state.edit_settings(|p| p.language = lang);
+        for w in [1100., 980., 940., 920., 900., 800.] {
+            h.size.width = w;
+            h.frame();
+            assert_eq!(
+                h.property("interval-hint", "ellipsis_active"),
+                "false",
+                "{lang:?} {w}"
+            );
+            let device = h.rect("preview-device");
+            assert!(device.width >= 160., "{lang:?} {w} {device:?}");
+            assert!(device.x + device.width <= h.rect("preview-cpu").x);
+            if let Some(dir) = std::env::var_os("TM_INSPECT") {
+                let mut fb = agg_gui::Framebuffer::new(w as u32, 700);
+                h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+                std::fs::write(
+                    std::path::Path::new(&dir).join(format!("strip-{lang:?}-{w}.png")),
+                    agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), w as u32, 700)
+                        .unwrap(),
+                )
+                .unwrap();
+            }
+        }
+    }
+}

@@ -322,10 +322,13 @@ fn content(s: &AppState, f: &Fonts, floating: bool, navigation: Navigation) -> V
                     |p, v| p.span = v,
                 ),
             ),
-            option(
+            described_option(
                 f,
                 "Sampling interval",
-                "Time between live readings. Replay keeps its recorded timing.",
+                Box::new(
+                    option_hint(f, "Live only. Replay keeps the original timing.")
+                        .with_name("interval-hint"),
+                ),
                 controls.menu(
                     f,
                     "pref-interval",

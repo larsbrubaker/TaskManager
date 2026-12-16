@@ -250,20 +250,117 @@ impl Mix {
                 .or_else(|| entries.first().map(|(id, _)| id.clone()));
         }
     }
-    pub(super) fn controls_key(&self, choices: [bool; CHOICES.len()], motion: Motion) -> u64 {
-        let bits = choices.into_iter().fold(0, |v, b| v * 2 + u64::from(b));
-        let flags = (bits << 1) | u64::from(self.compact);
-        // A mounted underline must pick up reduced motion even during a slide.
-        let tabs = ((self.inventory.versions[self.selected as usize]
-            << CHOICES.len().next_power_of_two().ilog2()
-            | self.selected as u64)
-            << (CHOICES.len() + 1))
-            | flags;
-        (tabs << 8) | u64::from(motion.fps())
+    fn has_controls(&self) -> bool {
+        self.choices[1..].contains(&true) || self.inventory.entries(Plot::Cpu).len() > 1
+    }
+    fn strip_key(&self) -> ([bool; CHOICES.len()], bool, bool) {
+        (self.choices, self.compact, self.has_controls())
     }
 }
 
-pub(super) fn build(s: &AppState, f: &Fonts, preview: &Preview) -> Option<View> {
+impl Preview {
+    // Keep the resource buttons mounted while only their device list changes.
+    // A system motion change must leave an open drop-down and its focus intact.
+    fn source(&self, state: &AppState, f: &Fonts) -> View {
+        let (key, preview, state, f) = (self.clone(), self.clone(), state.clone(), f.clone());
+        Box::new(
+            Rebuilder::new(
+                revision_of(move || {
+                    let mix = key.0.borrow();
+                    (
+                        mix.has_controls(),
+                        mix.selected,
+                        mix.inventory.versions[mix.selected as usize],
+                        mix.selected == Plot::Network && mix.compact_source,
+                    )
+                }),
+                move || {
+                    if !preview.0.borrow().has_controls() {
+                        return Box::new(agg_gui::Spacer::new()) as View;
+                    }
+                    if let Some(menu) = build(&state, &f, &preview) {
+                        return menu;
+                    }
+                    let mix = preview.0.borrow();
+                    let caption = mix.source_caption(&f);
+                    Box::new(
+                        label(&f, caption, 13.)
+                            .with_name("preview-source")
+                            .with_h_anchor(HAnchor::STRETCH)
+                            .with_align(agg_gui::LabelAlign::Right)
+                            .with_ellipsis_if_clipped(true)
+                            .with_tooltip(caption)
+                            .with_color(caption_color(&current_visuals())),
+                    )
+                },
+            )
+            .with_h_anchor(HAnchor::STRETCH)
+            .with_v_anchor(VAnchor::CENTER),
+        )
+    }
+
+    pub(in crate::ui::pages::settings) fn controls(&self, s: &AppState, f: &Fonts) -> View {
+        let source = self.source(s, f);
+        let version = self.clone();
+        let (state, f, preview) = (s.clone(), f.clone(), self.clone());
+        let strip = Rebuilder::new(
+            revision_of(move || version.0.borrow().strip_key()),
+            move || {
+                let (choices, compact, visible) = preview.0.borrow().strip_key();
+                if !visible {
+                    return Box::new(FlexRow::new()) as View;
+                }
+                let mut tabs = FlexRow::new().with_gap(2.);
+                for (plot, title, id, icon) in CHOICES {
+                    if !choices[plot as usize] {
+                        continue;
+                    }
+                    let (click, s) = (preview.clone(), state.clone());
+                    let button = if compact {
+                        Button::new(icon.to_string(), f.ui.clone())
+                            .with_tooltip(f.tr(title))
+                            .with_min_size(agg_gui::Size::new(27., 24.))
+                            .with_font_size(15.)
+                    } else {
+                        Button::new(f.tr(title), f.ui.clone()).with_font_size(12.)
+                    };
+                    tabs = tabs.add(Box::new(
+                        button
+                            .with_compact()
+                            .with_ghost()
+                            .with_active_fn(|| false)
+                            .with_name(id)
+                            .on_click(move || {
+                                click.0.borrow_mut().choose(plot, s.settings().motion);
+                                agg_gui::animation::request_draw();
+                            }),
+                    ));
+                }
+                let (active, prefs) = (preview.clone(), state.clone());
+                nav::live_tabs(
+                    tabs,
+                    move || {
+                        let selected = active.0.borrow().selected as usize;
+                        let index = choices[..selected].iter().filter(|&&on| on).count();
+                        (index, prefs.settings().motion)
+                    },
+                    preview.0.borrow().tabs.clone(),
+                    "preview-marker",
+                )
+            },
+        )
+        .with_v_anchor(VAnchor::CENTER);
+        Box::new(
+            row()
+                .with_gap(5.)
+                .with_v_anchor(VAnchor::CENTER)
+                .add_flex(source, 1.)
+                .add(Box::new(strip)),
+        )
+    }
+}
+
+fn build(s: &AppState, f: &Fonts, preview: &Preview) -> Option<View> {
     let mix = preview.0.borrow();
     let plot = mix.selected;
     let entries = mix.inventory.entries(plot);
@@ -319,7 +416,7 @@ pub(super) fn build(s: &AppState, f: &Fonts, preview: &Preview) -> Option<View> 
     // Put the adapter in the compact caption too. Full identifiers stay
     // available in the item tooltip even on the narrowest Settings page.
     let mut captions = labels.clone();
-    if plot == Plot::Network && mix.compact {
+    if plot == Plot::Network && mix.compact_source {
         for ((key, name), caption) in entries.iter().zip(&mut captions) {
             if let Some((metric, id)) = key.split_once(':') {
                 let title = match metric {
