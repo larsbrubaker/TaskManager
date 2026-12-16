@@ -130,3 +130,18 @@ impl Drop for Harness {
         agg_gui::ui_thread::unbind_current_thread();
     }
 }
+
+/// Expected x from the left of a plot, calculated independently of hit testing.
+pub fn sample_x(h: &Harness, width: f64, age: usize) -> f64 {
+    use taskmanager_core::settings::Spacing;
+    let s = h.state.settings();
+    if let Some(px) = s.spacing.pixels() {
+        return width - (px * age) as f64;
+    }
+    let t = 1. - age as f64 / (s.columns() - 1) as f64;
+    if s.spacing == Spacing::Fit && !s.compress {
+        width * (6_f64.powf(t) - 1.) / 5.
+    } else {
+        width * t
+    }
+}

@@ -368,18 +368,19 @@ fn content(s: &AppState, f: &Fonts, floating: bool, navigation: Navigation) -> V
             option(
                 f,
                 "Pixels per update",
-                "Fit the chart or set the gap between samples.",
+                "Expand recent history, use even spacing or set a fixed gap.",
                 controls.menu(
                     f,
                     "pref-spacing",
                     |p| p.spacing,
                     [
-                        (Spacing::Fit, "Fit to chart"),
+                        (Spacing::Fit, "Recent detail"),
                         (Spacing::Px2, "2 px"),
                         (Spacing::Px4, "4 px"),
                         (Spacing::Px8, "8 px"),
                         (Spacing::Px12, "12 px"),
                         (Spacing::Px16, "16 px"),
+                        (Spacing::Uniform, "Even spacing"),
                     ],
                     |p, v| p.spacing = v,
                 ),

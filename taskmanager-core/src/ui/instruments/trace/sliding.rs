@@ -1,4 +1,4 @@
-//! A fixed-scale CPU history translates rigidly between samples except for
+//! A CPU history shifts and scales horizontally between samples except for
 //! the two end segments. Retain just the traces. Grid, pointer and axes stay
 //! in screen space, and the moving endpoints are always drawn from data.
 use super::*;
@@ -18,7 +18,7 @@ impl TraceGraph {
                 .all(|t| t.previous.is_none() && t.points.len() >= 16)
         {
             self.strip = Some(Box::new(Strip {
-                intervals: self.style.columns() - 1,
+                style: self.style,
                 history: Some(GridHistory {
                     core,
                     generation,
@@ -108,7 +108,7 @@ struct Surface {
 }
 
 pub(super) struct Strip {
-    intervals: usize,
+    style: Settings,
     history: Option<GridHistory>,
     key: Option<u64>,
     raster: Option<(Surface, f64)>,
@@ -128,9 +128,6 @@ impl Drop for Strip {
 }
 
 impl Strip {
-    fn step(&self, width: f64) -> f64 {
-        width / self.intervals as f64
-    }
     fn lease(&mut self) -> Option<u64> {
         if self.key.is_none() {
             let history = self.history.as_ref()?;
@@ -156,11 +153,6 @@ impl Strip {
             self.key = Some(slot.key);
         }
         self.key
-    }
-
-    fn guard(&self, width: f64) -> usize {
-        // Extra samples beyond the clip for the halo and joins.
-        4 + (10. / self.step(width)).ceil() as usize
     }
 
     pub(super) fn paint(
@@ -198,20 +190,21 @@ impl Strip {
             context: std::ptr::from_ref(ctx).cast::<()>() as usize,
         };
         if let Some((_, start)) = self.raster.as_ref().filter(|(prior, _)| prior == &surface) {
-            let step = self.step(w);
+            let axis = TimeAxis::new(self.style, w);
             // Each reuse exposes one more incoming segment. Widen the
             // live edge enough to exclude the old endpoint and its glow.
             let extra = (-start).ceil().max(0.) as usize;
-            let [left, (x, span), right] =
-                bands(width, 8. + step, step * extra as f64, scale, t.tx);
+            let [(l, old), (r, new)] = axis.edges(1 + extra);
+            let [left, (x, span), right] = bands(width, l, r - l, scale, t.tx);
             ctx.save();
             ctx.clip_rect(x, 0., span, height);
-            ctx.translate(step * (start - progress), 0.);
+            let (sx, dx) = axis.transform(progress - start);
+            ctx.translate(dx, 0.);
+            ctx.scale(sx, 1.);
             let hit = ctx.composite_retained_layer_scaled(key, width, height, 1.);
             ctx.restore();
             if hit {
-                let n = self.guard(w);
-                for ((x, span), part) in [(left, Part::Old(n)), (right, Part::New(n + extra))] {
+                for ((x, span), part) in [(left, Part::Old(old)), (right, Part::New(new))] {
                     ctx.save();
                     ctx.clip_rect(x, 0., span, height);
                     draw(ctx, part);
@@ -267,7 +260,9 @@ mod tests {
                 ..Settings::default()
             };
             let strip = grid(style, 128).strip.unwrap();
-            assert_eq!(strip.step(239.), pitch(style, 239.));
+            let axis = TimeAxis::new(strip.style, 239.);
+            assert_eq!(axis.x((style.columns() - 1) as f64), 0.);
+            assert!(239. - axis.x(1.) > pitch(style, 239.));
         }
     }
 
@@ -413,9 +408,11 @@ mod tests {
                 128,
             );
             let strip = chart.strip.as_ref().unwrap();
-            let n = strip.guard(104.);
-            let edge =
-                |steps: usize| ((8. + strip.step(104.) * steps as f64) * 2.).round() as usize;
+            let axis = TimeAxis::new(strip.style, 104.);
+            let [(l, old), (r, new)] = axis.edges(1);
+            let (_, later) = axis.edges(8)[1];
+            let edge = |width: f64| (width * 2.).round() as usize;
+            let far = edge(axis.edges(8)[1].0);
             for progress in [0., 0.01, 0.6, 0.99] {
                 for area in [false, true] {
                     let render = |part| {
@@ -434,9 +431,9 @@ mod tests {
                     };
                     let full = render(Part::All);
                     for (part, x, edge) in [
-                        (Part::Old(n), 0, edge(1)),
-                        (Part::New(n), 220 - edge(1), edge(1)),
-                        (Part::New(n + 7), 220 - edge(8), edge(8)),
+                        (Part::Old(old), 0, edge(l)),
+                        (Part::New(new), 220 - edge(r), edge(r)),
+                        (Part::New(later), 220 - far, far),
                     ] {
                         let partial = render(part);
                         for y in 0..120 {

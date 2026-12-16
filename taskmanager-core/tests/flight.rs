@@ -246,11 +246,8 @@ fn stepping_and_changing_speed_preserve_position_and_follow_navigation() {
 fn point(h: &Harness, panel: usize, age: usize) -> (f64, f64) {
     let r = h.rect(&format!("flight-plot-{panel}"));
     // CPU, accelerator and memory plots share a 34-point percentage gutter.
-    let pitch = (r.width - 6. - 34.) / 59.;
-    (
-        r.x + r.width - 3. - pitch * age as f64,
-        h.size.height - r.y - r.height * 0.5,
-    )
+    let x = common::sample_x(h, r.width - 6. - 34., age);
+    (r.x + 3. + 34. + x, h.size.height - r.y - r.height * 0.5)
 }
 
 #[test]

@@ -129,11 +129,12 @@ pub enum Spacing {
     Px8,
     Px12,
     Px16,
+    Uniform,
 }
 impl Spacing {
     pub fn pixels(self) -> Option<usize> {
         match self {
-            Self::Fit => None,
+            Self::Fit | Self::Uniform => None,
             Self::Px2 => Some(2),
             Self::Px4 => Some(4),
             Self::Px8 => Some(8),

@@ -44,3 +44,36 @@ fn isolated_dots_keep_their_pitch_on_resize_and_stay_inside_the_card() {
         }
     }
 }
+
+#[test]
+fn shaded_area_breaks_at_a_missing_reading_even_in_motion() {
+    use agg_gui::clock;
+    let _time = clock::scoped_virtual(None);
+    let fonts = crate::install_theme_and_fonts(1.).unwrap();
+    let mut h = History::default();
+    for i in 0..60 {
+        h.push(if (27..=32).contains(&i) {
+            Reading::Unavailable
+        } else {
+            Reading::Value(80.)
+        });
+    }
+    let mut graph = TraceGraph::new(Channel::Cpu)
+        .percent_axes(&fonts, false)
+        .with_trace(Channel::Cpu, Some(&h), 100.);
+    let empty =
+        super::motion::paint(&mut TraceGraph::new(Channel::Cpu).percent_axes(&fonts, false));
+    for delay in [0, 65, 400] {
+        clock::advance(std::time::Duration::from_millis(delay));
+        let frame = super::motion::paint(&mut graph);
+        let pixel = |x: usize| {
+            let i = (596 * 80 + x) * 4;
+            frame[i..i + 4] != empty[i..i + 4]
+        };
+        assert!(pixel(160) && pixel(490));
+        let rect = graph.plot_area();
+        assert!(!pixel(
+            (rect.x + TimeAxis::new(graph.style, rect.width).x(29.)).round() as usize
+        ));
+    }
+}

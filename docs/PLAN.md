@@ -9,7 +9,7 @@ decompile or reuse TMOG code, and we ship under our own name, logo and copy.
 **Status · 2026-12-16** — All 15 sidebar destinations have initial working views.
 Native sampling runs on a worker with bounded delivery. The browser and native demo
 step a seeded sampler on the UI clock. Live traces scroll at constant speed for the full sample interval.
-Dashboard meters ease over 360 ms. Uncompressed live charts keep moving during inspection.
+Dashboard meters ease over 360 ms. Uncompressed live charts keep moving during inspection. The default Recent detail time axis gradually expands the most recent intervals on the right. Even spacing and fixed pixel pitches are available in Graphs.
 Performance opens on Logical CPUs when available. Profiles remember the page, device and CPU view. Taller windows give the CPU plots more space. Fixed-scale grids with at least eight cores reuse the moving trace between endpoints. On the 2× offscreen GPU benchmark, mean Performance frame times fell from 10–19 ms to 5–6 ms across two runs in each theme. Missing samples break traces
 and their shading. In compressed mode, incoming samples merge into the first
 partial bucket and older buckets stay still. The Summary CPU plot labels

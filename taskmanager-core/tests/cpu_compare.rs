@@ -13,7 +13,7 @@ use taskmanager_core::{
 
 fn point(h: &mut Harness, name: &str, slot: usize) {
     let r = h.rect(name);
-    let x = r.x + 3. + (r.width - 6.) * (1. - slot as f64 / 59.);
+    let x = r.x + 3. + common::sample_x(h, r.width - 6., slot);
     h.app.on_mouse_move(x, h.size.height - r.y - r.height / 2.);
     h.frame();
 }

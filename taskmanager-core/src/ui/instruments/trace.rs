@@ -10,6 +10,8 @@ use agg_gui::{
 };
 
 mod axes;
+mod time_axis;
+use time_axis::TimeAxis;
 mod inspection;
 mod path;
 mod sliding;
@@ -84,10 +86,10 @@ impl Trace {
     ) {
         // Slide older readings one column left while revealing the incoming
         // segment at the right edge. Interpolate only adjacent valid samples.
-        let pitch = pitch(self.style, width);
+        let axis = TimeAxis::new(self.style, width);
         // Keep one point past the edge for the crossing segment, including
         // during a slide. Never connect across an unavailable slot.
-        let count = ((width + 3.) / pitch).ceil() as usize + 2;
+        let count = ((width + 3.) / pitch(self.style, width)).ceil() as usize + 2;
         let columns = self.style.columns();
         let before = self
             .previous
@@ -102,7 +104,7 @@ impl Trace {
         };
         let count = count.min(len);
         let position = |i: usize| -> Option<(f64, f64)> {
-            let point = |slot: f64, v: f64| (3. + width - slot * pitch, 3. + v * height);
+            let point = |slot: f64, v: f64| (3. + axis.x(slot), 3. + v * height);
             if settled {
                 return self.points[i].map(|v| point(i as f64, v));
             }
@@ -479,6 +481,7 @@ impl Widget for TraceGraph {
         } else {
             visuals.text_dim
         };
+        let axis = TimeAxis::new(self.style, w);
         // Keep fine grid lines from crowding small multiples.
         let fine = if h < 90. || w < 190. {
             (12, 8, 0.065)
@@ -490,7 +493,7 @@ impl Widget for TraceGraph {
             ctx.set_line_width(0.8);
             ctx.begin_path();
             for i in 1..columns {
-                let x = 3.0 + w * i as f64 / columns as f64;
+                let x = 3.0 + axis.grid(i as f64 / columns as f64);
                 ctx.move_to(x, 3.0);
                 ctx.line_to(x, h + 3.0);
             }
@@ -602,7 +605,7 @@ mod tests {
 mod motion {
     use super::*;
     use agg_gui::{clock, Framebuffer, GfxCtx};
-    fn paint(graph: &mut TraceGraph) -> Vec<u8> {
+    pub(super) fn paint(graph: &mut TraceGraph) -> Vec<u8> {
         graph.set_bounds(Rect::new(0., 0., 596., 120.));
         let mut fb = Framebuffer::new(596, 120);
         graph.paint(&mut GfxCtx::new(&mut fb));
@@ -706,34 +709,6 @@ mod motion {
             for _ in 0..59 {
                 history.push(Reading::Value(15.));
             }
-        }
-    }
-
-    #[test]
-    fn shaded_area_breaks_at_a_missing_reading_even_in_motion() {
-        let _time = clock::scoped_virtual(None);
-        let fonts = crate::install_theme_and_fonts(1.).unwrap();
-        let mut h = History::default();
-        for i in 0..60 {
-            h.push(if (27..=32).contains(&i) {
-                Reading::Unavailable
-            } else {
-                Reading::Value(80.)
-            });
-        }
-        let mut graph = TraceGraph::new(Channel::Cpu)
-            .percent_axes(&fonts, false)
-            .with_trace(Channel::Cpu, Some(&h), 100.);
-        let empty = paint(&mut TraceGraph::new(Channel::Cpu).percent_axes(&fonts, false));
-        for delay in [0, 65, 400] {
-            clock::advance(std::time::Duration::from_millis(delay));
-            let frame = paint(&mut graph);
-            let pixel = |x: usize| {
-                let i = (596 * 80 + x) * 4;
-                frame[i..i + 4] != empty[i..i + 4]
-            };
-            assert!(pixel(160) && pixel(490));
-            assert!(!pixel(315));
         }
     }
 

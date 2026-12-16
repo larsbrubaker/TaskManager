@@ -172,9 +172,9 @@ fn column(style: Settings, width: f64, x: f64, count: usize) -> Option<(usize, f
     if !(0.0..=width).contains(&x) || width <= 0. {
         return None;
     }
-    let pitch = pitch(style, width);
-    let slot = ((width - x) / pitch).round() as usize;
-    let at = width - slot as f64 * pitch;
+    let axis = TimeAxis::new(style, width);
+    let slot = axis.nearest(x);
+    let at = axis.x(slot as f64);
     (slot < count && at >= -1e-6).then_some((slot, at.max(0.)))
 }
 
@@ -319,7 +319,7 @@ impl Inspection {
         let Some(target) = pointer else { return };
         let (slot, x, source) = match target {
             Target::Linked { slot, source } => {
-                let x = w - slot as f64 * pitch(graph.style, w);
+                let x = TimeAxis::new(graph.style, w).x(slot as f64);
                 if slot >= self.ages.len() || x < -1e-6 || h < 22. {
                     return;
                 }
@@ -349,14 +349,13 @@ impl Inspection {
             let caption = TraceGraph::age_label(&self.timeline, range, graph.style.language);
             lines.push((caption, v.text_color));
         }
-        // Older samples travel one pitch left. The incoming endpoint
-        // stays on the right edge while its height rolls into view.
-        let offset = if slot == 0 {
-            0.
-        } else {
-            (1. - progress) * pitch(graph.style, w)
-        };
-        let x = x + offset + 3.;
+        // Follow the very same fractional age as the moving trace.
+        let x = 3.
+            + if slot == 0 || progress >= 1. {
+                x
+            } else {
+                TimeAxis::new(graph.style, w).x(slot as f64 - 1. + progress)
+            };
         ctx.begin_path();
         ctx.move_to(x, 3.);
         ctx.line_to(x, h + 3.);
@@ -544,6 +543,8 @@ mod tests {
         let mut s = Settings::default();
         assert_eq!(column(s, 590., 590., 60), Some((0, 590.)));
         assert_eq!(column(s, 590., 0., 60), Some((59, 0.)));
+        assert_eq!(column(s, 590., 510., 3), None);
+        s.spacing = crate::settings::Spacing::Uniform;
         assert_eq!(column(s, 590., 560., 3), None);
         s.spacing = crate::settings::Spacing::Px16;
         assert_eq!(column(s, 320., 1., 60), Some((20, 0.)));

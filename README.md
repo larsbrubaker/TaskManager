@@ -558,19 +558,19 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   Hover over a graph to see the value and time of a reading. Live charts show
   elapsed time before the newest reading. Replay shows time from the start
   of the recording. Compressed columns show an average and the time range
-  it covers. Columns stay spaced by sample count, so changing the sampling
+  it covers. The horizontal axis follows sample age. Changing the sampling
   interval can change how much time separates adjacent points.
-  The chart settles while you inspect it and continues to receive new samples.
+  Live graphs keep moving under the pointer. Compressed and replay charts settle for inspection.
   The same readout is available on Summary’s CPU and memory charts and the
   CPU, GPU, NPU, memory, disk, network, energy, temperature and fan graphs in Performance.
   Choose the theme, temperature unit, display font (Noto Sans or
   Cascadia Code) and animation rate (off, 30, 60 or 120 fps). With no readable profile,
   Task Manager starts with motion off if the desktop or browser requests reduced
   motion. Otherwise it starts at 60 fps. A saved rate takes precedence.
-  Preview graph colors,
-  smoothing, dashed secondary lines, compression and history length. Graphs fit
-  the chart by default. Fixed spacing keeps each update 2, 4, 8, 12 or 16 logical
-  pixels apart and clips older points when space runs out. On larger Summary
+  Settings → Graphs → Pixels per update defaults to Recent detail. Readings spread out
+  on the right and gradually move closer together as they age. Even spacing fits the
+  same readings uniformly. Fixed spacing keeps each update 2, 4, 8, 12 or 16 logical
+  pixels apart and clips older points when space runs out. Compression uses even columns. On larger Summary
   plots, compression labels show the maximum samples per column. Older
   columns stay in place while a group fills. The memory scale follows peaks
   as they enter and leave the chart.

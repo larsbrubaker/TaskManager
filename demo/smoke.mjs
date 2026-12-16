@@ -693,8 +693,8 @@ try {
   await page.waitForTimeout(200);
   assert(end.equals(await sample()), "Replay did not return to the same sample");
   await page.screenshot({ path: `${output}/web-replay.png` });
-  // The CPU trace ends at x=724 and shows 60 samples across 417 px.
-  const previousX = 724 - Math.round(417 / 59);
+  // The eased CPU axis spans x=307..724. Pick the second newest of 60 points.
+  const previousX = 307 + Math.round(417 * (6 ** (58 / 59) - 1) / 5);
   await page.mouse.move(previousX, 220);
   await page.waitForTimeout(180);
   assert(end.equals(await sample()), "Hover changed replay position");

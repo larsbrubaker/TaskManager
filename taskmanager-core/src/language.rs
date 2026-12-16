@@ -86,10 +86,11 @@ impl Language {
                 "Suaviza la línea entre lecturas consecutivas."
             }
             "Pixels per update" => "Píxeles por actualización",
-            "Fit the chart or set the gap between samples." => {
-                "Ajusta el ancho o fija el espacio entre muestras."
+            "Expand recent history, use even spacing or set a fixed gap." => {
+                "Amplía lo reciente, usa espacios iguales o fija la separación."
             }
-            "Fit to chart" => "Ajustar al gráfico",
+            "Recent detail" => "Detalle reciente",
+            "Even spacing" => "Espacio uniforme",
             "Color by resource" => "Color por recurso",
             "Give each resource a distinct chart color." => {
                 "Asigna un color distinto a cada recurso."
