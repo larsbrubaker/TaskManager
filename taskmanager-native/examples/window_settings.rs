@@ -227,7 +227,7 @@ fn icons(window: &Window) -> (isize, isize) {
 fn check_meter_and_close(app: &mut App, window: &Arc<Window>, state: &AppState) {
     use taskmanager_core::settings::MeterIcon;
     #[cfg(target_os = "macos")]
-    let original = dock::initial_icon();
+    let original = dock::initial_icon(window);
     #[cfg(any(windows, target_os = "macos"))]
     let mut desktop = desktop::Desktop::new(window.clone());
     #[cfg(windows)]

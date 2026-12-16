@@ -17,31 +17,31 @@ pub(super) struct Dock {
 fn meter_bitmap(
     mode: MeterIcon,
     r: Readings,
+    side: u32,
 ) -> Result<objc2_core_foundation::CFRetained<objc2_core_graphics::CGImage>, String> {
     use objc2_core_foundation::CFData;
     use objc2_core_graphics::{
         CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGImage,
         CGImageAlphaInfo,
     };
-    // Give AppKit 2× artwork at its usual 128-point size. Avoid
-    // encoding and decoding a PNG on the UI thread for each sample.
-    const SIDE: usize = 256;
-    let rgba = r.pixels(mode, SIDE as u32);
+    // Avoid encoding and decoding a PNG on the UI thread for each sample.
+    let rgba = r.pixels(mode, side);
+    let side = side as usize;
     let bytes = CFData::from_bytes(&rgba);
     let provider =
         CGDataProvider::with_cf_data(Some(&bytes)).ok_or("Dock image data unavailable")?;
     // SAFETY: the sRGB name is an immutable system color-space constant.
     let srgb = unsafe { objc2_core_graphics::kCGColorSpaceSRGB };
     let rgb = CGColorSpace::with_name(Some(srgb)).ok_or("Dock color space unavailable")?;
-    // SAFETY: no decode table. The provider retains a copy of SIDE
+    // SAFETY: no decode table. The provider retains a copy of side
     // complete RGBA8 rows with straight alpha last.
     unsafe {
         CGImage::new(
-            SIDE,
-            SIDE,
+            side,
+            side,
             8,
             32,
-            SIDE * 4,
+            side * 4,
             Some(&rgb),
             CGBitmapInfo(CGImageAlphaInfo::Last.0),
             Some(&provider),
@@ -57,6 +57,7 @@ impl Dock {
     #[cfg(target_os = "macos")]
     pub(super) fn apply(&mut self, _: &Window, mode: MeterIcon, r: Readings) -> Result<(), String> {
         use objc2::{AllocAnyThread, MainThreadMarker};
+        use objc2_app_kit::NSBitmapImageRep;
         use objc2_foundation::{NSCopying, NSSize};
         let mtm = MainThreadMarker::new().ok_or("Dock updates require the main thread")?;
         let app = NSApplication::sharedApplication(mtm);
@@ -74,8 +75,17 @@ impl Dock {
                         .copy(),
                 );
             }
-            let bitmap = meter_bitmap(mode, r)?;
-            NSImage::initWithCGImage_size(NSImage::alloc(), &bitmap, NSSize::new(128., 128.))
+            // AppKit rasterizes the application icon at the screen scale.
+            // Render each size directly to keep segment edges sharp on both.
+            let size = NSSize::new(128., 128.);
+            let image = NSImage::initWithSize(NSImage::alloc(), size);
+            for side in [128, 256] {
+                let bitmap = meter_bitmap(mode, r, side)?;
+                let rep = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), &bitmap);
+                rep.setSize(size);
+                image.addRepresentation(&rep);
+            }
+            image
         };
         // SAFETY: image is a valid retained NSImage, and we are on the main thread.
         unsafe { app.setApplicationIconImage(Some(&image)) };
@@ -165,13 +175,15 @@ fn dock_bitmap_preserves_the_full_resolution_rgba_meter() {
                 gpu,
                 memory: Some(100),
             };
-            let image = meter_bitmap(mode, readings).unwrap();
-            assert_eq!(CGImage::width(Some(&image)), 256);
-            assert_eq!(CGImage::height(Some(&image)), 256);
-            assert_eq!(CGImage::alpha_info(Some(&image)), CGImageAlphaInfo::Last);
-            let provider = CGImage::data_provider(Some(&image)).unwrap();
-            let bytes = CGDataProvider::data(Some(&provider)).unwrap().to_vec();
-            assert!(bytes == readings.pixels(mode, 256), "{mode:?} {gpu:?}");
+            for side in [128, 256] {
+                let image = meter_bitmap(mode, readings, side).unwrap();
+                assert_eq!(CGImage::width(Some(&image)), side as usize);
+                assert_eq!(CGImage::height(Some(&image)), side as usize);
+                assert_eq!(CGImage::alpha_info(Some(&image)), CGImageAlphaInfo::Last);
+                let provider = CGImage::data_provider(Some(&image)).unwrap();
+                let bytes = CGDataProvider::data(Some(&provider)).unwrap().to_vec();
+                assert!(bytes == readings.pixels(mode, side), "{mode:?} {gpu:?}");
+            }
         }
     }
 }

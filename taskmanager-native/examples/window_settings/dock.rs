@@ -19,8 +19,8 @@ fn srgb() -> objc2_core_foundation::CFRetained<CGColorSpace> {
     CGColorSpace::with_name(Some(unsafe { objc2_core_graphics::kCGColorSpaceSRGB })).unwrap()
 }
 
-fn read(icon: &NSImage) -> Retained<CGImage> {
-    let mut proposal = NSRect::new(NSPoint::new(0., 0.), NSSize::new(256., 256.));
+fn read(icon: &NSImage, side: usize) -> Retained<CGImage> {
+    let mut proposal = NSRect::new(NSPoint::new(0., 0.), NSSize::new(side as f64, side as f64));
     // SAFETY: proposal is writable and there are no hint objects.
     unsafe { icon.CGImageForProposedRect_context_hints(&mut proposal, None, None) }.unwrap()
 }
@@ -48,29 +48,40 @@ fn raster(source: &CGImage, side: usize, rgb: &CGColorSpace) -> Vec<u8> {
     pixels
 }
 
-pub(super) struct Capture {
+pub(super) struct Original {
+    native_side: usize,
+    icon: Capture,
+}
+struct Capture {
     pixels: Vec<u8>,
     description: Option<String>,
 }
-pub(super) fn initial_icon() -> Capture {
+pub(super) fn initial_icon(window: &Window) -> Original {
     // Ensure Off restores a real description, even for an unbundled test binary.
     current().setAccessibilityDescription(Some(&objc2_foundation::NSString::from_str(
         "Original test icon",
     )));
     let original = capture();
     assert_eq!(original.description.as_deref(), Some("Original test icon"));
-    original
+    Original {
+        native_side: if window.scale_factor() >= 2. {
+            256
+        } else {
+            128
+        },
+        icon: original,
+    }
 }
 
 fn capture() -> Capture {
     let image = current();
     Capture {
-        pixels: raster(&read(&image), 256, &srgb()),
+        pixels: raster(&read(&image, 256), 256, &srgb()),
         description: image.accessibilityDescription().map(|s| s.to_string()),
     }
 }
 
-pub(super) fn verify(desktop: &mut desktop::Desktop, state: &AppState, original: &Capture) {
+pub(super) fn verify(desktop: &mut desktop::Desktop, state: &AppState, original: &Original) {
     let mode = state.settings().live_icon;
     assert!(!desktop.sync(state));
     assert_eq!(state.settings_notice(), None);
@@ -82,10 +93,10 @@ pub(super) fn verify(desktop: &mut desktop::Desktop, state: &AppState, original:
     let icon = current();
     if mode == MeterIcon::Off {
         assert!(
-            repeated.pixels == original.pixels,
+            repeated.pixels == original.icon.pixels,
             "original Dock artwork was not restored"
         );
-        assert_eq!(repeated.description, original.description);
+        assert_eq!(repeated.description, original.icon.description);
         eprintln!("Restored original Dock icon");
         return;
     }
@@ -95,22 +106,24 @@ pub(super) fn verify(desktop: &mut desktop::Desktop, state: &AppState, original:
         .iter()
         .map(|r| (r.pixelsWide(), r.pixelsHigh()))
         .collect();
+    let native = original.native_side;
+    let n = native as isize;
     assert!(
-        sizes.contains(&(256, 256)),
-        "{mode:?} needs 2× artwork, found {sizes:?}"
+        sizes.contains(&(n, n)),
+        "{mode:?} needs {native}px artwork, found {sizes:?}"
     );
     let readings = state.desktop_readings();
     eprintln!(
         "AppKit {mode:?} sizes {sizes:?}, description {:?}",
         icon.accessibilityDescription()
     );
-    let source = read(&icon);
+    let source = read(&icon, native);
     let rgb = srgb();
-    let reference = readings.pixels(mode, 256);
+    let reference = readings.pixels(mode, native as u32);
     for side in [32, 64, 128, 256] {
         let pixels = raster(&source, side, &rgb);
         check_channels(mode, side, &pixels);
-        if side == 256 {
+        if side == native {
             for (i, (actual, expected)) in pixels
                 .as_chunks::<4>()
                 .0
@@ -144,7 +157,7 @@ pub(super) fn verify(desktop: &mut desktop::Desktop, state: &AppState, original:
 
 // Changing the language must refresh the spoken readings without repainting
 // the artwork. A changed measurement must replace both at the same time.
-pub(super) fn check_updates(desktop: &mut desktop::Desktop, state: &AppState, original: &Capture) {
+pub(super) fn check_updates(desktop: &mut desktop::Desktop, state: &AppState, original: &Original) {
     use taskmanager_core::language::Language;
     let initial = capture();
     let before = state.desktop_readings();
