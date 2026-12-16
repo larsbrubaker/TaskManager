@@ -175,7 +175,72 @@ impl Inventory {
     }
 }
 
+impl Preview {
+    pub(in crate::ui::pages::settings) fn restore(
+        &self,
+        floating: bool,
+        saved: crate::state::SettingsLocation,
+    ) {
+        let mut mix = self.0.borrow_mut();
+        mix.floating = floating;
+        mix.restore = Some(saved);
+    }
+}
+
 impl Mix {
+    // Resolve persisted choices only once the first readings are available.
+    // A missing adapter uses the same fallback as a hot unplug.
+    pub(super) fn restore_selection(&mut self, choices: &[bool; CHOICES.len()], samples: u64) {
+        let Some(saved) = self.restore.take() else {
+            return;
+        };
+        let Some((plot, ..)) = CHOICES
+            .into_iter()
+            .find(|(_, _, id, _)| *id == saved.preview)
+        else {
+            return;
+        };
+        let entries = self.inventory.entries(plot);
+        let enabled = choices[plot as usize];
+        // CPU deltas and rate counters can first appear on sample two.
+        // A user choice cancels this pending restore immediately.
+        if samples < 2
+            && (!enabled
+                || saved
+                    .source
+                    .as_ref()
+                    .is_some_and(|key| !entries.iter().any(|(id, _)| id == key)))
+        {
+            self.restore = Some(saved);
+            return;
+        }
+        if !enabled {
+            return;
+        }
+        self.selected = plot;
+        self.shown = plot;
+        self.selected_ids[plot as usize] = saved.source.and_then(|key| {
+            if entries.iter().any(|(id, _)| id == &key) {
+                return Some(key);
+            }
+            let (_, adapter) = key.split_once(':')?;
+            entries
+                .iter()
+                .find(|(id, _)| id.strip_prefix("overview:") == Some(adapter))
+                .map(|(id, _)| id.clone())
+        });
+        self.pin_device();
+        self.shown_id = self.selected_id().map(str::to_owned);
+        self.revision = self.revision.wrapping_add(1);
+    }
+    fn remember(&mut self, state: &AppState) {
+        self.restore = None;
+        state.remember_settings(self.floating, |loc| {
+            loc.preview = CHOICES[self.selected as usize].2.into();
+            loc.source = self.selected_id().map(str::to_owned);
+        });
+    }
+
     // Capture the default only when the graph is first opened. A later
     // machine refresh can reorder devices without changing the live history.
     pub(super) fn pin_device(&mut self) {
@@ -367,7 +432,9 @@ impl Preview {
                             .with_active_fn(|| false)
                             .with_name(id)
                             .on_click(move || {
-                                click.0.borrow_mut().choose(plot, s.settings().motion);
+                                let mut mix = click.0.borrow_mut();
+                                mix.choose(plot, s.settings().motion);
+                                mix.remember(&s);
                                 agg_gui::animation::request_draw();
                             }),
                     ));
@@ -499,6 +566,7 @@ fn build(s: &AppState, f: &Fonts, preview: &Preview) -> Option<View> {
                 return;
             }
             mix.selected_ids[plot as usize] = Some(id.clone());
+            mix.remember(&state);
             mix.transition(state.settings().motion);
             agg_gui::animation::request_draw();
         });

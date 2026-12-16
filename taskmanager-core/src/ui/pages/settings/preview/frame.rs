@@ -46,3 +46,65 @@ pub(super) fn faded(
             .add(Box::new(fade)),
     )
 }
+
+impl Preview {
+    pub(in crate::ui::pages::settings) fn chart(&self, s: &AppState, f: &Fonts) -> View {
+        let (key, state, f, version, preview) =
+            (s.clone(), s.clone(), f.clone(), self.clone(), self.clone());
+        let cursor = crate::ui::instruments::LinkedCursor::default();
+        let graph = Rebuilder::new(
+            revision_of(move || {
+                (
+                    key.settings_version(),
+                    key.telemetry().map(|d| d.generation()),
+                    version.0.borrow().revision,
+                )
+            }),
+            move || {
+                let Some(data) = state.telemetry() else {
+                    return Box::new(label(&f, f.tr("Waiting for CPU readings…"), 14.));
+                };
+                let prefs = state.settings();
+                let plot = preview.0.borrow().shown;
+                let needs_device =
+                    matches!(plot, Plot::Disk | Plot::Network | Plot::Gpu | Plot::Npu);
+                let all = if needs_device {
+                    data.latest()
+                        .map(|s| devices::devices(&data, s, prefs))
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                let (network, disk) = summary::transfer_devices(&data, &all);
+                let mix = preview.0.borrow();
+                let chosen = mix.shown_id.as_deref().and_then(|id| {
+                    all.iter().find(|d| match (&d.id, plot) {
+                        (SeriesId::GpuUtil(key), Plot::Gpu)
+                        | (SeriesId::NetRx(key), Plot::Network)
+                        | (SeriesId::DiskRead(key), Plot::Disk) => id
+                            .split_once(':')
+                            .is_some_and(|(_, adapter)| adapter == key),
+                        (SeriesId::NpuActive(key), Plot::Npu) => id == key,
+                        _ => false,
+                    })
+                });
+                let device = chosen.or(match plot {
+                    Plot::Cpu | Plot::Memory | Plot::Energy | Plot::Thermals => None,
+                    Plot::Npu => all.iter().find(|d| {
+                        matches!(d.id, SeriesId::NpuActive(_)) && d.inventory_cores.is_none()
+                    }),
+                    Plot::Gpu => all.iter().find(|d| matches!(d.id, SeriesId::GpuUtil(_))),
+                    Plot::Disk => disk,
+                    Plot::Network => network,
+                });
+                if needs_device && device.is_none() {
+                    return Box::new(label(&f, f.tr("Waiting for data…"), 14.));
+                }
+                panel(&data, &f, prefs, device, preview.clone(), &cursor)
+            },
+        )
+        .with_h_anchor(HAnchor::STRETCH)
+        .with_v_anchor(VAnchor::STRETCH);
+        fixed(navigation::PREVIEW, Box::new(graph))
+    }
+}

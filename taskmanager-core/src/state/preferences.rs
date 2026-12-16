@@ -11,6 +11,7 @@ pub(super) struct Preferences {
     desktop_notice: RefCell<Vec<String>>,
     version: Cell<u64>,
     pid: Cell<Option<crate::Pid>>,
+    locations: RefCell<[SettingsLocation; 2]>,
     pinned_page: Cell<Option<Page>>,
     pinned_theme: Cell<Option<crate::ThemeChoice>>,
     desktop: Cell<bool>,
@@ -24,6 +25,16 @@ pub(super) struct Preferences {
     title: Rc<RefCell<String>>,
 }
 
+/// Each layout has its own navigation history. Persist semantic choices
+/// because localized labels, section counts and menu indices can all change.
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(crate) struct SettingsLocation {
+    pub section: String,
+    pub preview: String,
+    pub source: Option<String>,
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Profile {
     #[serde(flatten)]
@@ -31,12 +42,37 @@ struct Profile {
     #[serde(default)]
     page: String,
     #[serde(default)]
+    return_page: Option<String>,
+    #[serde(default)]
+    settings_page: SettingsLocation,
+    #[serde(default)]
+    settings_window: SettingsLocation,
+    #[serde(default)]
     cpu_view: CpuMode,
     #[serde(default)]
     device: Option<crate::SeriesId>,
 }
 
 impl AppState {
+    pub(crate) fn settings_location(&self, floating: bool) -> SettingsLocation {
+        self.inner.preferences.locations.borrow()[usize::from(floating)].clone()
+    }
+    pub(crate) fn remember_settings(
+        &self,
+        floating: bool,
+        edit: impl FnOnce(&mut SettingsLocation),
+    ) {
+        let mut next = self.settings_location(floating);
+        edit(&mut next);
+        let mut locations = self.inner.preferences.locations.borrow_mut();
+        let current = &mut locations[usize::from(floating)];
+        if *current != next {
+            *current = next;
+            drop(locations);
+            self.save_preferences();
+        }
+    }
+
     pub(crate) fn appearance_version(&self) -> u64 {
         (self.theme_version() << 1) | self.settings().language as u64
     }
@@ -248,10 +284,17 @@ impl AppState {
     ) {
         let p = &self.inner.preferences;
         let mut destination = self.page();
+        let mut return_page = None;
         let result = store.load().and_then(|text| match text {
             Some(json) => {
                 let profile = serde_json::from_str::<Profile>(&json).map_err(|e| e.to_string())?;
                 destination = Page::from_id(&profile.page).unwrap_or(destination);
+                return_page = profile
+                    .return_page
+                    .as_deref()
+                    .and_then(Page::from_id)
+                    .filter(|&page| page != Page::Settings);
+                *p.locations.borrow_mut() = [profile.settings_page, profile.settings_window];
                 self.inner.cpu_mode.set(profile.cpu_view);
                 *self.inner.device.borrow_mut() =
                     profile.device.unwrap_or(crate::SeriesId::CpuTotal);
@@ -277,6 +320,11 @@ impl AppState {
         }
         *p.store.borrow_mut() = None;
         self.set_page(page.unwrap_or(destination));
+        if destination == Page::Settings {
+            self.inner
+                .before_settings
+                .set(return_page.unwrap_or_default());
+        }
         p.pinned_page.set(page.map(|_| destination));
         *p.store.borrow_mut() = Some(store);
         self.install_settings(settings);
@@ -344,14 +392,14 @@ impl AppState {
             next.theme = saved;
         }
         if let Some(store) = p.store.borrow().as_ref() {
+            let page = p.pinned_page.get().unwrap_or_else(|| self.page());
             let result = serde_json::to_string_pretty(&Profile {
                 settings: next,
-                page: p
-                    .pinned_page
-                    .get()
-                    .unwrap_or_else(|| self.page())
-                    .id()
-                    .into(),
+                page: page.id().into(),
+                return_page: (page == Page::Settings)
+                    .then(|| self.inner.before_settings.get().id().into()),
+                settings_page: self.settings_location(false),
+                settings_window: self.settings_location(true),
                 cpu_view: self.cpu_mode(),
                 device: Some(self.device()),
             })

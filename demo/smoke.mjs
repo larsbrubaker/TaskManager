@@ -599,8 +599,9 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.classList.contains("dark")), false);
   assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).smooth, saved), false);
   await page.screenshot({ path: `${output}/web-light.png` });
-  // Verify the app loaded both preferences by toggling them back.
-  await page.mouse.click(65, 773);
+  await waitForKey("restored-network", [76, 188, 240]);
+  // Reload goes straight to Graphs. Return to Appearance to toggle curves.
+  await page.mouse.click(440, 74);
   await page.waitForTimeout(450);
   await page.mouse.click(1085, 570);
   await page.waitForFunction(key => JSON.parse(localStorage.getItem(key))?.smooth === true, saved);
@@ -624,9 +625,10 @@ try {
       await ready();
       assert.equal(await page.evaluate(key => localStorage.getItem(key), saved), preferences);
       assert.deepEqual(errors, []);
-      await page.mouse.click(65, 773);
+      await page.mouse.click(440, 74);
       await page.waitForTimeout(300);
       await page.mouse.click(590, 74);
+      await page.waitForFunction(key => JSON.parse(localStorage.getItem(key)).settings_page.section === "Graphs", saved);
       await page.evaluate(async count => {
         for (let i = 0; i < count; i++) await new Promise(requestAnimationFrame);
       }, frames);

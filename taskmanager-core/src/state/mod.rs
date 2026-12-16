@@ -26,6 +26,7 @@ pub(crate) use browse::{Browse, DiskScope};
 pub(crate) mod diagnostics;
 mod monitor;
 mod preferences;
+pub(crate) use preferences::SettingsLocation;
 pub mod recorder;
 pub mod system;
 mod theme;

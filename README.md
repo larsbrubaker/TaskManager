@@ -28,7 +28,7 @@ Use these shortcuts while the desktop window is active.
 | Show or hide the sidebar | Cmd+B | Ctrl+B |
 | Select the current page’s search text | Cmd+F | Ctrl+F |
 
-Settings keeps section names visible at 800 × 600 in English and Spanish.
+Settings remembers your section and graph source separately for the page and the floating window. Section names fit at 800 × 600 in English and Spanish.
 The highlight slides and changes width to fit the destination. When the
 names no longer fit, hover over a section icon to see its name.
 

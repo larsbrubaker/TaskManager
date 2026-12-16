@@ -109,7 +109,18 @@ pub(super) fn build(
                 )),
         )
     };
-    let offset = navigation.0.borrow().offset.clone();
+    let offset = {
+        let mut position = navigation.0.borrow_mut();
+        if position.highlights.is_empty() {
+            let saved = controls.state.settings_location(floating);
+            if let Some(index) = stops.iter().position(|s| s.name == saved.section) {
+                position.active = index;
+                position.pinned = true;
+            }
+            position.preview.restore(floating, saved);
+        }
+        position.offset.clone()
+    };
     let scroll = ScrollView::new(content)
         .vertical(true)
         .horizontal(false)
@@ -440,11 +451,16 @@ impl Widget for Panel {
         self.navigation
             .preview()
             .advance(&self.controls.state, size.width, || menu_open(self));
-        self.navigation.0.borrow_mut().advance(
-            &self.stops,
-            limit,
-            self.controls.state.settings().motion,
-        );
+        let mut position = self.navigation.0.borrow_mut();
+        let previous = position.active;
+        position.advance(&self.stops, limit, self.controls.state.settings().motion);
+        if previous != position.active {
+            let name = self.stops[position.active].name;
+            self.controls
+                .state
+                .remember_settings(self.floating, |loc| loc.section = name.into());
+        }
+        drop(position);
         self.children[0].layout(Size::new(size.width, height));
         self.children[0].set_bounds(Rect::new(0., 0., size.width, height));
         let (mut x, span) = self.track(size.width);
