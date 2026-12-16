@@ -7,7 +7,7 @@ use std::{cell::RefCell, ops::Range};
 
 impl TraceGraph {
     pub(crate) fn logical_grid(mut self, count: usize) -> Self {
-        if count >= 32
+        if count >= 8
             && !self.style.dashed_overlay()
             && !self.style.compress
             && self.style.spacing.pixels().is_none()
@@ -106,7 +106,7 @@ impl Strip {
             || scale != t.sy
             || t.shx != 0.
             || t.shy != 0.
-            || width * height * scale * scale > 65536.
+            || width * height * scale * scale > 131072.
             || w < 60.
         {
             return draw(ctx, Part::All);
@@ -195,7 +195,8 @@ mod tests {
     #[test]
     fn rolling_cache_requires_solid_fixed_scale_traces() {
         let default = Settings::default();
-        assert!(grid(default, 10).strip.is_none());
+        assert!(grid(default, 2).strip.is_none());
+        assert!(grid(default, 10).strip.is_some());
         for style in [
             Settings {
                 dashed: true,

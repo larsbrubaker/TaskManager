@@ -44,13 +44,13 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
 
 - **Summary** shows recent activity and the busiest processes that fit in the window. Click a process to
   inspect it or a resource card to see its history.
-- **Performance** lets you switch between overall CPU use, individual logical
-  CPUs, core classes and NUMA nodes where available. Hover over a group
+- **Performance** opens with logical CPUs when available. You can also select
+  overall use, core classes or NUMA nodes. Hover over a group
   heading to see its logical processor indices. Hover over a graph to compare
   every core, class or node at the same instant. The header shows the selected
   processor’s utilization and kernel time, with the sample range for compressed
-  averages. Move off the graph to return to live values. TaskManager keeps your CPU
-  view as you switch devices or replay a compatible recording. When a selected
+  averages. Move off the graph to return to live values. TaskManager restores your page,
+  Performance device and CPU view on launch. When a selected
   device is out of view, the list scrolls with the highlight. Scroll manually
   to interrupt the move. Disk and network
   headlines show the higher of the two transfer rates. Open Disk Space or

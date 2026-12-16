@@ -2,7 +2,15 @@
 
 All notable changes to TaskManager are documented here.
 
-## Unreleased
+## 0.2.1
+
+- Live graphs scroll for the full sample interval, including while you inspect individual CPU histories. Reduced motion still shows new readings immediately.
+- Performance starts with logical CPU graphs where available. Larger windows give the graphs more height. TaskManager remembers your page, device and CPU view across launches.
+- CPU grids reuse unchanged parts of the trace to speed up high-resolution displays.
+- Disk Space shows scan completion times. Performance and Settings can plot average disk queue depth.
+- Settings keeps its controls accessible during resize and lets you retry a failed global shortcut.
+
+## Earlier releases
 
 ### Added
 - The workspace: `taskmanager-core` (readings, formatting, fonts and icons, widgets),
