@@ -82,6 +82,25 @@ pub enum Target {
     Choose,
     Root(PathBuf),
 }
+/// Session-only metadata. Record the time on the worker, even if the UI
+/// does not collect the result until the next visit to the foreground.
+#[derive(Clone)]
+pub struct CompletedScan {
+    pub target: Target,
+    pub report: Report,
+    pub finished: web_time::SystemTime,
+}
+
+impl Event {
+    pub fn completed(report: Report, target: Target) -> Self {
+        Self::Done(Box::new(CompletedScan {
+            target,
+            report,
+            finished: web_time::SystemTime::now(),
+        }))
+    }
+}
+
 pub enum Event {
     Progress {
         root: String,
@@ -89,7 +108,7 @@ pub enum Event {
         bytes: u64,
         errors: u64,
     },
-    Done(Box<Report>, Target),
+    Done(Box<CompletedScan>),
     Cancelled,
     Failed(String),
 }
@@ -160,6 +179,6 @@ pub(super) fn demo(target: Target) -> Result<Job, String> {
             report
         }
     };
-    let _ = tx.send(Event::Done(Box::new(report), target));
+    let _ = tx.send(Event::completed(report, target));
     Ok(job)
 }

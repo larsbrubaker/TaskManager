@@ -22,6 +22,7 @@ pub(crate) struct Browse {
     // The same startup menu index can mean a status or a source.
     pub category: Cell<(usize, bool)>,
     pub scan_index: Cell<usize>,
+    pub disk_sidebar: Rc<Cell<f64>>,
     pub scope: Cell<Option<DiskScope>>,
     pub disk_group: Rc<Cell<usize>>,
     pub treemap: Rc<Cell<bool>>,

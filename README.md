@@ -468,8 +468,8 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   bars always show the share of total scanned bytes. A folder can have a
   nonzero total even when none of its files made the top 100. Click All files
   to remove that filter. You can explore recorded scans the same way.
-  The ten most recent scans stay available during the session. Stop or leave
-  the page to cancel a scan. Demo scans use simulated files.
+  History shows the last ten scans with UTC completion times. Select one to revisit it.
+  Stop or leave the page to cancel a scan. Demo scans use simulated files.
 - **Benchmarks** measures the device running the app, even in demo mode. Choose
   a 64-bit integer mix, a double-precision logistic map or a 1 MiB memory copy.
   Desktop CPU tests run a single thread followed by up to 64 parallel workers. The browser runs

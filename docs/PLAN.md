@@ -674,7 +674,7 @@ Toolbar: volume menu, Group: File Size, View: Balls/Treemap, path; **Start** in 
 row. Left: BubbleMap on a dark square; scan SegmentBar with status ("Sample scan ·
 Complete"); collapsible **Largest Files (100 tracked)**. Right: volume card (name,
 capacity, used/free bar), **File Type** legend with sizes, **Largest Folders**,
-**History** of scans. The scanner is a small parallel walker (jwalk) shared in spirit
+**History** of the last ten scans with UTC timestamps. The selection slides between rows and keeps history in place as the folder breakdown changes. The scanner is a small parallel walker (jwalk) shared in spirit
 with HDTreeMap but implemented here.
 
 ### 5.15 Benchmarks — `app/15-benchmarks.png`

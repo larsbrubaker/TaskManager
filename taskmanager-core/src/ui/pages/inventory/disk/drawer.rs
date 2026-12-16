@@ -108,6 +108,16 @@ impl Widget for Drawer {
         self.disk.geometry.set_remaining_height(h - goal);
         let map = Size::new(size.width, size.height - h);
         self.children[0].layout(map);
+        // Only a history click requests re-anchoring. Measure the new
+        // breakdown before applying the offset, without a frame at the old one.
+        if let Some(bottom) = self.disk.history_anchor.take() {
+            let offset = &self.disk.files.view.disk_sidebar;
+            let target = (self.disk.sidebar_max.get() - bottom).max(0.);
+            if (target - offset.get()).abs() > 0.5 {
+                offset.set(target);
+                self.children[0].layout(map);
+            }
+        }
         self.children[0].set_bounds(Rect::new(0., h, map.width, map.height));
         if h > 10. {
             if self.children.len() == 1 {

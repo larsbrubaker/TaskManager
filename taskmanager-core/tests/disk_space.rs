@@ -453,3 +453,87 @@ fn disk_drawer_keeps_its_clock_across_appearance_and_frame_rate_changes() {
     h.frame();
     assert_eq!(h.rect("disk-map").height, top);
 }
+
+#[test]
+fn repeated_scans_keep_the_reviewed_history_row_visible() {
+    let _time = clock::scoped_virtual(None);
+    let mut h = open();
+    for _ in 0..11 {
+        h.click("disk-start");
+    }
+    advance(&mut h, 450);
+    h.app.on_mouse_wheel(990., 412., -2200.);
+    advance(&mut h, 500);
+    let last = h.rect("disk-history-9");
+    assert!(last.y > 35. && last.y < 240., "{last:?}");
+    h.click("disk-history-9");
+    advance(&mut h, 250);
+    assert_eq!(h.rect("disk-history-9"), last);
+    h.click("file-tile-0");
+    assert_eq!(h.rect("disk-history-9"), last);
+}
+
+#[test]
+fn history_highlight_reverses_from_its_painted_position_and_retains_completion_time() {
+    let _time = clock::scoped_virtual(None);
+    let mut h = open();
+    h.size = Size::new(1100., 850.);
+    h.frame();
+    let first = h.label_text("disk-time-0");
+    assert!(
+        first.contains("UTC") && first.ends_with("100 files"),
+        "{first}"
+    );
+    h.click("disk-start");
+    h.click("disk-start");
+    advance(&mut h, 400);
+    let marker = |h: &Harness| h.rect("disk-history-marker").y;
+    let start = marker(&h);
+    h.click("disk-history-2");
+    assert_eq!(marker(&h), start);
+    advance(&mut h, 75);
+    let mid = marker(&h);
+    assert!(mid < start && mid > start - 92.);
+    h.click("disk-history-0");
+    assert_eq!(marker(&h), mid);
+    advance(&mut h, 80);
+    assert!(marker(&h) > mid);
+    h.state.edit_settings(|s| s.motion = Motion::Off);
+    h.frame();
+    assert_eq!(marker(&h), start);
+    h.click("disk-history-1");
+    assert_eq!(marker(&h), start - 46.);
+    assert_eq!(h.label_text("disk-time-2"), first);
+    if let Some(path) = std::env::var_os("TASKMANAGER_HISTORY_PREVIEW") {
+        let mut fb = agg_gui::Framebuffer::new(1100, 850);
+        h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+        std::fs::write(
+            path,
+            agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 1100, 850).unwrap(),
+        )
+        .unwrap();
+    }
+    h.click("disk-clear");
+    assert!(!h.visible("disk-history-marker"));
+}
+
+#[test]
+fn switching_between_short_and_long_breakdowns_keeps_history_under_the_pointer() {
+    let _time = clock::scoped_virtual(None);
+    let mut h = open();
+    for _ in 0..5 {
+        h.click("Scan Downloads");
+        h.click("disk-start");
+    }
+    advance(&mut h, 400);
+    h.app.on_mouse_wheel(990., 412., -2200.);
+    advance(&mut h, 500);
+    let bottom = h.rect("disk-history-9");
+    assert!(bottom.y > 40.);
+    h.click("disk-history-9");
+    assert_eq!(h.label_text("inventory-count"), "4 of 4 shown");
+    assert_eq!(h.rect("disk-history-9"), bottom);
+    h.click("disk-history-8");
+    assert_eq!(h.label_text("inventory-count"), "100 of 100 shown");
+    assert_eq!(h.rect("disk-history-9"), bottom);
+}

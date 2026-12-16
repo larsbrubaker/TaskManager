@@ -45,7 +45,7 @@ pub fn start(target: Target) -> Result<Job, String> {
                         })
                     });
                 match run {
-                    Ok(report) => Event::Done(Box::new(report), target),
+                    Ok(report) => Event::completed(report, target),
                     Err(_) if stop.load(Ordering::Relaxed) => Event::Cancelled,
                     Err(error) => Event::Failed(error),
                 }
@@ -299,10 +299,10 @@ fn selected_folder_job_reports_progress_and_returns_exact_root() {
     loop {
         match job.updates.recv_timeout(Duration::from_secs(5)).unwrap() {
             Event::Progress { .. } => saw_progress = true,
-            Event::Done(report, Target::Root(path)) => {
+            Event::Done(scan) => {
                 assert!(saw_progress);
-                assert_eq!(path, root);
-                assert_eq!(report.file_sizes, [6]);
+                assert!(matches!(scan.target, Target::Root(path) if path == root));
+                assert_eq!(scan.report.file_sizes, [6]);
                 break;
             }
             _ => panic!("folder scan failed"),

@@ -122,7 +122,10 @@ pub(super) fn sidebar(disk: &Rc<Disk>, f: &Fonts, d: &Listing) -> View {
                 ),
                 1.,
             )
-            .add(Box::new(label(f, format_bytes(value), 13.).with_dim(true))),
+            .add(Box::new(
+                label(f, format_bytes(value), 13.)
+                    .with_color(crate::theme::caption_color(&current_visuals())),
+            )),
         )
     };
     let volumes = disk.volumes.data.borrow();
@@ -153,7 +156,7 @@ pub(super) fn sidebar(disk: &Rc<Disk>, f: &Fonts, d: &Listing) -> View {
                         format!("{} {}   ·   {} {}", r[1], f.tr("used"), r[2], f.tr("free")),
                         13.,
                     )
-                    .with_dim(true),
+                    .with_color(crate::theme::caption_color(&current_visuals())),
                 ));
         }
     }
@@ -204,6 +207,8 @@ pub(super) fn sidebar(disk: &Rc<Disk>, f: &Fonts, d: &Listing) -> View {
                     .secondary()
                     .on_click(move || {
                         clear.state().diagnostics().scans.clear();
+                        clear.history_slide.take();
+                        clear.files.view.disk_sidebar.set(0.);
                         clear.files.view.scan_index.set(0);
                         clear.files.view.scope.set(None);
                         clear.change();
@@ -215,27 +220,89 @@ pub(super) fn sidebar(disk: &Rc<Disk>, f: &Fonts, d: &Listing) -> View {
             info = info.add(Box::new(
                 label(f, f.tr("Completed scans appear here."), 13.).with_dim(true),
             ));
-        }
-        for (i, (_, item)) in history.scans.iter().enumerate() {
-            let Some(scan) = item.scan.as_ref() else {
-                continue;
-            };
-            let restore = disk.clone();
-            let caption = format!("{}   ·   {} {}", scan.root, scan.files, f.tr("files"));
-            info = info.add(Box::new(
-                Clickable::new(line(&caption, scan.bytes, None))
-                    .with_h_anchor(HAnchor::STRETCH)
-                    .with_name(format!("disk-history-{i}"))
-                    .with_tooltip(&item.note)
-                    .on_click(move || {
-                        if !restore.busy() {
-                            restore.restore(i, None);
-                        }
-                    }),
+        } else {
+            let items = history
+                .scans
+                .iter()
+                .enumerate()
+                .map(|(i, item)| {
+                    let Some(scan) = item.report.scan.as_ref() else {
+                        return Box::new(label(f, f.tr("Unavailable"), 13.)) as View;
+                    };
+                    let root = &scan.root;
+                    let (files, bytes) = (scan.files, scan.bytes);
+                    let stamp = finished(item.finished);
+                    let detail = format!("{stamp}   ·   {files} {}", f.tr("files"));
+                    let title = format!(
+                        "{root}   ·   {}\n{detail}\n{}",
+                        format_bytes(bytes),
+                        f.tr(&item.report.note)
+                    );
+                    let entry = column()
+                        .with_gap(0.)
+                        .with_inner_padding(agg_gui::Insets::from_sides(9., 6., 0., 0.))
+                        .with_v_anchor(VAnchor::CENTER)
+                        .add(line(root, bytes, None))
+                        .add(Box::new(
+                            label(f, &detail, 12.)
+                                .with_name(format!("disk-time-{i}"))
+                                .with_color(crate::theme::caption_color(&current_visuals()))
+                                .with_ellipsis_if_clipped(true)
+                                .with_h_anchor(HAnchor::STRETCH),
+                        ));
+                    let restore = disk.clone();
+                    Box::new(
+                        Clickable::new(Box::new(entry))
+                            .with_h_anchor(HAnchor::STRETCH)
+                            .with_name(format!("disk-history-{i}"))
+                            .with_tooltip(title)
+                            .on_click(move || {
+                                if !restore.busy() {
+                                    // Type and folder counts above History can change.
+                                    // Preserve the distance to the end of the list.
+                                    restore.history_anchor.set(Some(
+                                        restore.sidebar_max.get()
+                                            - restore.files.view.disk_sidebar.get(),
+                                    ));
+                                    restore.restore(i, None);
+                                }
+                            }),
+                    ) as View
+                })
+                .collect();
+            info = info.add(navigation::list(
+                items,
+                disk.files.view.scan_index.get(),
+                navigation::RowStyle::Category(46.),
+                disk.history_slide.clone(),
+                disk.state().settings().motion,
+                "disk-history-marker",
             ));
         }
     }
-    card(column().add_flex(performance::scroll(Box::new(info)), 1.))
+    let scroll = performance::vertical_scroll(Box::new(info))
+        .with_max_scroll_cell(disk.sidebar_max.clone())
+        .with_offset_cell(disk.files.view.disk_sidebar.clone());
+    card(column().add_flex(Box::new(scroll), 1.))
+}
+
+fn finished(time: web_time::SystemTime) -> String {
+    let date = time
+        .duration_since(web_time::UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i128::try_from(d.as_nanos()).ok())
+        .and_then(|n| time::OffsetDateTime::from_unix_timestamp_nanos(n).ok());
+    let Some(t) = date else { return "—".into() };
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03} UTC",
+        t.year(),
+        u8::from(t.month()),
+        t.day(),
+        t.hour(),
+        t.minute(),
+        t.second(),
+        t.millisecond()
+    )
 }
 
 // Keep the denominator fixed to the whole scan, even when a search has

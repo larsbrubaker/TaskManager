@@ -35,10 +35,7 @@ pub struct Diagnostics {
     pub playing: bool,
     pub cursor: Option<usize>,
     pub version: u64,
-    pub scans: VecDeque<(
-        crate::platform::disk::Target,
-        crate::platform::inventory::Report,
-    )>,
+    pub scans: VecDeque<crate::platform::disk::CompletedScan>,
     pub last_suite: Option<[f64; 3]>,
     pub(crate) scores: VecDeque<BenchmarkResult>,
 }

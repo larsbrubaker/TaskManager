@@ -57,6 +57,9 @@ impl ScanNote {
 
 pub(super) struct Disk {
     drawer: RefCell<drawer::Motion>,
+    history_slide: Rc<RefCell<navigation::Slide>>,
+    sidebar_max: Rc<Cell<f64>>,
+    history_anchor: Cell<Option<f64>>,
     volumes: Rc<Browser>,
     files: Rc<Browser>,
     selected: Rc<Cell<usize>>,
@@ -138,8 +141,9 @@ impl Disk {
     }
     fn restore(&self, index: usize, scope: Option<Scope>) {
         let scan = self.state().diagnostics().scans.get(index).cloned();
-        if let Some((target, report)) = scan {
-            self.show(target, report, index, scope)
+        if let Some(scan) = scan {
+            self.history_slide.borrow_mut().changed();
+            self.show(scan.target, scan.report, index, scope)
         }
     }
     fn poll(&self) {
@@ -178,15 +182,18 @@ impl Disk {
                     self.change();
                     continue;
                 }
-                Ok(Event::Done(report, target)) => {
-                    self.state().capture_report(Request::Downloads, &report);
+                Ok(Event::Done(scan)) => {
+                    self.state()
+                        .capture_report(Request::Downloads, &scan.report);
                     let mut history = self.state().diagnostics();
-                    history
-                        .scans
-                        .push_front((target.clone(), report.as_ref().clone()));
+                    history.scans.push_front(scan.as_ref().clone());
                     history.scans.truncate(10);
                     drop(history);
-                    self.show(target, *report, 0, None);
+                    // All indices have shifted. Start on the new result.
+                    self.history_anchor.take();
+                    self.history_slide.take();
+                    self.files.view.disk_sidebar.set(0.);
+                    self.show(scan.target, scan.report, 0, None);
                 }
                 Ok(Event::Cancelled) => {
                     self.note.take();
@@ -210,6 +217,9 @@ pub(super) fn new(s: &AppState) -> Rc<Disk> {
     let view = s.browse();
     let disk = Rc::new(Disk {
         drawer: RefCell::default(),
+        history_slide: Rc::default(),
+        sidebar_max: Rc::default(),
+        history_anchor: Cell::default(),
         volumes: listing(s, Request::Volumes),
         files: listing(s, Request::Downloads),
         selected: Rc::default(),
