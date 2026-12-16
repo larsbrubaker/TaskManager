@@ -21,6 +21,11 @@ pub(super) fn spanish(original: &str) -> &str {
         "CPU + memory" => "CPU + memoria",
         "GPU + memory" => "GPU + memoria",
         "Busiest GPU" => "GPU con mayor uso",
+        "Registering shortcut…" => "Registrando el atajo…",
+        "Active. Bring TaskManager forward from any app." => {
+            "Activo. Trae TaskManager al frente desde cualquier aplicación."
+        }
+        "Shortcut unavailable." => "Atajo no disponible.",
         "Control + Shift + Escape" => "Control + Mayús + Esc",
         "Bring TaskManager forward from any app if the shortcut is free." => {
             "Trae TaskManager al frente si el atajo está disponible."

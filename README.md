@@ -513,7 +513,7 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   Run score.
 - **Settings** saves preferences in a per-user JSON file on desktop and local storage
   in the browser. Use the section bar to jump to a group in the page or
-  floating window. In narrow windows, hover over a section icon for its name.
+  floating window. The panel fits a smaller window and restores its position when space returns. Hover over a section icon for its name.
   The selected card lights up as you navigate. Changing the theme or language
   keeps your place. If you use the floating window during an inventory refresh
   or disk scan, the work continues and the last results stay visible. A language
@@ -603,8 +603,8 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   recording in the background. Without a usable tray, closing minimizes the
   window. Use Quit in Settings to exit in either case.
 - **Control + Shift + Escape** can bring a running instance forward. All desktop
-  integrations default to off. If the OS reserves the shortcut, Settings shows
-  the registration error. Linux uses X11 for the shortcut and window icon and
+  integrations default to off. Settings shows whether the shortcut is active. Hover
+  over a failure for details or use **Retry**. Linux uses X11 for the shortcut and window icon and
   StatusNotifierItem for the tray. On Wayland the window minimizes on close
   when hiding is enabled. Restore it using the desktop's window switcher.
 

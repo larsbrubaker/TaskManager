@@ -14,6 +14,9 @@ pub(super) struct Preferences {
     pinned_theme: Cell<Option<crate::ThemeChoice>>,
     desktop: Cell<bool>,
     tray_restorable: Cell<bool>,
+    shortcut: RefCell<Option<Result<(), String>>>,
+    shortcut_changed: Cell<u64>,
+    shortcut_at: Cell<Option<web_time::Instant>>,
     quit_requested: Cell<bool>,
     window: Rc<Cell<bool>>,
     window_change: Cell<Option<(bool, web_time::Instant)>>,
@@ -75,7 +78,20 @@ impl AppState {
     pub fn settings_version(&self) -> u64 {
         self.inner.preferences.version.get()
     }
+    /// Complete diagnostics for the native shell. Settings presents shortcut
+    /// errors in the row itself so the panel does not jump when a retry fails.
     pub fn settings_notice(&self) -> Option<String> {
+        let general = self.settings_banner();
+        let Some(Err(error)) = self.shortcut_result() else {
+            return general;
+        };
+        let message = self.settings().language.desktop_notice(&error);
+        Some(match general {
+            Some(other) => format!("{other} · {message}"),
+            None => message,
+        })
+    }
+    pub(crate) fn settings_banner(&self) -> Option<String> {
         let p = &self.inner.preferences;
         let language = self.settings().language;
         let storage = p.notice.borrow().as_ref().map(|(action, detail)| {
@@ -120,6 +136,55 @@ impl AppState {
     pub fn enable_desktop(&self, pid: Option<crate::Pid>) {
         self.inner.preferences.pid.set(pid);
         self.inner.preferences.desktop.set(true);
+    }
+    /// The native shell owns the registration guard. Try exactly once per
+    /// enable or retry, even if the shell synchronizes on every frame.
+    pub fn sync_global_shortcut<T>(
+        &self,
+        guard: &mut Option<T>,
+        register: impl FnOnce() -> Result<T, String>,
+    ) {
+        if !self.settings().global_shortcut {
+            *guard = None;
+            return;
+        }
+        let prefs = &self.inner.preferences;
+        if matches!(&*prefs.shortcut.borrow(), Some(Err(_)))
+            || (guard.is_some() && prefs.shortcut.borrow().is_some())
+        {
+            return;
+        }
+        // An off/on pair before the next shell pass can retain a live guard.
+        let result = if guard.is_some() {
+            Ok(())
+        } else {
+            register().map(|handle| *guard = Some(handle))
+        };
+        *prefs.shortcut.borrow_mut() = Some(result);
+        prefs
+            .shortcut_at
+            .set((self.settings().motion != Motion::Off).then(agg_gui::clock::now));
+        Self::changed(&prefs.shortcut_changed);
+    }
+    pub(crate) fn shortcut_version(&self) -> u64 {
+        self.inner.preferences.shortcut_changed.get()
+    }
+    pub(crate) fn shortcut_result(&self) -> Option<Result<(), String>> {
+        self.inner.preferences.shortcut.borrow().clone()
+    }
+    pub(crate) fn shortcut_result_at(&self) -> Option<web_time::Instant> {
+        self.inner.preferences.shortcut_at.get()
+    }
+    pub(crate) fn retry_shortcut(&self) {
+        if matches!(self.shortcut_result(), Some(Err(_))) {
+            self.reset_shortcut();
+        }
+    }
+    fn reset_shortcut(&self) {
+        let p = &self.inner.preferences;
+        p.shortcut.replace(None);
+        p.shortcut_at.set(None);
+        Self::changed(&p.shortcut_changed);
     }
     /// Report the live desktop capability independently of the saved icon choice.
     pub fn set_tray_restorable(&self, ready: bool) {
@@ -191,6 +256,9 @@ impl AppState {
         self.prepare_theme(settings.theme);
         let old_language = self.settings().language;
         let changed_language = old_language != settings.language;
+        if self.settings().global_shortcut != settings.global_shortcut {
+            self.reset_shortcut();
+        }
         self.inner.preferences.current.set(settings);
         if changed_language {
             self.settings_title();

@@ -257,3 +257,163 @@ fn close_hint_tracks_the_actual_return_path_without_moving_the_switch() {
     h.frame();
     assert!(h.label_text("close-hint").contains("minimiza"));
 }
+
+#[test]
+fn shortcut_failure_offers_one_retry_and_keeps_the_switch_in_place() {
+    use taskmanager_core::{language::Language, settings::Motion};
+    let _time = clock::scoped_virtual(None);
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    for floating in [false, true] {
+        let state = AppState::new();
+        state.enable_desktop(None);
+        state.start_demo();
+        state.edit_settings(|p| {
+            p.floating_settings = floating;
+            p.motion = if floating { Motion::Off } else { Motion::Fps60 };
+        });
+        state.show_settings();
+        let mut h = Harness::with_state(state.clone());
+        h.size = agg_gui::Size::new(800., 600.);
+        clock::advance(Duration::from_millis(500));
+        h.frame();
+        h.click("jump-desktop");
+        clock::advance(Duration::from_millis(500));
+        h.frame();
+        let position = h.rect("pref-shortcut");
+        h.mark("pref-shortcut");
+        h.click("pref-shortcut");
+        assert!(h.label_text("shortcut-hint").contains("Registering"));
+        let mut handle = None;
+        let saved = state.settings();
+        let version = state.settings_version();
+        let error = "Control + Shift + Escape unavailable · OS error 42";
+        state.sync_global_shortcut(&mut handle, || Err(error.into()));
+        h.frame();
+        assert_eq!(state.settings_notice().as_deref(), Some(error));
+        assert_eq!(h.tooltip("shortcut-hint").as_deref(), Some(error));
+        assert!(!h.visible("settings-error"));
+        assert_eq!(h.rect("pref-shortcut"), position);
+        assert!(h.is_marked("pref-shortcut"));
+        h.mark("retry-shortcut");
+        state.sync_global_shortcut(&mut handle, || panic!("retry only on request"));
+        state.tick_demo();
+        h.frame();
+        assert!(h.is_marked("retry-shortcut"));
+        h.click("retry-shortcut");
+        assert!(!h.visible("retry-shortcut"));
+        assert_eq!(state.settings_notice(), None);
+        state.sync_global_shortcut(&mut handle, || Ok(42));
+        state.sync_global_shortcut(&mut handle, || panic!("already registered"));
+        h.frame();
+        assert_eq!(handle, Some(42));
+        assert!(h.label_text("shortcut-hint").contains("Active"));
+        assert_eq!(state.settings(), saved);
+        assert_eq!(state.settings_version(), version);
+        assert!(h.is_marked("pref-shortcut"));
+        assert_eq!(h.rect("pref-shortcut"), position);
+        h.click("pref-shortcut");
+        // Two changes before a shell pass must not register the same key twice.
+        h.click("pref-shortcut");
+        state.sync_global_shortcut(&mut handle, || panic!("still held"));
+        h.frame();
+        assert_eq!(handle, Some(42));
+        assert!(h.label_text("shortcut-hint").contains("Active"));
+        h.click("pref-shortcut");
+        state.sync_global_shortcut(&mut handle, || panic!("disabled"));
+        assert!(handle.is_none());
+        state.edit_settings(|s| {
+            s.language = Language::Spanish;
+            s.global_shortcut = true;
+        });
+        state.sync_global_shortcut(&mut handle, || Err(error.into()));
+        h.frame();
+        assert_eq!(
+            h.tooltip("shortcut-hint").as_deref(),
+            Some("Control + Mayús + Esc no disponible · OS error 42")
+        );
+        assert_eq!(h.property("retry-shortcut", "label"), "Reintentar");
+        let retry = h.rect("retry-shortcut");
+        assert!(retry.x + retry.width < h.rect("pref-shortcut").x);
+        let hint = control::<agg_gui::Label>(&h, "shortcut-hint");
+        assert_eq!(hint.shown_text(), "Atajo no disponible.");
+        if let Some(dir) = std::env::var_os("TASKMANAGER_SHORTCUT_PREVIEW") {
+            clock::advance(Duration::from_millis(400));
+            h.frame();
+            let mut fb = agg_gui::Framebuffer::new(800, 600);
+            h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+            std::fs::write(
+                std::path::Path::new(&dir).join(format!("shortcut-{floating}.png")),
+                agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 800, 600).unwrap(),
+            )
+            .unwrap();
+        }
+        h.click("retry-shortcut");
+        h.click("pref-shortcut");
+        state.sync_global_shortcut(&mut handle, || panic!("cancelled before sync"));
+        assert!(!h.visible("retry-shortcut"));
+    }
+}
+
+#[test]
+fn floating_settings_stays_reachable_through_host_resize_without_losing_the_visit() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _time = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.enable_desktop(None);
+    state.start_demo();
+    state.edit_settings(|p| p.floating_settings = true);
+    state.show_settings();
+    let mut h = Harness::with_state(state);
+    let bounds = |h: &Harness| {
+        agg_gui::widget::find_widget_by_type(h.app.root(), "Window")
+            .unwrap()
+            .bounds()
+    };
+    let initial = bounds(&h);
+    let original = h.size;
+    h.click("jump-desktop");
+    clock::advance(Duration::from_millis(450));
+    h.frame();
+    h.mark("pref-shortcut");
+    for (width, height) in [
+        (800., 600.),
+        (720., 500.),
+        (895., 620.),
+        (original.width, original.height),
+    ] {
+        h.size = agg_gui::Size::new(width, height);
+        h.frame();
+        let panel = bounds(&h);
+        assert!(
+            panel.x >= 0.
+                && panel.y >= 0.
+                && panel.x + panel.width <= width
+                && panel.y + panel.height <= height,
+            "{panel:?}"
+        );
+        assert!(h.is_marked("pref-shortcut"));
+        let switch = h.rect("pref-shortcut");
+        assert!(switch.x + switch.width <= width && switch.y > 0.);
+    }
+    assert_eq!(bounds(&h), initial);
+
+    // A deliberate adjustment in the smaller host supersedes the old bounds.
+    h.size = agg_gui::Size::new(800., 600.);
+    h.frame();
+    let w = bounds(&h);
+    let x = w.x + w.width - 2.;
+    let y = 600. - w.y - w.height / 2.;
+    h.app.on_mouse_move(x, y);
+    h.app
+        .on_mouse_down(x, y, agg_gui::MouseButton::Left, Default::default());
+    h.app.on_mouse_move(x - 100., y);
+    h.app
+        .on_mouse_up(x - 100., y, agg_gui::MouseButton::Left, Default::default());
+    h.frame();
+    let resized = bounds(&h);
+    assert!(resized.width < w.width);
+    h.size = original;
+    h.frame();
+    assert_eq!(bounds(&h), resized);
+    assert!(h.is_marked("pref-shortcut"));
+}

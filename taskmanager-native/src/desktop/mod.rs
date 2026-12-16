@@ -80,7 +80,7 @@ struct Indicators {
 pub struct Desktop {
     window: Arc<Window>,
     rx: mpsc::Receiver<Command>,
-    shortcut: Option<Result<GlobalHotKeyManager, String>>,
+    shortcut: Option<GlobalHotKeyManager>,
     tray: Option<tray::Tray>,
     tray_error: Option<String>,
     dock: dock::Dock,
@@ -175,10 +175,7 @@ impl Desktop {
         }
         let prefs = state.settings();
         let mut changed = false;
-        if prefs.global_shortcut != self.shortcut.is_some() {
-            self.shortcut = prefs.global_shortcut.then(register);
-            changed = true;
-        }
+        state.sync_global_shortcut(&mut self.shortcut, register);
         let live = state.desktop_readings();
         let next = Indicators {
             tray: (prefs.tray, live.selected(prefs.tray)),
@@ -235,17 +232,13 @@ impl Desktop {
             }
         }
         if changed {
-            let errors = [
-                self.shortcut.as_ref().and_then(|s| s.as_ref().err()),
-                self.tray_error.as_ref(),
-                self.dock_error.as_ref(),
-            ];
+            let errors = [self.tray_error.as_ref(), self.dock_error.as_ref()];
             state.set_desktop_notice(errors.into_iter().flatten().cloned());
         }
         while let Ok(cmd) = self.rx.try_recv() {
             match cmd {
                 Command::Quit => return true,
-                Command::Shortcut if !matches!(self.shortcut, Some(Ok(_))) => continue,
+                Command::Shortcut if self.shortcut.is_none() => continue,
                 Command::Summary => state.show_summary(),
                 Command::Settings => state.show_settings(),
                 _ => {}

@@ -1,6 +1,7 @@
 //! The settings page owns its controls. Live samples refresh just the preview,
 //! leaving open menus, focus, scroll position and switch animations intact.
 mod controls;
+mod floating;
 mod meter;
 use controls::Controls;
 mod navigation;
@@ -64,6 +65,101 @@ fn option_hint(f: &Fonts, hint: &str) -> Label {
         .with_color(caption_color(&current_visuals()))
         .with_ellipsis_if_clipped(true)
         .with_tooltip(hint)
+}
+
+// The highlighted card tints its fill towards the accent. Use that less
+// favorable background for small colored captions in either theme.
+fn result_color(v: &agg_gui::theme::Visuals, color: Color) -> Color {
+    color.with_contrast(v.window_fill.lerp(v.accent, 0.055), 4.6)
+}
+
+/// Anchor the reveal to receipt so returning to Settings never replays an old result.
+fn result_caption(s: &AppState, received: Option<web_time::Instant>, text: Label) -> View {
+    use crate::ui::instruments::transition::Transition;
+    let Some(start) = received else {
+        return Box::new(text);
+    };
+    let fade = std::cell::RefCell::new(Transition::navigation_at(
+        0.65,
+        1.,
+        s.settings().motion,
+        start,
+    ));
+    let state = s.clone();
+    Box::new(
+        agg_gui::widgets::Opacity::from_fn(
+            move || fade.borrow_mut().tick_with_motion(state.settings().motion),
+            Box::new(row().add_flex(Box::new(text), 1.)),
+        )
+        .with_h_anchor(HAnchor::STRETCH)
+        .with_v_anchor(VAnchor::CENTER),
+    )
+}
+
+fn shortcut(s: &AppState, f: &Fonts, controls: &mut Controls) -> View {
+    let (key, state, fonts) = (s.clone(), s.clone(), f.clone());
+    let caption = Rebuilder::new(
+        move || key.shortcut_version(),
+        move || {
+            let f = &fonts;
+            let v = current_visuals();
+            let status = state.shortcut_result();
+            let (hint, color) = match &status {
+                None if !state.settings().global_shortcut => (
+                    "Bring TaskManager forward from any app if the shortcut is free.",
+                    caption_color(&v),
+                ),
+                None => ("Registering shortcut…", caption_color(&v)),
+                Some(Ok(())) => (
+                    "Active. Bring TaskManager forward from any app.",
+                    v.success_color(),
+                ),
+                Some(Err(_)) => ("Shortcut unavailable.", v.warning_color()),
+            };
+            let mut text = option_hint(f, hint)
+                .with_name("shortcut-hint")
+                .with_color(result_color(&v, color));
+            if let Some(Err(error)) = status {
+                text = text.with_tooltip(f.language.desktop_notice(&error));
+            }
+            result_caption(&state, state.shortcut_result_at(), text)
+        },
+    )
+    .with_h_anchor(HAnchor::STRETCH);
+    let (key, state, fonts) = (s.clone(), s.clone(), f.clone());
+    let retry = Rebuilder::new(
+        move || key.shortcut_version(),
+        move || {
+            if !matches!(state.shortcut_result(), Some(Err(_))) {
+                return Box::new(SizedBox::new().with_width(0.).with_height(0.));
+            }
+            let retry = state.clone();
+            Box::new(
+                Button::new(fonts.tr("Retry"), fonts.ui.clone())
+                    .secondary()
+                    .with_name("retry-shortcut")
+                    .with_v_anchor(VAnchor::CENTER)
+                    .on_click(move || retry.retry_shortcut()),
+            )
+        },
+    )
+    .with_v_anchor(VAnchor::CENTER);
+    let actions = FlexRow::new()
+        .with_fit_width(true)
+        .with_gap(10.)
+        .with_v_anchor(VAnchor::CENTER)
+        .add(Box::new(retry))
+        .add(controls.switch(
+            "pref-shortcut",
+            |p| p.global_shortcut,
+            |p, v| p.global_shortcut = v,
+        ));
+    described_option(
+        f,
+        "Control + Shift + Escape",
+        Box::new(caption),
+        Box::new(actions),
+    )
 }
 
 fn close_hint(state: &AppState, f: &Fonts) -> View {
@@ -147,7 +243,7 @@ pub fn window(s: &AppState, f: &Fonts) -> View {
     )
     .with_h_anchor(HAnchor::STRETCH)
     .with_v_anchor(VAnchor::STRETCH);
-    Box::new(
+    floating::constrain(
         agg_gui::Window::new("Settings", f.ui.clone(), Box::new(body))
             .with_bounds(agg_gui::Rect::new(268., 76., 740., 560.))
             .with_title_cell(s.settings_title())
@@ -404,16 +500,7 @@ fn content(s: &AppState, f: &Fonts, floating: bool, navigation: Navigation) -> V
                     ),
                     controls.meter_menu(f, "pref-tray", meters.tray, |p| p.tray, |p, v| p.tray = v),
                 ),
-                option(
-                    f,
-                    "Control + Shift + Escape",
-                    "Bring TaskManager forward from any app if the shortcut is free.",
-                    controls.switch(
-                        "pref-shortcut",
-                        |p| p.global_shortcut,
-                        |p, v| p.global_shortcut = v,
-                    ),
-                ),
+                shortcut(s, f, &mut controls),
             ],
         ));
     }
@@ -490,7 +577,7 @@ fn content(s: &AppState, f: &Fonts, floating: bool, navigation: Navigation) -> V
     let notice = Rebuilder::new(
         move || key.settings_version(),
         move || {
-            if let Some(err) = status.settings_notice() {
+            if let Some(err) = status.settings_banner() {
                 navigation::notice(&fonts, err)
             } else {
                 Box::new(SizedBox::new().with_height(0.))
@@ -521,6 +608,13 @@ fn captions_keep_contrast_on_plain_and_highlighted_cards() {
     }
     for dark in [true, false] {
         let v = crate::theme::visuals(dark);
+        for color in [v.success_color(), v.warning_color(), v.accent] {
+            let text = result_color(&v, color);
+            for bg in [v.window_fill, v.window_fill.lerp(v.accent, 0.055)] {
+                let ratio = text.quantized_to_rgba8().contrast(bg);
+                assert!(ratio >= 4.5, "dark={dark} {color:?} contrast={ratio}");
+            }
+        }
         let text = caption_color(&v);
         for bg in [v.window_fill, v.window_fill.lerp(v.accent, 0.055)] {
             let a = luminance(bg) + 0.05;

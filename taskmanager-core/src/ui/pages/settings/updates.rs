@@ -58,11 +58,12 @@ fn line(s: &AppState, f: &Fonts) -> View {
         .add(Box::new(label(f, f.tr("Stable releases"), 14.)))
         .add(result_caption(
             s,
+            s.update_result_at(),
             label(f, detail, 12.)
                 .with_tooltip(detail)
                 .with_ellipsis_if_clipped(true)
                 .with_h_anchor(HAnchor::STRETCH)
-                .with_color(color)
+                .with_color(result_color(&v, color))
                 .with_name("updates-status"),
         ));
     let mut line = row()
@@ -104,27 +105,4 @@ fn line(s: &AppState, f: &Fonts) -> View {
         }
     }
     Box::new(line)
-}
-
-/// Anchor the reveal to receipt so returning to Settings never replays an old result.
-fn result_caption(s: &AppState, text: Label) -> View {
-    use crate::ui::instruments::transition::Transition;
-    let Some(start) = s.update_result_at() else {
-        return Box::new(text);
-    };
-    let fade = std::cell::RefCell::new(Transition::navigation_at(
-        0.65,
-        1.,
-        s.settings().motion,
-        start,
-    ));
-    let state = s.clone();
-    Box::new(
-        agg_gui::widgets::Opacity::from_fn(
-            move || fade.borrow_mut().tick_with_motion(state.settings().motion),
-            Box::new(row().add_flex(Box::new(text), 1.)),
-        )
-        .with_h_anchor(HAnchor::STRETCH)
-        .with_v_anchor(VAnchor::CENTER),
-    )
 }

@@ -685,13 +685,13 @@ the title row. Our own benchmark kernels (integer/float mix, memory bandwidth, d
 sequential/random, an HTTP download test against a URL the user configures).
 
 ### 5.16 Settings — `app/16-settings-*.png`
-Settings is a page (optionally a floating window) of grouped cards: **Appearance**
+Floating Settings fits the resized host and restores the previous bounds when space returns unless the user has adjusted it. Both layouts use grouped cards: **Appearance**
 (Language, Temperature unit, Display font, Live dock/taskbar icon, menu bar/tray item
 and its contents, Animation rate with Match System, Off or 30/60/120 fps, Show Settings as a dialog);
 **Graphs** (Color keyed graphs, Dashed lines on summary graph, Smooth graph curves,
 Compress older history, History multiplier, Pixels per update). App and tray icon previews keep their track widths, readings and fade progress through language and theme changes in both Settings layouts. Preview tabs stay mounted as the graph changes. Rapid choices during fade-out keep the same 105 ms handoff and 210 ms finish. Returning to the visible graph reverses from the last frame. Open device choices survive changes to the animation rate and resizing between icons and text. Inspect the full sequence with the motion example using `--preview --animation`. **Processes**
 (include TaskManager itself, per-core CPU statistics); **Updates**; **Global shortcut**
-(Open with Control-Shift-Escape); **Window management** (Always on top, Hide on close).
+(Control-Shift-Escape with inline registration status and an explicit retry); **Window management** (Always on top, Hide on close).
 TMOG's popout, skins, screensaver and remote-connection settings are out of scope.
 Theme is one setting, App theme (Match System / Light / Dark), mapped straight onto
 agg-gui's Light and Dark visuals; TMOG's Colors popover (display mode, VFD text,
