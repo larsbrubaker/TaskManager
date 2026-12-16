@@ -122,15 +122,17 @@ impl Mix {
             if choices[self.shown as usize] {
                 self.choose(self.shown, mode);
             } else {
-                self.choose(Plot::Cpu, Motion::Off);
+                self.choose(Plot::Cpu, mode);
             }
         }
+        // A whole resource tab can vanish with its last device. There is
+        // nothing left to fade out, but the new graph still needs its reveal.
+        if !choices[self.shown as usize] {
+            self.phase = 0.;
+            self.transition(mode);
+        }
         let Some(fade) = &mut self.fade else { return };
-        let t = if !choices[self.shown as usize] {
-            1.
-        } else {
-            fade.tick_with_motion(mode)
-        };
+        let t = fade.tick_with_motion(mode);
         self.phase = t.abs();
         if t >= 0.
             && (self.shown != self.selected || self.shown_id.as_deref() != self.selected_id())

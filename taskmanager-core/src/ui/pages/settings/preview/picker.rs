@@ -268,9 +268,9 @@ impl Mix {
         }
 
         self.pin_device();
-        if self.fade.is_some() && self.shown_id.is_some() {
-            // The outgoing source is gone. Start the incoming half now
-            // instead of filling the remaining frames with another device.
+        if self.shown_id.is_some() {
+            // Reveal a replacement even if removal happened at rest.
+            // Never show an unrelated device during a pending switch.
             self.phase = 0.;
             self.transition(mode);
         } else {

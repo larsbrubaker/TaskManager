@@ -90,3 +90,64 @@ fn a_removed_outgoing_drive_leaves_only_the_incoming_half_of_the_fade() {
     assert_eq!(mix.opacity(), 1.);
     assert!(mix.fade.is_none());
 }
+
+#[test]
+fn an_idle_source_replacement_uses_only_the_incoming_frames() {
+    use crate::{telemetry::DiskInfo, MachineInfo};
+    let _clock = clock::scoped_virtual(None);
+    let mut machine = MachineInfo {
+        disks: ["A", "B"]
+            .map(|id| DiskInfo {
+                id: id.into(),
+                ..Default::default()
+            })
+            .into(),
+        ..Default::default()
+    };
+    let mut data = TelemetryState::with_default_capacity(machine.clone().into());
+    let mut mix = Mix::default();
+    let mode = Motion::Fps60;
+    let choices = [true; CHOICES.len()];
+    mix.refresh(&data, || false, mode);
+    mix.choose(Plot::Disk, Motion::Off);
+    mix.advance(choices, Motion::Off);
+    assert_eq!(mix.shown_id.as_deref(), Some("overview:A"));
+    machine.disks.remove(0);
+    data.set_machine(machine.into());
+    mix.refresh(&data, || false, mode);
+    mix.advance(choices, mode);
+    assert_eq!(mix.shown_id.as_deref(), Some("overview:B"));
+    assert_eq!(mix.opacity(), 0.);
+    assert!(mix.fade.as_ref().and_then(Transition::deadline).is_some());
+    clock::advance(Duration::from_millis(50));
+    mix.advance(choices, mode);
+    assert!((0.4..0.6).contains(&mix.opacity()));
+    mix.advance(choices, Motion::Off);
+    assert_eq!(mix.opacity(), 1.);
+    assert!(mix.fade.is_none());
+}
+
+#[test]
+fn losing_the_whole_tab_keeps_the_pending_destination_and_its_deadline() {
+    let _clock = clock::scoped_virtual(None);
+    let mut mix = Mix::default();
+    let mut choices = [true; CHOICES.len()];
+    let mode = Motion::Fps60;
+    mix.choose(Plot::Disk, Motion::Off);
+    mix.advance(choices, Motion::Off);
+    mix.choose(Plot::Memory, mode);
+    clock::advance(Duration::from_millis(50));
+    mix.advance(choices, mode);
+    choices[Plot::Disk as usize] = false;
+    mix.advance(choices, mode);
+    assert!(mix.shown == Plot::Memory && mix.selected == Plot::Memory);
+    assert_eq!(mix.opacity(), 0.);
+    clock::advance(Duration::from_millis(50));
+    mix.advance(choices, mode);
+    assert!((0.4..0.6).contains(&mix.opacity()));
+    choices[Plot::Disk as usize] = true;
+    clock::advance(Duration::from_millis(55));
+    mix.advance(choices, mode);
+    assert!(mix.shown == Plot::Memory && mix.fade.is_none());
+    assert_eq!(mix.opacity(), 1.);
+}
