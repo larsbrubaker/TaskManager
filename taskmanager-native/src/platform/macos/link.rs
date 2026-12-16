@@ -1,12 +1,13 @@
 //! Darwin's interface MIB provides the line rate at inventory refresh
 //! and a consistent snapshot of byte, packet and error totals each tick.
-use std::{ffi::CString, mem::size_of};
+use std::mem::size_of;
 use taskmanager_core::platform::parse::net::InterfaceCounters;
 
 fn read(device: &str) -> Option<libc::ifmibdata> {
-    let name = CString::new(device).ok()?;
-    // SAFETY: name owns a NUL-terminated string for the duration of the call.
-    let index = unsafe { libc::if_nametoindex(name.as_ptr()) };
+    read_index(nix::net::if_::if_nametoindex(device).ok()?)
+}
+
+fn read_index(index: u32) -> Option<libc::ifmibdata> {
     if index == 0 {
         return None;
     }
@@ -45,6 +46,20 @@ fn matches_name(device: &str, data: &libc::ifmibdata) -> bool {
     name.iter()
         .position(|b| *b == 0)
         .is_some_and(|end| &name[..end] == device.as_bytes())
+}
+
+/// Look up names and indices together. This avoids fetching addresses,
+/// routes and other inventory data every time the graphs advance.
+pub(crate) fn live_counters() -> Option<Vec<(String, Option<InterfaceCounters>)>> {
+    let interfaces = nix::net::if_::if_nameindex().ok()?;
+    interfaces
+        .iter()
+        .map(|interface| {
+            let name = interface.name().to_str().ok()?;
+            let values = read_index(interface.index()).and_then(|data| from_mib(name, &data));
+            Some((name.to_owned(), values))
+        })
+        .collect()
 }
 
 pub(crate) fn counters(device: &str) -> Option<InterfaceCounters> {

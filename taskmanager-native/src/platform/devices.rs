@@ -257,10 +257,20 @@ impl DeviceSampler {
         networks: &mut Networks,
         elapsed: Option<Duration>,
     ) -> Vec<NetSample> {
-        networks.refresh(true);
         self.begin_networks();
         #[cfg(target_os = "macos")]
-        let read = |name: &str, _: &sysinfo::NetworkData| os::link::counters(name);
+        let live = os::link::live_counters().unwrap_or_else(|| {
+            networks.refresh(true);
+            networks
+                .list()
+                .keys()
+                .map(|name| (name.clone(), os::link::counters(name)))
+                .collect()
+        });
+        #[cfg(target_os = "macos")]
+        let counters = live.iter().map(|(name, counts)| (name, *counts));
+        #[cfg(windows)]
+        networks.refresh(true);
         #[cfg(windows)]
         let read = |name: &str, data: &sysinfo::NetworkData| {
             Some(InterfaceCounters {
@@ -279,17 +289,18 @@ impl DeviceSampler {
                 ],
             })
         };
-        let mut samples: Vec<NetSample> = networks
+        #[cfg(windows)]
+        let counters = networks
             .list()
             .iter()
-            .map(|(name, data)| {
-                if let Some(counts) = read(name, data) {
-                    return self.interface(name, counts, elapsed);
-                }
-                NetSample {
-                    id: name.clone(),
+            .map(|(name, data)| (name, read(name, data)));
+        let mut samples: Vec<_> = counters
+            .map(|(id, values)| match values {
+                Some(counts) => self.interface(id, counts, elapsed),
+                None => NetSample {
+                    id: id.clone(),
                     ..Default::default()
-                }
+                },
             })
             .collect();
         samples.sort_by(|a, b| a.id.cmp(&b.id));
@@ -395,6 +406,33 @@ mod tests {
         );
         tick(&[]);
         assert_eq!(tick(&[("b", [507, 507])]), [[Unavailable; 2]]);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn live_network_sampling_discovers_interfaces_without_refreshing_inventory() {
+        let before = Networks::new_with_refreshed_list();
+        let mut inventory = Networks::new();
+        let mut sampler = DeviceSampler::default();
+        let samples = sampler.networks(&mut inventory, None);
+        assert!(samples.iter().any(|s| s.id == "lo0" && s.packets.is_some()));
+        assert!(samples.windows(2).all(|pair| pair[0].id < pair[1].id));
+        assert!(
+            inventory.list().is_empty(),
+            "refreshed static interface metadata"
+        );
+        // Ignore interfaces that connected or disconnected during the test.
+        let after = Networks::new_with_refreshed_list();
+        for name in before
+            .list()
+            .keys()
+            .filter(|n| after.list().contains_key(*n))
+        {
+            assert!(
+                samples.iter().any(|sample| &sample.id == name),
+                "missing {name}"
+            );
+        }
     }
 
     #[cfg(target_os = "macos")]

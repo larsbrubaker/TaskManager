@@ -41,7 +41,8 @@ rates in bytes per second and capacity in decimal bits per second. Missing
 capacity keeps the adaptive throughput view. Linux uses sysfs. Windows
 uses GetIfEntry2 for active Ethernet and Wi-Fi adapters at inventory refresh.
 macOS reads the single 64-bit interface line rate from the kernel MIB
-for active Wi-Fi and Ethernet hardware ports. Older traces with one speed
+for active Wi-Fi and Ethernet hardware ports. Live samples enumerate names and indices together and check the name on each MIB result. Inventory refresh remains the fallback if enumeration fails. In two 12-sample release comparisons on M5, the network phase averaged 0.10 ms after warm-up, down from 1.04–2.02 ms. This measures just the network phase.
+Older traces with one speed
 use it for both directions. A partial transfer sample shows the measured
 direction by name in Performance and leaves a gap for the missing value. Packet rates share the byte graph’s cursor. Performance also shows cumulative packet and interface error totals (Darwin interface MIB, Linux /proc/net/dev with sysfs fallback, Windows interface counters). Linux queries addresses only during inventory via nix getifaddrs. Performance and Settings → Graphs → Network compare receive and send rates for interface errors and local drops on a shared scale. These counters describe local events. Rates use adjacent raw counters and elapsed capture time, including after a replay seek. Resets, missing readings and equal timestamps leave gaps. In Performance the second plot switches between packets, average size, errors and drops while the traffic chart stays in place. The live MTU test checks these directional rates against two samples. On macOS all 88 readings across 22 interfaces matched.
 Run `cargo run -p taskmanager-core --example motion -- --network --animation`
