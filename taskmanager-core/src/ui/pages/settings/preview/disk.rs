@@ -13,6 +13,7 @@ pub(super) enum ViewKind {
     Retries,
     Errors,
     Drops,
+    Multicast,
     Timing,
     Latency,
     Size,
@@ -22,6 +23,7 @@ pub(super) fn view(key: Option<&str>) -> Option<ViewKind> {
     match key?.split_once(':')?.0 {
         "retries" => Some(ViewKind::Retries),
         "errors" => Some(ViewKind::Errors),
+        "multicast" => Some(ViewKind::Multicast),
         "drops" => Some(ViewKind::Drops),
         "timing" => Some(ViewKind::Timing),
         "size" => Some(ViewKind::Size),

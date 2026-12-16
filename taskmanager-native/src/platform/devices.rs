@@ -198,6 +198,11 @@ impl DeviceSampler {
                 }),
                 totals: counts.packets.map(Reading::Value),
                 errors: counts.errors.map(Reading::Value),
+                multicast: counts
+                    .multicast
+                    .iter()
+                    .any(Option::is_some)
+                    .then(|| counts.multicast.map(Reading::from)),
                 drops: counts.drops.map(Reading::from),
             }),
         }
@@ -259,6 +264,9 @@ impl DeviceSampler {
         #[cfg(windows)]
         let read = |name: &str, data: &sysinfo::NetworkData| {
             Some(InterfaceCounters {
+                // Non-unicast packets include broadcasts. Multicast octets
+                // cannot be converted to packet counts.
+                multicast: [None; 2],
                 drops: os::link_drops(name),
                 bytes: [data.total_received(), data.total_transmitted()],
                 packets: [
@@ -363,12 +371,14 @@ mod tests {
                             bytes: [400, 400],
                             packets: *packets,
                             errors: [0, 11],
+                            multicast: [Some(9), None],
                             drops: [Some(21), None],
                         },
                         Some(Duration::from_millis(500)),
                     );
                     let data = sample.packets.unwrap();
                     assert_eq!(data.errors, [Value(0), Value(11)]);
+                    assert_eq!(data.multicast, Some([Value(9), Unavailable]));
                     assert_eq!(data.drops, [Value(21), Unavailable]);
                     assert_eq!(data.totals, packets.map(Value));
                     data.per_second

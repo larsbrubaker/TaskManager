@@ -99,6 +99,12 @@ fn sysfs(root: &Path) -> BTreeMap<String, Counters> {
                 packets: [rx_packets, tx_packets],
                 errors: [rx_errors, tx_errors],
                 drops: pair("dropped"),
+                multicast: [
+                    fs::read_to_string(dir.join("multicast"))
+                        .ok()
+                        .and_then(|s| s.trim().parse().ok()),
+                    None,
+                ],
             }),
             _ => Counters::Bytes(bytes),
         };

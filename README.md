@@ -150,6 +150,10 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   the local interface discarded. These cumulative readings cannot tell you
   how many packets arrived at the destination. A zero means the interface
   reported no drops. Older packet recordings show Unavailable for both counts.
+  Choose **Multicast** to compare multicast packets per second with throughput.
+  The Settings preview separates the two directions. macOS supplies both
+  counters and Linux supplies receive only. Recordings preserve the totals
+  and use elapsed capture time for rates. Counter resets leave gaps.
   On Linux, Task Manager looks up addresses during inventory refreshes and
   reads traffic from `/proc/net/dev`. If that file is inaccessible, it uses
   the counters available in `/sys/class/net`. A missing byte count breaks

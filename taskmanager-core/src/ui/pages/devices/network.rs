@@ -41,6 +41,19 @@ pub(super) fn stats(
         {
             d.stat(name, display(mean_bytes(rate, count), whole_bytes));
         }
+        if packets.multicast.is_some()
+            || data
+                .history()
+                .get(&crate::SeriesId::NetRxMulticast(n.id.clone()))
+                .is_some()
+        {
+            for (name, value) in ["Multicast in", "Multicast out"]
+                .into_iter()
+                .zip(packets.multicast.unwrap_or_default())
+            {
+                d.stat(name, display(value, format_count));
+            }
+        }
         for (values, labels) in [
             (packets.totals, ["Packets received", "Packets sent"]),
             (packets.errors, ["Receive errors", "Send errors"]),

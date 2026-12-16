@@ -103,6 +103,11 @@ pub(super) fn grid(
                 fonts.tr(value),
                 fonts.tr("Average bytes per packet during this sample")
             )),
+            "Multicast in" | "Multicast out" => Some(format!(
+                "{} · {}",
+                fonts.tr(value),
+                fonts.tr("Multicast packets since the interface counters reset")
+            )),
             "Receive drops" | "Send drops" => Some(format!(
                 "{} · {}",
                 fonts.tr(value),

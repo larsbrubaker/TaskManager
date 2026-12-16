@@ -60,6 +60,7 @@ fn from_mib(device: &str, data: &libc::ifmibdata) -> Option<InterfaceCounters> {
         bytes: [d.ifi_ibytes, d.ifi_obytes],
         packets: [d.ifi_ipackets, d.ifi_opackets],
         errors: [d.ifi_ierrors, d.ifi_oerrors],
+        multicast: [Some(d.ifi_imcasts), Some(d.ifi_omcasts)],
         drops: [Some(d.ifi_iqdrops), Some(u64::from(data.ifmd_snd_drops))],
     })
 }
@@ -86,12 +87,15 @@ mod tests {
         // SAFETY: zero is valid for every field of this integer record.
         let mut data: libc::ifmibdata = unsafe { std::mem::zeroed() };
         data.ifmd_name[..3].copy_from_slice(&(*b"en0").map(|b| b as libc::c_char));
+        data.ifmd_data.ifi_imcasts = 1 << 36;
+        data.ifmd_data.ifi_omcasts = 3;
         data.ifmd_data.ifi_iqdrops = 1 << 34;
         data.ifmd_snd_drops = 17;
         data.ifmd_data.ifi_ierrors = 1;
         data.ifmd_data.ifi_oerrors = 2;
         assert!(from_mib("en1", &data).is_none());
         let values = from_mib("en0", &data).unwrap();
+        assert_eq!(values.multicast, [Some(1 << 36), Some(3)]);
         assert_eq!(values.drops, [Some(1 << 34), Some(17)]);
         assert_eq!(values.errors, [1, 2]);
     }

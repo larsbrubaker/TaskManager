@@ -11,6 +11,7 @@ pub(in crate::ui::pages) enum Pair<'a> {
     Retries(&'a str),
     Errors(&'a str),
     Drops(&'a str),
+    Multicast(&'a str),
 }
 
 pub(in crate::ui::pages) fn paired(
@@ -24,9 +25,11 @@ pub(in crate::ui::pages) fn paired(
         Pair::Latency(_) => latency,
         Pair::Requests(_) => request_size,
         Pair::Packets(_) => packet_size,
-        Pair::Errors(_) | Pair::Drops(_) | Pair::DiskErrors(_) | Pair::Retries(_) => {
-            |v| display(v, |n| format!("{n:.1}"))
-        }
+        Pair::Errors(_)
+        | Pair::Drops(_)
+        | Pair::Multicast(_)
+        | Pair::DiskErrors(_)
+        | Pair::Retries(_) => |v| display(v, |n| format!("{n:.1}")),
     };
     let (ids, channel, captions) = match pair {
         Pair::Latency(id) => (
@@ -78,6 +81,14 @@ pub(in crate::ui::pages) fn paired(
                 ("Send errors/s", "tx-errors-plot"),
             ],
         ),
+        Pair::Multicast(id) => (
+            [Id::NetRxMulticast(id.into()), Id::NetTxMulticast(id.into())],
+            Channel::Network,
+            [
+                ("Multicast in/s", "rx-multicast-plot"),
+                ("Multicast out/s", "tx-multicast-plot"),
+            ],
+        ),
         Pair::Drops(id) => (
             [Id::NetRxDrops(id.into()), Id::NetTxDrops(id.into())],
             Channel::Network,
@@ -107,7 +118,11 @@ pub(in crate::ui::pages) fn paired(
     let latency = matches!(pair, Pair::Latency(_));
     let rates = matches!(
         pair,
-        Pair::Errors(_) | Pair::Drops(_) | Pair::DiskErrors(_) | Pair::Retries(_)
+        Pair::Errors(_)
+            | Pair::Drops(_)
+            | Pair::Multicast(_)
+            | Pair::DiskErrors(_)
+            | Pair::Retries(_)
     );
     let (old, new) = pair_scale([read, write], style, latency || rates);
     [read, write]

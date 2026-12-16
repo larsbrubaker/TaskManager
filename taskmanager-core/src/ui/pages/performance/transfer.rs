@@ -375,6 +375,12 @@ fn rate_plot(
             None,
             "network-errors-plot",
         ),
+        Id::NetRx(_) if metric == Metric::Multicast => (
+            metric.keys(d)?,
+            ["Multicast in/s", "Multicast out/s"],
+            None,
+            "network-multicast-plot",
+        ),
         Id::NetRx(_) if metric == Metric::Drops => (
             metric.keys(d)?,
             ["Receive drops/s", "Send drops/s"],
@@ -402,7 +408,10 @@ fn rate_plot(
     };
     let history = data.history();
     let pair = [history.get(&keys[0])?, history.get(&keys[1])?];
-    let rates = if matches!(metric, Metric::Errors | Metric::Drops | Metric::Retries) {
+    let rates = if matches!(
+        metric,
+        Metric::Errors | Metric::Drops | Metric::Multicast | Metric::Retries
+    ) {
         pair.map(|h| h.latest().unwrap_or_default().map(f64::from))
     } else {
         rates.unwrap_or_default()
@@ -433,6 +442,7 @@ pub(super) enum Metric {
     Size,
     Errors,
     Drops,
+    Multicast,
     Retries,
 }
 
@@ -460,6 +470,10 @@ impl Metric {
             (Self::Errors, Id::NetRx(id)) => {
                 [Id::NetRxErrors(id.clone()), Id::NetTxErrors(id.clone())]
             }
+            (Self::Multicast, Id::NetRx(id)) => [
+                Id::NetRxMulticast(id.clone()),
+                Id::NetTxMulticast(id.clone()),
+            ],
             (Self::Drops, Id::NetRx(id)) => {
                 [Id::NetRxDrops(id.clone()), Id::NetTxDrops(id.clone())]
             }
@@ -518,6 +532,12 @@ impl Views {
                 "transfer-retries",
             ),
             (Metric::Drops, "Drops", "Local drops/s", "transfer-drops"),
+            (
+                Metric::Multicast,
+                "Multicast",
+                "Multicast packets/s",
+                "transfer-multicast",
+            ),
         ] {
             if choice.0.histories(data, d).is_some_and(|pair| {
                 choice.0 == Metric::Rates
@@ -539,11 +559,23 @@ impl Views {
             return None;
         }
         let mut buttons = agg_gui::FlexRow::new().with_gap(3.);
+        let compact_tabs = choices.len() > 4 && narrow();
         for (value, name, tooltip, id) in choices {
             let selection = self.metric.clone();
             let tabs = self.tabs.clone();
+            let caption = match (compact_tabs, value) {
+                (true, Metric::Rates) => "Pkt/s",
+                (true, Metric::Multicast) => "Mcast",
+                _ => name,
+            };
+            let button = agg_gui::Button::new(f.tr(caption), f.ui.clone());
+            let button = if compact_tabs {
+                button.with_compact()
+            } else {
+                button
+            };
             buttons = buttons.add(Box::new(
-                agg_gui::Button::new(f.tr(name), f.ui.clone())
+                button
                     .with_font_size(12.)
                     .with_ghost()
                     .with_active_fn(|| false)

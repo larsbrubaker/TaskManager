@@ -45,6 +45,7 @@ fn network_diagnostics_follow_capture_time_in_replay() {
             packets: Some(PacketSample {
                 errors: [Value(n), Unavailable],
                 drops: [Value(0), Value(n * 2)],
+                multicast: Some([Value(n * 3), Unavailable]),
                 ..Default::default()
             }),
             ..Default::default()
@@ -79,6 +80,14 @@ fn network_diagnostics_follow_capture_time_in_replay() {
     h.frame();
     next(&mut h, 2);
     assert_eq!(h.label_text("settings-tx-drops"), "Send drops/s  12.0");
+    next(&mut h, 1);
+    assert_eq!(
+        h.label_text("settings-rx-multicast"),
+        "Multicast in/s  18.0"
+    );
+    assert!(h
+        .label_text("settings-tx-multicast")
+        .ends_with("Unavailable"));
     state.show_performance(taskmanager_core::SeriesId::NetRx(id.into()));
     h.frame();
     assert!(!h.visible("transfer-sizes"));
@@ -88,6 +97,10 @@ fn network_diagnostics_follow_capture_time_in_replay() {
     h.click("transfer-drops");
     assert_eq!(h.label_text("stat-Receive drops/s"), "0.0");
     assert_eq!(h.label_text("stat-Send drops/s"), "12.0");
+    h.click("transfer-multicast");
+    assert_eq!(h.label_text("stat-Multicast in/s"), "18.0");
+    assert_eq!(h.label_text("stat-Multicast out/s"), "Unavailable");
+    assert_eq!(h.label_text("stat-Multicast in"), "12");
 }
 
 #[test]
@@ -112,6 +125,7 @@ fn network_diagnostics_fade_and_link_directions() {
     for (steps, metric, old) in [
         (2 * n, "errors", "settings-byte-plot"),
         (n, "drops", "settings-rx-errors-plot"),
+        (n, "multicast", "settings-rx-drops-plot"),
     ] {
         next(&mut h, steps);
         assert!(h.visible(old));
@@ -174,6 +188,7 @@ fn performance_links_diagnostics_without_moving_traffic() {
     for (tab, plot) in [
         ("transfer-errors", "network-errors-plot"),
         ("transfer-drops", "network-drops-plot"),
+        ("transfer-multicast", "network-multicast-plot"),
     ] {
         h.click(tab);
         settle(&mut h);
@@ -191,7 +206,8 @@ fn performance_links_diagnostics_without_moving_traffic() {
     for height in [800., 600.] {
         h.size = Size::new(800., height);
         h.frame();
-        let tab = h.rect("transfer-drops");
+        h.click("transfer-multicast");
+        let tab = h.rect("transfer-multicast");
         assert!(tab.x + tab.width <= 790., "{tab:?}");
         assert!(
             tab.x + tab.width
@@ -205,7 +221,8 @@ fn performance_links_diagnostics_without_moving_traffic() {
             r.y + r.height * 0.5
         };
         assert!((middle("performance-subtitle") - middle("connection-details")).abs() < 6.);
-        assert!(h.rect("network-drops-plot").y > 30.);
+        assert!(h.rect("network-multicast-plot").y > 30.);
+
         if let Some(prefix) = std::env::var_os("TASKMANAGER_NETWORK_PREVIEW") {
             let mut fb = agg_gui::Framebuffer::new(800, height as u32);
             h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
@@ -216,6 +233,8 @@ fn performance_links_diagnostics_without_moving_traffic() {
             )
             .unwrap();
         }
+        h.click("transfer-drops");
+        assert!(h.rect("network-drops-plot").y > 30.);
     }
     state.show_performance(SeriesId::DiskRead("disk0".into()));
     h.frame();

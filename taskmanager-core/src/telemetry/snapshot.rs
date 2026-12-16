@@ -348,6 +348,9 @@ pub struct PacketSample {
     /// Cumulative local discards. Recordings predating this counter have no reading.
     #[serde(default)]
     pub drops: [Reading<u64>; 2],
+    /// Cumulative multicast packets [receive, send] where exposed by the driver.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multicast: Option<[Reading<u64>; 2]>,
 }
 
 /// Independent engine percentages. Neither can stand in for whole-device load.
@@ -511,6 +514,7 @@ mod tests {
             per_second: [Reading::Value(0.), Reading::Unavailable],
             totals: [Reading::Value(123), Reading::Value(456)],
             errors: [Reading::Unavailable, Reading::Value(0)],
+            multicast: Some([Reading::Value(u64::MAX), Reading::Unavailable]),
             drops: [Reading::Value(0), Reading::Value(u64::MAX)],
         });
         let json = serde_json::to_value(&net).unwrap();
@@ -519,11 +523,16 @@ mod tests {
             net
         );
         let mut previous = json;
+        previous["packets"]
+            .as_object_mut()
+            .unwrap()
+            .remove("multicast");
         previous["packets"].as_object_mut().unwrap().remove("drops");
         let packets = serde_json::from_value::<NetSample>(previous)
             .unwrap()
             .packets
             .unwrap();
+        assert_eq!(packets.multicast, None);
         assert_eq!(packets.drops, [Reading::Unavailable; 2]);
         assert_eq!(packets.errors, [Reading::Unavailable, Reading::Value(0)]);
     }

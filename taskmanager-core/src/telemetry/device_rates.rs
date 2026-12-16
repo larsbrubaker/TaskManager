@@ -5,15 +5,15 @@ use crate::Reading;
 use std::collections::BTreeMap;
 use web_time::Instant;
 
-type Counters = [[Reading<u64>; 2]; 2];
-type DeviceMap = BTreeMap<String, Counters>;
+type Counters<const N: usize> = [[Reading<u64>; 2]; N];
+type DeviceMap<const N: usize> = BTreeMap<String, Counters<N>>;
 type SeriesPair = [fn(String) -> SeriesId; 2];
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct DeviceRates {
     at: Option<Instant>,
-    disks: DeviceMap,
-    networks: DeviceMap,
+    disks: DeviceMap<2>,
+    networks: DeviceMap<3>,
 }
 
 impl DeviceRates {
@@ -27,9 +27,13 @@ impl DeviceRates {
             .map(|dt| dt.as_secs_f64());
         // Only retain counters present on this tick. An absent device must
         // establish a new baseline when it returns, even under the same ID.
-        let mut record = |map: &mut DeviceMap,
-                          samples: &mut dyn Iterator<Item = (&String, Counters)>,
-                          keys: [SeriesPair; 2]| {
+        fn record<'a, const N: usize>(
+            map: &mut DeviceMap<N>,
+            samples: impl Iterator<Item = (&'a String, Counters<N>)>,
+            keys: [SeriesPair; N],
+            seconds: Option<f64>,
+            points: &mut Vec<(SeriesId, Reading<f32>)>,
+        ) {
             let previous = std::mem::take(map);
             for (id, current) in samples {
                 if map.contains_key(id) {
@@ -56,19 +60,24 @@ impl DeviceRates {
                     }
                 }
             }
-        };
+        }
         record(
             &mut self.networks,
-            &mut s.networks.iter().filter_map(|n| {
+            s.networks.iter().filter_map(|n| {
                 let p = n.packets?;
-                Some((&n.id, [p.errors, p.drops]))
+                Some((&n.id, [p.errors, p.drops, p.multicast.unwrap_or_default()]))
             }),
-            [[NetRxErrors, NetTxErrors], [NetRxDrops, NetTxDrops]],
+            [
+                [NetRxErrors, NetTxErrors],
+                [NetRxDrops, NetTxDrops],
+                [NetRxMulticast, NetTxMulticast],
+            ],
+            seconds,
+            points,
         );
         record(
             &mut self.disks,
-            &mut s
-                .disks
+            s.disks
                 .iter()
                 .filter(|d| d.errors.is_some() || d.retries.is_some())
                 .map(|d| {
@@ -81,6 +90,8 @@ impl DeviceRates {
                 [DiskReadErrors, DiskWriteErrors],
                 [DiskReadRetries, DiskWriteRetries],
             ],
+            seconds,
+            points,
         );
     }
 }

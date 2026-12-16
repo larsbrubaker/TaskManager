@@ -94,6 +94,7 @@ fn live_interface_mtu_and_packet_sizes_reach_performance() {
     let mut checked = 0;
     let mut active = 0;
     let mut diagnostics = 0;
+    let mut multicast = 0;
     for net in &machine.networks {
         let Some(mtu) = reference_mtu(&net.id).filter(|v| !matches!(*v, 0 | u32::MAX)) else {
             continue;
@@ -136,12 +137,28 @@ fn live_interface_mtu_and_packet_sizes_reach_performance() {
             .taken_at
             .duration_since(baseline.taken_at)
             .as_secs_f64();
-        for (metric, before, after) in [
-            ("errors", prior.errors, packets.errors),
-            ("drops", prior.drops, packets.drops),
+        for (metric, names, before, after) in [
+            (
+                "errors",
+                ["Receive errors", "Send errors"],
+                prior.errors,
+                packets.errors,
+            ),
+            (
+                "drops",
+                ["Receive drops", "Send drops"],
+                prior.drops,
+                packets.drops,
+            ),
+            (
+                "multicast",
+                ["Multicast in", "Multicast out"],
+                prior.multicast.unwrap_or_default(),
+                packets.multicast.unwrap_or_default(),
+            ),
         ] {
             let mut selected = false;
-            for ((direction, a), b) in ["Receive", "Send"].into_iter().zip(before).zip(after) {
+            for ((name, a), b) in names.into_iter().zip(before).zip(after) {
                 let (Reading::Value(a), Reading::Value(b)) = (a, b) else {
                     continue;
                 };
@@ -152,17 +169,25 @@ fn live_interface_mtu_and_packet_sizes_reach_performance() {
                     ui::click(&mut app, &mut fb, &format!("transfer-{metric}"));
                     selected = true;
                 }
+                if metric == "multicast" {
+                    assert_eq!(ui::text(&app, &format!("stat-{name}")), format_count(b));
+                    multicast += 1;
+                } else {
+                    diagnostics += 1;
+                }
                 let expected = (delta as f64 / seconds) as f32;
                 assert_eq!(
-                    ui::text(&app, &format!("stat-{direction} {metric}/s")),
+                    ui::text(&app, &format!("stat-{name}/s")),
                     format!("{expected:.1}"),
-                    "{} {direction} {metric}",
+                    "{} {name}",
                     net.id
                 );
-                diagnostics += 1;
             }
         }
     }
+    #[cfg(not(windows))]
+    assert!(multicast > 0, "no comparable multicast counters");
+    println!("Verified {multicast} multicast totals and rates");
     assert!(diagnostics > 0, "no comparable interface event counters");
     println!("Verified {diagnostics} directional interface error and drop rates");
     assert!(checked > 0, "no interface supplied a comparable MTU");

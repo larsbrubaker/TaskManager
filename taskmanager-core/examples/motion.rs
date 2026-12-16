@@ -130,7 +130,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Page::ALL.len()
     } else if preview {
         previews.len()
-    } else if faults || wakeups || desktop {
+    } else if faults || wakeups || desktop || scene == "network-events" {
         4
     } else if scene == "settings" || list {
         3
@@ -425,12 +425,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     for tick in 0..5.max(loop_start + loop_ticks) {
         if transfer_tabs {
-            let tabs = match scene {
-                "disk-events" => ["transfer-disk-errors", "transfer-retries"],
-                "network-events" => ["transfer-errors", "transfer-drops"],
-                _ => ["transfer-sizes", "transfer-rates"],
+            let tabs: &[&str] = match scene {
+                "disk-events" => &["transfer-disk-errors", "transfer-retries"],
+                "network-events" => &[
+                    "transfer-errors",
+                    "transfer-drops",
+                    "transfer-multicast",
+                    "transfer-rates",
+                ],
+                _ => &["transfer-sizes", "transfer-rates"],
             };
-            navigation::press(&mut app, tabs[tick % 2])?;
+            navigation::press(&mut app, tabs[tick % tabs.len()])?;
         }
         if groups || processes {
             use agg_gui::{widget::find_widget_screen_rect, Modifiers, MouseButton};
@@ -685,7 +690,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         "gpu-memory" => "gpu-shared-plot",
                         "npu" => "npu-power-plot",
                         "disk-events" => ["disk-errors-plot", "disk-retries-plot"][tick % 2],
-                        "network-events" => ["network-errors-plot", "network-drops-plot"][tick % 2],
+                        "network-events" => [
+                            "network-errors-plot",
+                            "network-drops-plot",
+                            "network-multicast-plot",
+                            "network-packets-plot",
+                        ][tick % 4],
                         "packet-size" if tick % 2 == 0 => "packet-size-plot",
                         "request-size" if tick % 2 == 0 => "disk-size-plot",
                         "packet-size" | "packets" | "drops" => "network-packets-plot",

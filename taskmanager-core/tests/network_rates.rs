@@ -17,6 +17,7 @@ fn network_rates_require_adjacent_counters_and_elapsed_time() {
         id: id.into(),
         packets: Some(PacketSample {
             errors: [Value(count), Unavailable],
+            multicast: Some([Value(count), Unavailable]),
             drops: [Value(5), Value(u64::MAX - count)],
             ..Default::default()
         }),
@@ -51,6 +52,11 @@ fn network_rates_require_adjacent_counters_and_elapsed_time() {
             Value(2.)
         ]
     );
+    assert_eq!(
+        values(NetRxMulticast("a".into())),
+        values(NetRxErrors("a".into()))
+    );
+    assert_eq!(values(NetTxMulticast("a".into())), [Unavailable; 8]);
     assert_eq!(values(NetTxErrors("a".into())), [Unavailable; 8]);
     assert_eq!(
         values(NetRxErrors("b".into()))[1..4],

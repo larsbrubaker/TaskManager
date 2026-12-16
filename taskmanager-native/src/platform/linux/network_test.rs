@@ -59,11 +59,17 @@ fn restricted_procfs_keeps_readable_sysfs_bytes() {
     assert_eq!(packets.totals, [41, 23].map(Reading::Value));
     assert_eq!(packets.errors, [3, 1].map(Reading::Value));
     assert_eq!(packets.drops, [Reading::Unavailable; 2]);
+    assert_eq!(packets.multicast, None);
+    std::fs::write(dir.join("multicast"), "18\n").unwrap();
     std::fs::write(dir.join("rx_dropped"), "0").unwrap();
     std::fs::write(dir.join("tx_dropped"), "11").unwrap();
     assert!(packets.per_second.iter().all(Reading::is_unavailable));
     std::fs::write(dir.join("rx_packets"), "46").unwrap();
     let packets = read(&mut sampler).packets.unwrap();
     assert_eq!(packets.per_second, [5., 0.].map(Reading::Value));
+    assert_eq!(
+        packets.multicast,
+        Some([Reading::Value(18), Reading::Unavailable])
+    );
     assert_eq!(packets.drops, [0, 11].map(Reading::Value));
 }

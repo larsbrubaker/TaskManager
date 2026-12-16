@@ -389,6 +389,7 @@ fn panel(
                 SeriesId::NetRx(id) => {
                     let pair = match transfer_view {
                         Some(disk::ViewKind::Errors) => Pair::Errors(id),
+                        Some(disk::ViewKind::Multicast) => Pair::Multicast(id),
                         Some(disk::ViewKind::Drops) => Pair::Drops(id),
                         _ => Pair::Packets(id),
                     };

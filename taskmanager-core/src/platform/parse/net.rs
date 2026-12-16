@@ -14,6 +14,8 @@ pub struct InterfaceCounters {
     pub bytes: [u64; 2],
     pub packets: [u64; 2],
     pub errors: [u64; 2],
+    /// Linux provides only the receive counter.
+    pub multicast: [Option<u64>; 2],
     /// Discards may be unavailable independently on each side.
     pub drops: [Option<u64>; 2],
 }
@@ -37,6 +39,7 @@ pub fn interface_counters(line: &str) -> Option<(&str, InterfaceCounters)> {
             bytes: [values[0], values[8]],
             packets: [values[1], values[9]],
             errors: [values[2], values[10]],
+            multicast: [Some(values[7]), None],
             drops: [Some(values[3]), Some(values[11])],
         },
     ))
@@ -50,6 +53,7 @@ fn network_device_columns_exclude_drops_and_reject_incomplete_lines() {
     assert_eq!(values.bytes, [12345678900, 390]);
     assert_eq!(values.packets, [20, 5]);
     assert_eq!(values.errors, [0, 3]);
+    assert_eq!(values.multicast, [Some(1), None]);
     assert_eq!(values.drops, [Some(7), Some(9)]);
     assert!(interface_counters(&line.replace(" 20 ", " ? ")).is_none());
     assert!(interface_counters("eth0: 20 1 2").is_none());

@@ -344,6 +344,14 @@ impl DemoMachine {
                     totals: after.map(Reading::Value),
                     errors: [Reading::Value(0); 2],
                     drops: [Reading::Value(0); 2],
+                    // Model a small multicast share on the two radio links.
+                    multicast: Some(
+                        match role {
+                            NetRole::Primary | NetRole::Awdl => [after[0] / 64, after[1] / 128],
+                            _ => [0; 2],
+                        }
+                        .map(Reading::Value),
+                    ),
                 }),
                 id: id.to_string(),
                 rx_bps: reading(rates, rx),

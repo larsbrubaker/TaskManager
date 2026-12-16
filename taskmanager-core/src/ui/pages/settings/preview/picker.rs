@@ -28,6 +28,7 @@ fn network_metric(key: &SeriesId) -> Option<(&'static str, &str)> {
     match key {
         NetRxSize(id) | NetTxSize(id) => Some(("size", id)),
         NetRxErrors(id) | NetTxErrors(id) => Some(("errors", id)),
+        NetRxMulticast(id) | NetTxMulticast(id) => Some(("multicast", id)),
         NetRxDrops(id) | NetTxDrops(id) => Some(("drops", id)),
         _ => None,
     }
@@ -107,7 +108,7 @@ impl Inventory {
             .iter()
             .map(|n| (format!("overview:{}", n.id), n.name.clone()))
             .collect::<Entries>();
-        for metric in ["size", "errors", "drops"] {
+        for metric in ["size", "errors", "drops", "multicast"] {
             for n in &adapters {
                 if self
                     .network_metrics
@@ -412,6 +413,7 @@ fn build(s: &AppState, f: &Fonts, preview: &Preview) -> Option<View> {
                 "size" => "Average packet size",
                 "errors" => "Interface errors/s",
                 "drops" => "Local drops/s",
+                "multicast" => "Multicast packets/s",
                 _ => return adapter,
             };
             format!("{} · {adapter}", f.tr(title))
@@ -427,6 +429,7 @@ fn build(s: &AppState, f: &Fonts, preview: &Preview) -> Option<View> {
                     "size" => "Packets",
                     "errors" => "Errors/s",
                     "drops" => "Drops/s",
+                    "multicast" => "Multicast",
                     _ => continue,
                 };
                 let adapter = if name.is_empty()

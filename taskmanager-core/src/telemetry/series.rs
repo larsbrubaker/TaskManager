@@ -96,6 +96,8 @@ pub enum SeriesId {
     NetTxErrors(String),
     NetRxDrops(String),
     NetTxDrops(String),
+    NetRxMulticast(String),
+    NetTxMulticast(String),
     /// Percent.
     GpuUtil(String),
     /// Bytes in use. Separate dedicated and unified accounting across provider changes.

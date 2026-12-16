@@ -247,6 +247,7 @@ fn packet_plot_preserves_gaps_and_cumulative_errors_in_replay() {
             per_second: [Value(1.5), Value(0.)],
             totals: [Value(123456), Value(234)],
             errors: [Value(0), Unavailable],
+            multicast: None,
             drops: [Value(12345), Value(0)],
         }),
     );

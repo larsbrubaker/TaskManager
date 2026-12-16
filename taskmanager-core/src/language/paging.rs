@@ -4,6 +4,17 @@ pub(super) fn spanish(original: &str) -> &str {
         "Average request size" => "Tamaño medio de E/S",
         "Request size" => "Tamaño de E/S",
         "Interface errors/s" => "Errores de interfaz/s",
+        "Pkt/s" => "Paq/s",
+        "Mcast" => "Multidif.",
+        "Multicast" => "Multidifusión",
+        "Multicast packets/s" => "Paquetes de multidifusión/s",
+        "Multicast in" => "Multidifusión recibida",
+        "Multicast out" => "Multidifusión enviada",
+        "Multicast in/s" => "Multidifusión recibida/s",
+        "Multicast out/s" => "Multidifusión enviada/s",
+        "Multicast packets since the interface counters reset" => {
+            "Paquetes de multidifusión desde el reinicio de los contadores de la interfaz"
+        }
         "Local drops/s" => "Descartes locales/s",
         "Retries" => "Reintentos",
         "Disk errors/s" => "Errores de disco/s",
