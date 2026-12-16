@@ -367,6 +367,7 @@ fn content(s: &AppState, f: &Fonts, floating: bool, navigation: Navigation) -> V
         group(f, fa::LIST_ALT, "Processes", process),
     ];
     if s.is_desktop() {
+        let meters = navigation.meters();
         sections.push(group(
             f,
             fa::DESKTOP,
@@ -386,6 +387,7 @@ fn content(s: &AppState, f: &Fonts, floating: bool, navigation: Navigation) -> V
                     controls.meter_menu(
                         f,
                         "pref-live-icon",
+                        meters.app,
                         |p| p.live_icon,
                         |p, v| p.live_icon = v,
                     ),
@@ -400,7 +402,7 @@ fn content(s: &AppState, f: &Fonts, floating: bool, navigation: Navigation) -> V
                             )
                             .with_name("pref-tray-hint"),
                     ),
-                    controls.meter_menu(f, "pref-tray", |p| p.tray, |p, v| p.tray = v),
+                    controls.meter_menu(f, "pref-tray", meters.tray, |p| p.tray, |p, v| p.tray = v),
                 ),
                 option(
                     f,

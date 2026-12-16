@@ -147,6 +147,10 @@ pub(super) fn build(
 pub(in crate::ui) struct Navigation(Rc<RefCell<Position>>);
 
 impl Navigation {
+    pub(super) fn meters(&self) -> meter::Previews {
+        self.0.borrow().meters.clone()
+    }
+
     pub(super) fn preview(&self) -> preview::Preview {
         self.0.borrow().preview.clone()
     }
@@ -196,6 +200,7 @@ struct Jump {
 struct Position {
     pending: Option<Jump>,
     preview: preview::Preview,
+    meters: meter::Previews,
     offset: Rc<Cell<f64>>,
     expected: f64,
     limit: f64,

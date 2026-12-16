@@ -6,6 +6,21 @@ use crate::ui::instruments::{
     indicator::{layout, render, Layout, Readings},
     transition::Transition,
 };
+use std::{cell::RefCell, rc::Rc};
+
+/// The panel owns the motion and the last raster. A translated or rethemed
+/// widget may mount halfway through a transition, even while fading to Off.
+#[derive(Clone, Default)]
+pub(super) struct Preview {
+    frames: Rc<RefCell<Frames>>,
+    source: agg_gui::screenshot::SharedRgbaImage,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct Previews {
+    pub(super) app: Preview,
+    pub(super) tray: Preview,
+}
 
 #[derive(Default)]
 struct Frames {
@@ -205,10 +220,10 @@ impl Controls {
         &mut self,
         f: &Fonts,
         id: &'static str,
+        preview: Preview,
         get: fn(Settings) -> MeterIcon,
         set: fn(&mut Settings, MeterIcon),
     ) -> View {
-        use std::{cell::RefCell, rc::Rc};
         let deadline = self.register_meter();
         let s = &self.state;
         let choices = [
@@ -222,8 +237,7 @@ impl Controls {
             (MeterIcon::All, "CPU + GPU + RAM"),
         ];
         let (key, view, font) = (s.clone(), s.clone(), f.ui.clone());
-        let frames = RefCell::new(Frames::default());
-        let source = Rc::new(RefCell::new(None));
+        let Preview { frames, source } = preview;
         let image = source.clone();
         let alpha = Rc::new(std::cell::Cell::new(0.));
         let opacity = alpha.clone();

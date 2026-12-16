@@ -9,8 +9,12 @@ use taskmanager_core::{
 };
 
 fn pixels(h: &mut Harness) -> Vec<u8> {
+    icon_pixels(h, "pref-tray-preview")
+}
+
+fn icon_pixels(h: &mut Harness, id: &str) -> Vec<u8> {
     h.frame();
-    let rect = h.rect("pref-tray-preview");
+    let rect = h.rect(id);
     assert!(rect.y > 40. && rect.y < 630.);
     let mut fb = Framebuffer::new(1100, 700);
     h.app.paint(&mut GfxCtx::new(&mut fb));
@@ -364,4 +368,77 @@ fn desktop_meter_hints_fit_beside_both_icons_in_a_compact_window() {
             assert!(text.x + text.width <= icon.x);
         }
     }
+}
+
+#[test]
+fn changing_language_keeps_both_meter_animations_in_flight() {
+    for floating in [false, true] {
+        check_meter_continuity(floating);
+    }
+}
+
+fn check_meter_continuity(floating: bool) {
+    use taskmanager_core::{language::Language, ThemeChoice};
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.enable_desktop(None);
+    state.start_interactive_demo();
+    state.set_page(Page::Performance);
+    state.edit_settings(|p| {
+        p.floating_settings = floating;
+        p.theme = ThemeChoice::Light;
+        p.motion = Motion::Fps60;
+        p.tray = MeterIcon::Cpu;
+        p.live_icon = MeterIcon::Memory;
+    });
+    state.show_settings();
+    let mut h = Harness::with_state(state.clone());
+    h.size = Size::new(1100., 700.);
+    h.frame();
+    clock::advance(Duration::from_millis(400));
+    h.frame();
+    assert_eq!(state.page() == Page::Performance, floating);
+    h.click("jump-desktop");
+    let wait = |ms| clock::advance(Duration::from_millis(ms));
+    wait(500);
+    let single = pixels(&mut h);
+    state.edit_settings(|p| {
+        p.tray = MeterIcon::All;
+        p.live_icon = MeterIcon::Off;
+    });
+    h.frame();
+    wait(75);
+    let split = pixels(&mut h);
+    assert!(split != single);
+    let fading = icon_pixels(&mut h, "pref-live-icon-preview");
+    state.edit_settings(|p| p.language = Language::Spanish);
+    assert!(
+        pixels(&mut h) == split,
+        "localizing snapped the expanding tracks"
+    );
+    assert!(h.tooltip("pref-tray-preview").unwrap().contains("Memoria"));
+    assert!(
+        icon_pixels(&mut h, "pref-live-icon-preview") == fading,
+        "localizing cut off the fade"
+    );
+    state.set_theme(ThemeChoice::Dark);
+    h.frame();
+    state.set_theme(ThemeChoice::Light);
+    assert!(
+        pixels(&mut h) == split,
+        "theme switch reset the track widths"
+    );
+    assert!(
+        icon_pixels(&mut h, "pref-live-icon-preview") == fading,
+        "theme switch reset opacity"
+    );
+    wait(40);
+    assert!(pixels(&mut h) != split);
+    assert!(icon_pixels(&mut h, "pref-live-icon-preview") != fading);
+    wait(250);
+    let settled = pixels(&mut h);
+    assert!(!h.visible("pref-live-icon-preview"));
+    state.edit_settings(|p| p.language = Language::English);
+    assert!(pixels(&mut h) == settled);
 }

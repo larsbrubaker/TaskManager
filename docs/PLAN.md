@@ -689,7 +689,7 @@ Settings is a page (optionally a floating window) of grouped cards: **Appearance
 (Language, Temperature unit, Display font, Live dock/taskbar icon, menu bar/tray item
 and its contents, Animation rate with Match System, Off or 30/60/120 fps, Show Settings as a dialog);
 **Graphs** (Color keyed graphs, Dashed lines on summary graph, Smooth graph curves,
-Compress older history, History multiplier, Pixels per update). Preview tabs stay mounted as the graph changes. Open device choices survive changes to the animation rate and resizing between icons and text. Inspect the full sequence with the motion example using `--preview --animation`. **Processes**
+Compress older history, History multiplier, Pixels per update). App and tray icon previews keep their track widths, readings and fade progress through language and theme changes in both Settings layouts. Preview tabs stay mounted as the graph changes. Open device choices survive changes to the animation rate and resizing between icons and text. Inspect the full sequence with the motion example using `--preview --animation`. **Processes**
 (include TaskManager itself, per-core CPU statistics); **Updates**; **Global shortcut**
 (Open with Control-Shift-Escape); **Window management** (Always on top, Hide on close).
 TMOG's popout, skins, screensaver and remote-connection settings are out of scope.
