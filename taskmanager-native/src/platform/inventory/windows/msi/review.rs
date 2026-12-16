@@ -102,3 +102,85 @@ fn installer_review_finds_the_product_even_when_install_locations_are_empty() {
     }
     exercise(read().unwrap(), read);
 }
+
+/// Only scripts/check-installer.ps1 supplies this randomly generated
+/// per-user product. Use the real asynchronous service for both reviews.
+#[cfg(windows)]
+#[test]
+fn hosted_interactive_installer() {
+    use std::time::{Duration, Instant};
+    let Ok(code) = std::env::var("TASKMANAGER_CI_PRODUCT") else {
+        return;
+    };
+    assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+    assert_eq!(
+        std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+        Ok("github-hosted")
+    );
+    assert!(super::valid_code(&code));
+    let name = format!("TaskManager CI {}", &code[1..37]);
+    let inventory = || super::super::local(Request::Applications).unwrap();
+    let check = |report: &Report| {
+        let mut matches = report
+            .apps
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.identifier.eq_ignore_ascii_case(&code));
+        let (i, app) = matches.next().expect("disposable MSI");
+        assert!(matches.next().is_none() && app.windows_installer && app.revision.is_some());
+        assert_eq!(app.publisher, "TaskManager CI");
+        assert_eq!(report.rows[i][0], name);
+        assert_eq!(report.rows[i][1], "1.0.0");
+        assert_eq!(report.rows[i][2], "User");
+    };
+    check(&inventory());
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let state = AppState::new();
+    state.set_services(Arc::new(crate::platform::native_platform().1));
+    state.edit_settings(|p| p.motion = Motion::Off);
+    state.set_page(Page::InstalledApps);
+    let mut app = build_app(&state, &install_theme_and_fonts(1.).unwrap());
+    let mut fb = Framebuffer::new(1100, 700);
+    ui::frame(&mut app, &mut fb);
+    ui::click(&mut app, &mut fb, "inventory-search");
+    app.on_text_input(&code);
+    let wait = |app: &mut agg_gui::App, fb: &mut Framebuffer, pending: &str| {
+        let start = Instant::now();
+        loop {
+            ui::frame(app, fb);
+            let note = ui::text(app, "inventory-note");
+            if note != pending {
+                return note;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(45),
+                "stalled at {pending}"
+            );
+            std::thread::sleep(Duration::from_millis(80));
+        }
+    };
+    wait(&mut app, &mut fb, "Reading inventory…");
+    for expected in ["Uninstall cancelled", "Uninstalled"] {
+        assert_eq!(ui::text(&app, "app-product-code"), code);
+        assert_eq!(ui::text(&app, "app-name"), name);
+        ui::click(&mut app, &mut fb, "app-review");
+        assert_eq!(
+            ui::text(&app, "app-removal-title"),
+            format!("Uninstall {name}?")
+        );
+        ui::click(&mut app, &mut fb, "app-confirm");
+        assert_eq!(
+            wait(&mut app, &mut fb, "Waiting for Windows Installer…"),
+            expected
+        );
+        eprintln!("Task Manager review returned {expected}");
+        if expected == "Uninstall cancelled" {
+            check(&inventory());
+        }
+    }
+    assert!(ui::text(&app, "inventory-count").starts_with("0 of "));
+    assert!(!inventory()
+        .apps
+        .iter()
+        .any(|a| a.identifier.eq_ignore_ascii_case(&code)));
+}

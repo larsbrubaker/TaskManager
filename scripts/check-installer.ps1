@@ -1,0 +1,146 @@
+# Hosted Windows runner only. Build a unique per-user MSI containing one
+# disposable HKCU marker. The desktop app launches its own normal /x command.
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
+    throw 'Requires a disposable GitHub-hosted Windows runner'
+}
+
+# Obtain the exact executable so we can verify the parent PID of each
+# Installer client. Never send keystrokes or search the desktop by title.
+$artifacts = cargo test --offline --no-run -p taskmanager-native --bin taskmanager --message-format=json
+if ($LASTEXITCODE) { throw 'Could not locate the native test binary' }
+$tests = @($artifacts | ForEach-Object { $_ | ConvertFrom-Json } |
+    Where-Object { $_.executable -and $_.profile.test -and $_.target.name -eq 'taskmanager' })
+if ($tests.Count -ne 1) { throw 'Expected one native test binary' }
+
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class InstallerPrompt {
+    private delegate bool Visit(IntPtr hwnd, IntPtr context);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(Visit visit, IntPtr context);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr hwnd);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hwnd, StringBuilder text, int count);
+    [DllImport("user32.dll")] private static extern IntPtr GetDlgItem(IntPtr dialog, int id);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr w, IntPtr l);
+
+    private static bool Matches(IntPtr h, uint client, string kind) {
+        uint pid;
+        var name = new StringBuilder(64);
+        return h != IntPtr.Zero && GetWindowThreadProcessId(h, out pid) != 0 && pid == client
+            && IsWindowVisible(h) && IsWindowEnabled(h)
+            && GetClassName(h, name, name.Capacity) > 0 && name.ToString() == kind;
+    }
+
+    public static bool Answer(uint client, bool accept) {
+        bool sent = false;
+        EnumWindows((dialog, unused) => {
+            if (!Matches(dialog, client, "#32770")) return true;
+            var yes = GetDlgItem(dialog, 6); // IDYES
+            var no = GetDlgItem(dialog, 7);  // IDNO
+            if (!Matches(yes, client, "Button") || !Matches(no, client, "Button")) return true;
+            sent = PostMessage(accept ? yes : no, 0x00F5, IntPtr.Zero, IntPtr.Zero); // BM_CLICK
+            return !sent;
+        }, IntPtr.Zero);
+        return sent;
+    }
+}
+'@
+
+$code = [guid]::NewGuid().ToString('B').ToUpperInvariant()
+$nonce = $code.Trim('{}')
+$name = "TaskManager CI $nonce"
+$root = Join-Path $env:RUNNER_TEMP $nonce
+$marker = "HKCU:\Software\TaskManagerCI-$nonce"
+$registration = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$code"
+$msi = Join-Path $env:SystemRoot 'System32\msiexec.exe'
+$wix = if ($env:WIX) { Join-Path $env:WIX 'bin' } else {
+    Join-Path ${env:ProgramFiles(x86)} 'WiX Toolset v3.14\bin'
+}
+if ((Test-Path -LiteralPath $marker) -or (Test-Path -LiteralPath $registration)) {
+    throw 'Fixture already exists'
+}
+New-Item -ItemType Directory -Path $root | Out-Null
+$package = Join-Path $root 'fixture.msi'
+$installed = $false
+try {
+    $source = Join-Path $root 'fixture.wxs'
+    @"
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="$code" Name="$name" Manufacturer="TaskManager CI" Version="1.0.0" Language="1033">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited"/>
+    <MediaTemplate EmbedCab="yes"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Component Id="Marker" Guid="$([guid]::NewGuid())">
+        <RegistryValue Root="HKCU" Key="Software\TaskManagerCI-$nonce" Name="Fixture"
+                       Type="string" Value="$code" KeyPath="yes"/>
+      </Component>
+    </Directory>
+    <Feature Id="Fixture" Title="Fixture" Level="1"><ComponentRef Id="Marker"/></Feature>
+  </Product>
+</Wix>
+"@ | Set-Content -LiteralPath $source -Encoding utf8
+    $obj = Join-Path $root 'fixture.wixobj'
+    & (Join-Path $wix 'candle.exe') -nologo -out $obj $source
+    if ($LASTEXITCODE) { throw 'Fixture compilation failed' }
+    & (Join-Path $wix 'light.exe') -nologo -out $package $obj
+    if ($LASTEXITCODE) { throw 'Fixture linking failed' }
+    $setup = Start-Process $msi -Wait -PassThru -ArgumentList "/i `"$package`" /qn /norestart"
+    if ($setup.ExitCode) { throw "Fixture installation failed: $($setup.ExitCode)" }
+    $installed = $true
+    function Assert-Fixture {
+        if ((Get-ItemPropertyValue -LiteralPath $marker -Name Fixture) -ne $code -or
+            (Get-ItemPropertyValue -LiteralPath $registration -Name DisplayName) -ne $name) {
+            throw 'Fixture identity mismatch'
+        }
+    }
+    Assert-Fixture
+    $env:TASKMANAGER_CI_PRODUCT = $code
+    $test = Start-Process $tests[0].executable -NoNewWindow -PassThru -ArgumentList 'hosted_interactive_installer --nocapture --test-threads=1'
+    $answered = @{}
+    $observed = @{}
+    $deadline = [datetime]::UtcNow.AddSeconds(150)
+    while (!$test.HasExited -and [datetime]::UtcNow -lt $deadline) {
+        Start-Sleep -Milliseconds 150
+        if ($answered.Count -ge 2) { continue }
+        $filter = "Name='msiexec.exe' AND ParentProcessId=$($test.Id)"
+        foreach ($client in Get-CimInstance Win32_Process -Filter $filter) {
+            if ($answered.ContainsKey($client.ProcessId)) { continue }
+            if ($client.ExecutablePath -ne $msi -or
+                $client.CommandLine -notmatch (' /x ' + [regex]::Escape($code) + ' /norestart$')) {
+                throw 'Unexpected Windows Installer client'
+            }
+            if (!$observed.ContainsKey($client.ProcessId)) {
+                $observed[$client.ProcessId] = $true
+                Write-Host 'Verified the test process launched the system installer for the disposable product'
+            }
+            Assert-Fixture
+            $accept = $answered.Count -eq 1
+            if ([InstallerPrompt]::Answer($client.ProcessId, $accept)) {
+                $answered[$client.ProcessId] = $true
+                Write-Host "Answered fixture removal prompt. Accepted = $accept"
+            }
+        }
+    }
+    if (!$test.HasExited) { throw 'Timed out waiting for the fixture review' }
+    if ($test.ExitCode -ne 0 -or $answered.Count -ne 2) { throw 'Expected cancellation followed by removal' }
+    if ((Test-Path -LiteralPath $registration) -or
+        (Get-ItemProperty -LiteralPath $marker -Name Fixture -ErrorAction SilentlyContinue)) {
+        throw 'Installer left the fixture registered or the marker present'
+    }
+    $installed = $false
+    Write-Host 'Verified fixture removal and refreshed Installed Apps'
+} finally {
+    Remove-Item Env:TASKMANAGER_CI_PRODUCT -ErrorAction SilentlyContinue
+    if ($installed -and (Test-Path -LiteralPath $registration)) {
+        Assert-Fixture
+        Start-Process $msi -Wait -ArgumentList "/x $code /qn /norestart"
+    }
+    # The hosted runner discards its temporary directory after the job.
+}

@@ -72,6 +72,11 @@ jobs:
           TASKMANAGER_CHECK_RPM: "1"
         run: cargo test --workspace
 
+      - name: Cancel then remove a disposable per-user MSI in Windows Installer
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted'
+        timeout-minutes: 5
+        run: ./scripts/check-installer.ps1
+
       - name: Check interface MTU and packet sizes in Performance (read only)
         env:
           TASKMANAGER_CHECK_MTU: "1"
