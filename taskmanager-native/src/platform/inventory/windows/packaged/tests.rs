@@ -113,7 +113,7 @@ function Get-CimInstance {
 }
 function Get-Item { throw 'Fixture no keys' }
 function Get-ChildItem {
-    param($LiteralPath, [switch]$File)
+    param($LiteralPath, [switch]$File, [switch]$Force)
     if ($LiteralPath -eq 'Startup') { throw 'Fixture access denied' }
     if ($LiteralPath -ne 'CommonStartup') { throw 'Unexpected folder' }
     foreach ($name in 'Notes.LNK','Reader.exe','desktop.ini','old.lnk.disabled') {
@@ -200,8 +200,7 @@ foreach ($folder in [Environment+SpecialFolder]::Startup,[Environment+SpecialFol
     $path = [Environment]::GetFolderPath($folder)
     if (!$path) { continue }
     foreach ($file in [IO.Directory]::EnumerateFiles($path)) {
-        if ([IO.Path]::GetExtension($file) -notin '.exe','.lnk','.bat','.cmd','.appref-ms','.url','.website','.js','.wsf','.vbs') { continue }
-        if ([IO.File]::GetAttributes($file) -band ([IO.FileAttributes]::Hidden -bor [IO.FileAttributes]::System)) { continue }
+        if ([IO.Path]::GetExtension($file) -notin '.exe','.lnk','.bat','.cmd','.appref-ms','.url','.website','.js','.wsf','.vbs','.com','.wsh','.jse','.vbe') { continue }
         $file
     }
 }
@@ -427,8 +426,9 @@ function Get-CimInstance {
 }
 function Get-Item {}
 function Get-ChildItem {
-    param($LiteralPath, [switch]$File)
+    param($LiteralPath, [switch]$File, [switch]$Force)
     if (!$File) { throw 'Files only' }
+    if (!$Force) { throw 'Missing hidden entries' }
     if ($LiteralPath -eq 'Startup') {
         [pscustomobject]@{Name='Desk.lnk';FullName='C:\Personal\Desk.lnk';Extension='.lnk'}
     } else {
@@ -561,24 +561,29 @@ function Get-AppxPackage {}
         return
     }
     if ($LiteralPath -ne 'CommonStartup') { throw 'Unexpected directory' }
-    foreach ($name in 'Daily check.VbS','Launch.Js','Update.WsF','Old.vbs.bak','helper.js.txt','old.wsf.disabled','readme.txt') {
+    foreach ($name in 'Daily check.VbS','Launch.Js','Update.WsF','Archive.Vbe','Team.jSe','Legacy.COM','Job.WsH','old.com.txt','job.wsh.disabled','Old.vbs.bak','helper.js.txt','old.wsf.disabled','readme.txt') {
         [pscustomobject]@{Name=$name;FullName="C:\Shared\$name";Extension=[IO.Path]::GetExtension($name)}
     }
 "#,
     );
     let report = read(&hosts);
-    assert_eq!(report.rows.len(), 5);
+    assert_eq!(report.rows.len(), 9);
     assert_eq!(report.rows[0][2], "Desk.exe");
-    for (row, name) in
-        report.rows[1..]
-            .iter()
-            .zip(["Daily check.VbS", "Launch.Js", "Update.WsF", "Reader.LNK"])
-    {
+    for (row, name) in report.rows[1..].iter().zip([
+        "Daily check.VbS",
+        "Launch.Js",
+        "Update.WsF",
+        "Archive.Vbe",
+        "Team.jSe",
+        "Legacy.COM",
+        "Job.WsH",
+        "Reader.LNK",
+    ]) {
         assert_eq!(row[0], name);
         assert_eq!(row[2], format!(r"C:\Shared\{name}"));
         assert_eq!(row[3], "Common Startup");
     }
-    assert_eq!(report.startup_sources.unwrap(), [StartupSource::Folder; 5]);
+    assert_eq!(report.startup_sources.unwrap(), [StartupSource::Folder; 9]);
     assert!(report.startup.is_empty() && report.incomplete_startup_sources.is_empty());
 
     let partial = read(

@@ -27,6 +27,8 @@ pub(super) fn spanish(original: &str) -> &str {
         "ClickOnce shortcut in the Startup folder. Target not opened." => "Acceso directo de ClickOnce en la carpeta Inicio. No se abrió el destino.",
         "Shortcut in the Startup folder. Target not opened." => "Acceso directo en la carpeta Inicio. No se abrió el destino.",
         "Executable in the Startup folder. Its enabled state is unknown." => "Ejecutable en la carpeta Inicio. Se desconoce si está habilitado.",
+        "WSH settings" => "Ajustes WSH",
+        "Windows Script Host settings. Referenced script not opened." => "Ajustes de Windows Script Host. No se abrió el script asociado.",
         "Windows script" => "Script de Windows",
         "Windows script in the Startup folder. Its enabled state is unknown." => "Script de Windows en la carpeta Inicio. Se desconoce si está habilitado.",
         "Batch file" => "Por lotes",

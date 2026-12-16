@@ -118,6 +118,8 @@ fn startup_folder_scripts_are_searchable_by_format_without_opening_the_file() {
         "Audit report.VbS\t\tC:\\Shared\\Audit report.VbS\tCommon Startup\n",
         "Daily.Js\tMorgan\t\"C:\\My files\\Daily.JS\"\tStartup\n",
         "Jobs.wSf\tMorgan\t\\\\Server\\Team folder\\Jobs.wSf\tUser Startup\n",
+        "Weekly.vBE\tMorgan\tC:\\Personal\\Weekly.vBE\tStartup\n",
+        "Team.Jse\tMorgan\tC:\\Personal\\Team.Jse\tStartup\n",
         "Old.js.bak\tMorgan\tC:\\Personal\\Old.js.bak\tStartup\n",
         "Viewer.lnk\tMorgan\tC:\\Apps\\Viewer.vbs\tStartup\n",
         "Tools.vbs\tMorgan\tC:\\Apps\\Host.JS Docs\\Tools.vbs\tStartup\n",
@@ -137,9 +139,9 @@ fn startup_folder_scripts_are_searchable_by_format_without_opening_the_file() {
     ] {
         let mut h = listing(lang, rows);
         for (term, expected) in [
-            (query, "3 "),
-            ("VBScript", "1 "),
-            ("JScript", "1 "),
+            (query, "5 "),
+            ("VBScript", "2 "),
+            ("JScript", "2 "),
             ("WSF", "1 "),
         ] {
             h.click("inventory-search");
@@ -207,4 +209,58 @@ fn long_folder_selection_keeps_the_extension_and_scope_at_minimum_width() {
         h.tooltip("startup-selection").unwrap(),
         format!("{file}   ·   Compartido")
     );
+}
+
+#[test]
+fn copy_only_direct_startup_files_and_keep_the_full_path() {
+    use agg_gui::clipboard;
+    let _clip = clipboard::simulate();
+    let _time = clock::scoped_virtual(None);
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    for (lang, status, confirmation) in [
+        (Language::English, "Executable", "Path copied."),
+        (Language::Spanish, "Ejecutable", "Ruta copiada."),
+    ] {
+        for (name, command, kind) in [
+            (
+                "Legacy.CoM",
+                r#""C:\Shared tools\Legacy.COM""#,
+                Some(status),
+            ),
+            ("Job.WsH", r"\\Server\Team files\Job.WsH", Some("WSH")),
+            ("Viewer.lnk", r"C:\Tools\Viewer.exe", None),
+            ("News.url", r"C:\Tools\Reader.JSE Docs\News.url", None),
+            ("Old.com.txt", r"C:\Shared\Old.com.txt", None),
+        ] {
+            let mut h = listing(lang, &format!("{name}\t\t{command}\tCommon Startup"));
+            if let Some(query) = kind {
+                h.click("inventory-search");
+                h.app.on_text_input(query);
+                h.frame();
+                assert!(h.label_text("inventory-count").starts_with("1 "), "{name}");
+            }
+            service_click(&mut h, agg_gui::MouseButton::Left, 55.);
+            h.frame();
+            assert!(h.visible("startup-read-only"));
+            assert!(!h.visible("startup-toggle"));
+            assert_eq!(h.visible("startup-copy-path"), kind.is_some(), "{command}");
+            if kind.is_some() {
+                h.click("startup-copy-path");
+                assert_eq!(
+                    clipboard::get_text().as_deref(),
+                    Some(command.trim_matches('"'))
+                );
+                assert_eq!(h.label_text("inventory-note"), confirmation);
+                assert_eq!(
+                    h.tooltip("startup-copy-path").as_deref(),
+                    Some(command.trim_matches('"'))
+                );
+                h.click("inventory-search");
+                h.app
+                    .on_key_down(agg_gui::Key::Backspace, Default::default());
+                h.frame();
+                assert_ne!(h.label_text("inventory-note"), confirmation);
+            }
+        }
+    }
 }

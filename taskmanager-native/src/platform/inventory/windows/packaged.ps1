@@ -56,9 +56,9 @@ foreach ($scope in 'Startup','CommonStartup') {
         if (!$path) { continue }
         $user = if ($scope -eq 'Startup') { [Environment]::UserName } else { '' }
         $location = if ($scope -eq 'Startup') { 'Startup' } else { 'Common Startup' }
-        # List the file itself. Never resolve shortcuts or infer enabled state.
-        Get-ChildItem -LiteralPath $path -File | ForEach-Object {
-            if ($_.Extension -in '.lnk','.exe','.bat','.cmd','.url','.website','.appref-ms','.vbs','.js','.wsf') {
+        # Include hidden registrations but list only file metadata. Never resolve shortcuts or infer enabled state.
+        Get-ChildItem -LiteralPath $path -File -Force | ForEach-Object {
+            if ($_.Extension -in '.lnk','.exe','.bat','.cmd','.url','.website','.appref-ms','.vbs','.js','.wsf','.vbe','.jse','.wsh','.com') {
                 WriteRow $_.Name $user $_.FullName $location
             }
         }

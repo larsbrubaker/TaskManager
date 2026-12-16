@@ -236,6 +236,7 @@ impl Browser {
         agg_gui::animation::request_draw();
     }
     fn update(&self, edit: impl FnOnce(&mut Listing)) {
+        self.host.clear_copy();
         self.drivers.clear();
         self.selection.clear();
         self.startup.confirm.set(false);
@@ -640,6 +641,7 @@ fn table(b: Rc<Browser>, fonts: &Fonts) -> View {
             if split_view {
                 click.drivers.clear();
             }
+            click.host.clear_copy();
             click.selection.select(&click, &d, i);
             d.selected = d.visible.get(i).copied();
             click.startup.confirm.set(

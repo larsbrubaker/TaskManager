@@ -35,12 +35,11 @@ if (!$fixture) {
         $path = [Environment]::GetFolderPath($folder)
         if (!$path) { continue }
         foreach ($file in [IO.Directory]::EnumerateFiles($path)) {
-            if ([IO.Path]::GetExtension($file) -notin '.exe','.lnk','.bat','.cmd','.appref-ms','.url','.website','.js','.wsf','.vbs') { continue }
-            if ([IO.File]::GetAttributes($file) -band ([IO.FileAttributes]::Hidden -bor [IO.FileAttributes]::System)) { continue }
+            if ([IO.Path]::GetExtension($file) -notin '.exe','.lnk','.bat','.cmd','.appref-ms','.url','.website','.js','.wsf','.vbs','.com','.wsh','.jse','.vbe') { continue }
             $listed++
         }
         # On a complete inventory the desktop rows cover at least the
-        # visible files, with each resolved shortcut counted only once.
+        # recognized files, with each resolved shortcut counted only once.
         $desktop += [Math]::Max(0, $listed - $reported)
     }
     $current = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value

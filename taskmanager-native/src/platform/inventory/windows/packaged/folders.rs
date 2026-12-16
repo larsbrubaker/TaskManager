@@ -1,4 +1,4 @@
-//! Reconcile visible Startup files with Windows' resolved desktop commands.
+//! Reconcile Startup folder entries with Windows' resolved desktop commands.
 //! Never open a file or resolve a shortcut. Match within each folder so a
 //! shared shortcut cannot suppress a personal entry with the same name.
 use super::{Report, StartupSource};

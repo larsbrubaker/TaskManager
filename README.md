@@ -274,11 +274,14 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   and shared Startup folders for shortcuts, executables, batch files, web
   links, ClickOnce files and Windows scripts missing from the Windows report.
   If a name could refer to several files, the list keeps the Windows entry
-  and marks the folder count with a **+** to avoid counting it twice. Search for **Windows script** to see all three formats
-  or **VBScript**, **JScript** or **WSF** for one format. The file extension
-  identifies the format. It does not establish whether Windows runs the file.
-  It reads file names and paths without following links. Select a row to
-  see the full path and whether the folder is personal or shared.
+  and marks the folder count with a **+** to avoid counting it twice.
+  The scan includes hidden files with recognized extensions. Search for
+  **Executable** to find EXE and COM files, or **Windows script** for
+  VBScript (VBS and VBE), JScript (JS and JSE) and WSF files. WSH settings
+  appear separately. The extension identifies the format. It does not
+  establish whether Windows runs the file. Task Manager reads names and
+  paths without opening files or following links. Select a recognized file
+  and choose **Copy path** to copy its full path, including the extension.
   The **MSIX / AppX** filter lists
   startup tasks declared by your packaged apps. Select a row for the package,
   application and task identifiers. Use **Windows Settings** to check its

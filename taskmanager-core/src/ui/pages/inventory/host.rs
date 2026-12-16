@@ -8,6 +8,14 @@ pub(super) struct Control {
     pub result: Cell<Option<Outcome>>,
 }
 
+impl Control {
+    pub(super) fn clear_copy(&self) {
+        if matches!(self.result.get(), Some(Outcome::Copied(_))) {
+            self.result.set(None);
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Outcome {
     Opened,
@@ -30,7 +38,11 @@ pub(super) fn notice(b: &Browser) -> Option<&'static str> {
             Some("Open Settings → Apps → Installed apps manually.")
         }
         (_, Some(Outcome::Copied(i))) if b.data.borrow().selected == Some(i) => {
-            Some("App name copied.")
+            Some(if b.request.get() == Request::Startup {
+                "Path copied."
+            } else {
+                "App name copied."
+            })
         }
         (_, Some(Outcome::Opened)) => {
             Some("Choose Refresh after making changes in Windows Settings.")

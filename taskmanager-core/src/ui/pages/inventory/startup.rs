@@ -62,6 +62,7 @@ enum Registration {
     Shortcut,
     Executable,
     Batch,
+    ScriptSettings,
     Script(&'static str),
     Once,
     Policy,
@@ -78,15 +79,10 @@ fn direct_path<'a>(name: &str, command: &'a str) -> Option<&'a str> {
         // look like a directory with a space in its name. Keep ambiguous
         // commands under the general folder label.
         if let Some((parent, _)) = path.rsplit_once('\\') {
-            if parent.split_inclusive(' ').any(|word| {
-                word.strip_suffix(' ')
-                    .and_then(|s| s.rsplit_once('.'))
-                    .is_some_and(|(_, ext)| {
-                        ["exe", "com", "cmd", "bat", "vbs", "js", "wsf"]
-                            .iter()
-                            .any(|suffix| ext.eq_ignore_ascii_case(suffix))
-                    })
-            }) {
+            if parent
+                .split_inclusive(' ')
+                .any(|word| word.strip_suffix(' ').and_then(file_kind).is_some())
+            {
                 return None;
             }
         }
@@ -101,14 +97,16 @@ fn direct_path<'a>(name: &str, command: &'a str) -> Option<&'a str> {
         }
         tail
     };
-    if tail.contains(['"', ':']) || !tail.rsplit('\\').next()?.eq_ignore_ascii_case(name) {
+    if tail.chars().any(char::is_control)
+        || tail.contains(['"', ':'])
+        || !tail.rsplit('\\').next()?.eq_ignore_ascii_case(name)
+    {
         return None;
     }
     Some(path)
 }
 
-fn direct_file(name: &str, command: &str) -> Option<Registration> {
-    direct_path(name, command)?;
+fn file_kind(name: &str) -> Option<Registration> {
     let (_, ext) = name.rsplit_once('.')?;
     [
         ("url", Registration::Web),
@@ -116,11 +114,15 @@ fn direct_file(name: &str, command: &str) -> Option<Registration> {
         ("appref-ms", Registration::ClickOnce),
         ("lnk", Registration::Shortcut),
         ("exe", Registration::Executable),
+        ("com", Registration::Executable),
         ("bat", Registration::Batch),
         ("cmd", Registration::Batch),
         ("vbs", Registration::Script("VBScript")),
         ("js", Registration::Script("JScript")),
         ("wsf", Registration::Script("WSF")),
+        ("vbe", Registration::Script("VBE")),
+        ("jse", Registration::Script("JSE")),
+        ("wsh", Registration::ScriptSettings),
     ]
     .into_iter()
     .find_map(|(suffix, kind)| ext.eq_ignore_ascii_case(suffix).then_some(kind))
@@ -129,7 +131,7 @@ fn direct_file(name: &str, command: &str) -> Option<Registration> {
 fn registration(report: &Report, i: usize) -> Option<Registration> {
     if source(report, i) == Some(StartupSource::Folder) {
         let [name, _, command, _] = &report.rows[i];
-        return direct_file(name, command);
+        return direct_path(name, command).and_then(|_| file_kind(name));
     }
     if source(report, i) != Some(StartupSource::Registry) {
         return None;
@@ -152,8 +154,14 @@ pub(super) fn search(report: &Report, i: usize, language: Language, query: &str)
     let matches = |label| language.text(label).to_lowercase().contains(query);
     matches(status(report, i))
         || source(report, i).is_some_and(|s| matches(s.label()))
-        || (matches("Windows script")
-            && matches!(registration(report, i), Some(Registration::Script(_))))
+        || match registration(report, i) {
+            Some(Registration::Script(format)) => {
+                matches("Windows script")
+                    || (format == "VBE" && matches("VBScript"))
+                    || (format == "JSE" && matches("JScript"))
+            }
+            _ => false,
+        }
 }
 
 pub(super) fn status(report: &Report, i: usize) -> &'static str {
@@ -164,6 +172,7 @@ pub(super) fn status(report: &Report, i: usize) -> &'static str {
         Some(Registration::Executable) => return "Executable",
         Some(Registration::Batch) => return "Batch file",
         Some(Registration::Script(format)) => return format,
+        Some(Registration::ScriptSettings) => return "WSH settings",
         Some(Registration::Once) => return "Run once",
         Some(Registration::Policy) => return "Policy",
         None => {}
@@ -279,6 +288,9 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
                     Some(Registration::Batch) => {
                         "Batch file in the Startup folder. Its enabled state is unknown."
                     }
+                    Some(Registration::ScriptSettings) => {
+                        "Windows Script Host settings. Referenced script not opened."
+                    }
                     Some(Registration::Script(_)) => {
                         "Windows script in the Startup folder. Its enabled state is unknown."
                     }
@@ -346,23 +358,47 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
     }
     // Windows entries can share a registry location but differ by account or command.
     let reveal = split::detail_lines(b, r.join("\0"), b.startup.confirm.get());
-    let file =
-        source(&d.report, i) == Some(StartupSource::Folder) && direct_path(&r[0], &r[2]).is_some();
+    let file = if source(&d.report, i) == Some(StartupSource::Folder) {
+        direct_path(&r[0], &r[2])
+    } else {
+        None
+    };
     let mut heading = line(&title, 16., false)
         .with_v_anchor(VAnchor::CENTER)
         .with_name("startup-selection");
-    if file {
+    if file.is_some() {
         heading = heading.with_ellipsis_mode(agg_gui::EllipsisMode::PathMiddle);
     }
     let mut bar = row()
         .with_v_anchor(VAnchor::STRETCH)
         .add_flex(reveal(heading), 1.);
-    if actions.is_empty() && b.pending.borrow().is_none() {
-        bar = bar.add(Box::new(
+    let read_only = actions.is_empty() && b.pending.borrow().is_none();
+    let copy_path = file.filter(|_| read_only && kind.is_some() && !b.state.replaying());
+    let badge = || {
+        Box::new(
             label(f, f.tr("Read only"), 13.)
                 .with_color(caption)
                 .with_name("startup-read-only"),
+        )
+    };
+    if let Some(path) = copy_path {
+        use crate::ui::SecondaryButton as _;
+        let owner = b.clone();
+        let path = path.to_owned();
+        bar = bar.add(Box::new(
+            Button::new(f.tr("Copy path"), f.ui.clone())
+                .secondary()
+                .with_v_anchor(VAnchor::CENTER)
+                .with_name("startup-copy-path")
+                .with_tooltip(&path)
+                .on_click(move || {
+                    agg_gui::clipboard::set_text(&path);
+                    owner.host.result.set(Some(host::Outcome::Copied(i)));
+                    owner.change();
+                }),
         ));
+    } else if read_only {
+        bar = bar.add(badge());
     }
     for action in actions {
         bar = bar.add(action);
@@ -373,10 +409,14 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
         true,
     )
     .with_name("startup-detail");
-    if file {
+    if file.is_some() {
         detail = detail.with_ellipsis_mode(agg_gui::EllipsisMode::PathMiddle);
     }
-    body = body.add(fixed(33., Box::new(bar))).add(reveal(detail));
+    let mut bottom = row().add_flex(reveal(detail), 1.);
+    if copy_path.is_some() {
+        bottom = bottom.add(badge());
+    }
+    body = body.add(fixed(33., Box::new(bar))).add(Box::new(bottom));
     card(body)
 }
 
@@ -443,6 +483,7 @@ pub(super) fn paint(
             (Some(Registration::ClickOnce), _) => (fa::CUBE, Channel::Gpu),
             (Some(Registration::Shortcut), _) => (fa::FILES_O, Channel::Memory),
             (Some(Registration::Executable), _) => (fa::DESKTOP, Channel::Cpu),
+            (Some(Registration::ScriptSettings), _) => (fa::FILES_O, Channel::Network),
             (Some(Registration::Script(_)), _) => (fa::CODE, Channel::Network),
             (Some(Registration::Batch), _) => (fa::CODE, Channel::Energy),
             (Some(Registration::Once), _) => (fa::CLOCK_O, Channel::Cpu),
