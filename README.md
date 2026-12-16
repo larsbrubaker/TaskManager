@@ -76,6 +76,9 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   On macOS and Linux, Page lists shows how much RAM the system classifies
   as active or inactive. Inactive pages still occupy memory. These categories
   overlap with the breakdown by backing and should be read separately.
+  On Macs with memory tagging, Tagged pages compares tagged data in RAM
+  with tagged data in the compressor. Both lines use the original page size.
+  These pages already count toward other memory totals.
   On macOS, Free pages separates unused RAM from speculative pages,
   which hold data read ahead from disk. These pages can be reclaimed.
   On macOS, Memory cache compares the total cache with the portion that
@@ -526,6 +529,7 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   file-backed RAM or Page lists to compare active and inactive RAM.
   On macOS and in the demo, choose Memory cache for cached and purgeable
   bytes or Free pages for unused RAM and speculative reads.
+  Choose Tagged pages on supported Macs to see the same comparison as in Performance.
   You can also inspect swap, compression, page I/O,
   faults and page reuse when measured. These charts count events per sample.
   Hover over the graph to inspect an earlier interval. Energy offers

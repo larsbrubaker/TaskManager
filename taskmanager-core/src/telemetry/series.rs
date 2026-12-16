@@ -137,6 +137,8 @@ pub enum SeriesId {
     AppBytes,
     WiredBytes,
     ZeroFilled,
+    TaggedResident,
+    TaggedCompressed,
 }
 
 impl MemorySample {
@@ -210,6 +212,13 @@ pub fn snapshot_series(s: &Snapshot) -> Vec<(SeriesId, Reading<f32>)> {
     if let Some(lists) = s.memory.page_lists {
         out.push((SeriesId::ActiveBytes, lists.active.map(|n| n as f32)));
         out.push((SeriesId::InactiveBytes, lists.inactive.map(|n| n as f32)));
+    }
+    if let Some(tagged) = s.memory.tagged_pages {
+        out.push((SeriesId::TaggedResident, tagged.resident.map(|n| n as f32)));
+        out.push((
+            SeriesId::TaggedCompressed,
+            tagged.compressed.map(|n| n as f32),
+        ));
     }
     if let Some(backing) = s.memory.backing {
         out.push((SeriesId::Anonymous, backing.anonymous.map(|n| n as f32)));

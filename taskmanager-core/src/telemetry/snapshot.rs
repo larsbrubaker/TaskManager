@@ -215,6 +215,14 @@ pub struct PageLists {
     pub inactive: Reading<u64>,
 }
 
+/// Bytes covered by tagged pages. Compressed pages are counted at
+/// their original size, excluding the separate storage for memory tags.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+pub struct TaggedPages {
+    pub resident: Reading<u64>,
+    pub compressed: Reading<u64>,
+}
+
 /// Disjoint parts of the Mach free count, in bytes.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq)]
 pub struct FreePages {
@@ -230,6 +238,8 @@ pub struct MemorySample {
     pub available: Reading<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backing: Option<PageBacking>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tagged_pages: Option<TaggedPages>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_lists: Option<PageLists>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

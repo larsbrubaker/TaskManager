@@ -222,6 +222,14 @@ pub fn summary(s: &Snapshot) -> String {
     if let Some(peak) = m.commit_peak {
         let _ = writeln!(out, "  peak commit since boot {}", bytes(&peak));
     }
+    if let Some(tagged) = m.tagged_pages {
+        let _ = writeln!(
+            out,
+            "Tagged pages: resident {} · compressed (original size) {}",
+            bytes(&tagged.resident),
+            bytes(&tagged.compressed)
+        );
+    }
     if let Some(original) = m.compressor_original {
         let _ = writeln!(
             out,

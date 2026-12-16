@@ -73,6 +73,12 @@ pub(super) fn spanish(original: &str) -> &str {
         "Inactive" => "Inactiva",
         "RAM on the active list, recently accessed" => "RAM en la lista activa, de acceso reciente",
         "RAM on the inactive list, still resident" => "RAM en la lista inactiva, aún residente",
+        "Tagged pages" => "Páginas etiquetadas",
+        "Resident" => "Residente",
+        "Tagged pages currently in RAM" => "Páginas etiquetadas en RAM",
+        "Original size of tagged pages in the compressor" => {
+            "Tamaño original de las páginas etiquetadas en el compresor"
+        }
         "Page backing" => "Respaldo de páginas",
         "Anonymous" => "Anónimas",
         "File-backed" => "De archivos",

@@ -194,3 +194,126 @@ fn peak_commit_follows_windows_samples_without_inventing_a_legacy_peak() {
         .unwrap();
     }
 }
+
+#[test]
+fn tagged_pages_replay_across_gaps_in_both_memory_views() {
+    use taskmanager_core::{telemetry::TaggedPages, SeriesId};
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_native(Default::default());
+    state.edit_settings(|s| s.motion = Motion::Off);
+    let sample = |generation, tagged_pages| {
+        let mut s = Snapshot::new(clock::now());
+        s.generation = generation;
+        s.memory.used = Value(4 << 30);
+        s.memory.total = Value(8 << 30);
+        s.memory.tagged_pages = tagged_pages;
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(
+            json["memory"].get("tagged_pages").is_some(),
+            tagged_pages.is_some()
+        );
+        let decoded: Snapshot = serde_json::from_value(json).unwrap();
+        assert_eq!(decoded.memory.tagged_pages, tagged_pages);
+        state.ingest(decoded.into());
+    };
+    let capture = |h: &mut Harness, name| {
+        if let Some(prefix) = std::env::var_os("TASKMANAGER_TAGGED_PREVIEW") {
+            let mut fb = agg_gui::Framebuffer::new(h.size.width as u32, h.size.height as u32);
+            h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+            std::fs::write(
+                format!("{}-{name}.png", prefix.to_string_lossy()),
+                agg_gui::screenshot::encode_png_rgba(
+                    &fb.pixels_flipped(),
+                    h.size.width as u32,
+                    h.size.height as u32,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        }
+    };
+    sample(1, None);
+    state.show_performance(SeriesId::MemoryUsed);
+    let mut h = Harness::with_state(state.clone());
+    h.size = agg_gui::Size::new(1100., 900.);
+    h.frame();
+    assert!(!h.visible("tagged-plot"));
+    sample(
+        2,
+        Some(TaggedPages {
+            resident: Value(2 << 30),
+            compressed: Unavailable,
+        }),
+    );
+    h.frame();
+    assert!(!h.visible("tagged-plot"));
+    sample(
+        3,
+        Some(TaggedPages {
+            resident: Value(2 << 30),
+            compressed: Value(0),
+        }),
+    );
+    h.frame();
+    assert_eq!(h.label_text("tagged-resident"), "Resident  2.0 GB");
+    assert_eq!(h.label_text("tagged-compressed"), "Compressed  0 B");
+    state.set_page(Page::Settings);
+    h.size = agg_gui::Size::new(800., 600.);
+    h.frame();
+    h.click("jump-graphs");
+    h.click("preview-memory");
+    h.click("preview-device");
+    h.app.on_key_down(Key::ArrowDown, Modifiers::default());
+    h.app.on_key_down(Key::Enter, Modifiers::default());
+    h.frame();
+    assert_eq!(
+        h.label_text("settings-tagged-compressed"),
+        "Compressed  0 B"
+    );
+    sample(4, None);
+    h.frame();
+    assert_eq!(
+        h.label_text("settings-tagged-resident"),
+        "Resident  Unavailable"
+    );
+    assert_eq!(
+        h.label_text("settings-tagged-compressed"),
+        "Compressed  Unavailable"
+    );
+    let history = state
+        .telemetry()
+        .unwrap()
+        .history()
+        .get(&SeriesId::TaggedCompressed)
+        .unwrap()
+        .iter()
+        .collect::<Vec<_>>();
+    assert_eq!(history, [Unavailable, Unavailable, Value(0.), Unavailable]);
+    for i in 5..=60 {
+        let resident = (1536 + (i * 16 % 512)) << 20;
+        sample(
+            i,
+            Some(TaggedPages {
+                resident: Value(resident),
+                compressed: Value((256 + i * 4) << 20),
+            }),
+        );
+    }
+    state.edit_settings(|s| {
+        s.language = taskmanager_core::language::Language::Spanish;
+        s.display_font = taskmanager_core::settings::DisplayFont::CascadiaCode;
+    });
+    h.frame();
+    assert_eq!(
+        h.label_text("settings-tagged-compressed"),
+        "Comprimida  496.0 MB"
+    );
+    capture(&mut h, "settings");
+    state.show_performance(SeriesId::MemoryUsed);
+    h.size = agg_gui::Size::new(1100., 900.);
+    h.frame();
+    assert_eq!(h.label_text("tagged-compressed"), "Comprimida  496.0 MB");
+    capture(&mut h, "performance");
+}

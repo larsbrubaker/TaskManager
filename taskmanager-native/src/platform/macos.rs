@@ -239,6 +239,7 @@ pub(super) mod residency;
 mod reuse;
 pub(super) mod smc;
 pub(super) mod storage;
+mod tagged;
 mod task;
 pub(crate) use self::task::sample_task;
 
@@ -385,7 +386,7 @@ impl MemoryExtras {
             memory.pressure_pct = Reading::Value((100 - free_pct) as f32);
         }
         let page = self.page_size.ok_or("hw.pagesize unreadable")?;
-        let stats = vm_statistics(self.host.port()).inspect_err(|_| {
+        let (stats, count) = vm_statistics(self.host.port()).inspect_err(|_| {
             self.pages = Pair::default();
             self.swap = Pair::default();
             self.compression = Pair::default();
@@ -393,6 +394,7 @@ impl MemoryExtras {
             self.reuse = Pair::default();
             self.zero_filled = None;
         })?;
+        memory.tagged_pages = tagged::read(&stats, count, page);
         let pages = |count: u32| Reading::Value(u64::from(count) * page);
         // Mach includes speculative pages in free_count. Split them as vm_stat does.
         memory.free_pages = Some(taskmanager_core::telemetry::FreePages {
@@ -472,7 +474,7 @@ impl MemoryExtras {
     }
 }
 
-fn vm_statistics(host: libc::mach_port_t) -> Result<libc::vm_statistics64, String> {
+fn vm_statistics(host: libc::mach_port_t) -> Result<(libc::vm_statistics64, u32), String> {
     let mut stats = MaybeUninit::<libc::vm_statistics64>::zeroed();
     let mut count = libc::HOST_VM_INFO64_COUNT;
     // SAFETY: `stats` is a writable `vm_statistics64` and `count` says how many
@@ -498,7 +500,7 @@ fn vm_statistics(host: libc::mach_port_t) -> Result<libc::vm_statistics64, Strin
         return Err("incomplete VM statistics".into());
     }
     // SAFETY: zero-initialised plain data, (partly) overwritten by the kernel.
-    Ok(unsafe { stats.assume_init() })
+    Ok((unsafe { stats.assume_init() }, count))
 }
 
 /// Thread totals: system-wide from the default processor set; no per-process counts.

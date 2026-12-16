@@ -37,7 +37,7 @@ pub use snapshot::{
     CoreSample, CpuDemand, CpuSample, DiskSample, EngineClass, FreePages, GpuEngines, GpuSample,
     MemorySample, NetSample, NpuSample, PacketSample, PageBacking, PageFaults, PageLists,
     PowerSample, PowerSource, PressureLevel, SensorKind, SensorSample, Snapshot, Stall,
-    ThermalState,
+    TaggedPages, ThermalState,
 };
 pub use state::TelemetryState;
 

@@ -551,6 +551,7 @@ fn panel(
                 Comparison::Free => ["settings-free", "settings-speculative"],
                 Comparison::Cache => ["settings-cached", "settings-purgeable"],
                 Comparison::Lists => ["settings-active", "settings-inactive"],
+                Comparison::Tagged => ["settings-tagged-resident", "settings-tagged-compressed"],
                 Comparison::Backing => ["settings-anonymous", "settings-file-backed"],
                 Comparison::Commit => ["settings-committed", "settings-commit-limit"],
             })
@@ -604,6 +605,10 @@ fn panel(
     for (i, (channel, name, id, reading)) in series.into_iter().enumerate() {
         let label = format!("{}  {}", f.tr(name), f.tr(&reading));
         let tip = match device {
+            None if id == "settings-tagged-compressed" => format!(
+                "{label} · {}",
+                f.tr("Original size of tagged pages in the compressor")
+            ),
             Some(d) if id == "settings-npu" => format!("{} · {} · {label}", d.name, d.subtitle),
             Some(d) => format!("{} · {label}", d.name),
             None => preview

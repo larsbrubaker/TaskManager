@@ -465,3 +465,99 @@ fn active_and_inactive_memory_reach_performance() {
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn tagged_pages_match_vm_stat_in_memory_and_settings() {
+    use taskmanager_core::{
+        build_app, format::format_bytes, install_theme_and_fonts, settings::Motion, AppState, Page,
+        SeriesId,
+    };
+    if std::env::var_os("TASKMANAGER_CHECK_TAGGED").is_none() {
+        return;
+    }
+    fn reference() -> [u64; 2] {
+        let output = Command::new("/usr/bin/vm_stat").output().unwrap();
+        assert!(output.status.success());
+        let text = String::from_utf8(output.stdout).unwrap();
+        let page: u64 = text
+            .split_once("page size of ")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        ["Pages tagged resident:", "Pages tagged compressed:"].map(|key| {
+            let field = text
+                .lines()
+                .find_map(|line| line.strip_prefix(key))
+                .expect("requires memory tagging");
+            field.trim().trim_end_matches('.').parse::<u64>().unwrap() * page
+        })
+    }
+    let (mut provider, _) = native_platform();
+    let state = AppState::new();
+    state.start_native(Default::default());
+    state.edit_settings(|s| s.motion = Motion::Off);
+    let mut expected = None;
+    for generation in 1..=12 {
+        let before = reference();
+        let mut sample = Snapshot::new(Instant::now());
+        sample.generation = generation;
+        sample.memory = provider.sample_memory(&mut Vec::new());
+        let after = reference();
+        let tagged = sample.memory.tagged_pages.expect("missing tagged pages");
+        let values = [tagged.resident, tagged.compressed].map(|v| v.into_value().unwrap());
+        state.ingest(sample.into());
+        eprintln!("Tagged bytes, resident and compressed: {before:?} / {values:?} / {after:?}");
+        if before.map(format_bytes) == after.map(format_bytes)
+            && values.map(format_bytes) == after.map(format_bytes)
+        {
+            expected = Some(after.map(format_bytes));
+            break;
+        }
+        sleep(GAP);
+    }
+    let [resident, compressed] = expected.expect("no stable tagged readings");
+    agg_gui::ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    state.show_performance(SeriesId::MemoryUsed);
+    let mut app = build_app(&state, &install_theme_and_fonts(1.).unwrap());
+    let mut fb = agg_gui::Framebuffer::new(1100, 700);
+    ui::frame(&mut app, &mut fb);
+    let check = |app: &agg_gui::App, prefix: &str| {
+        assert_eq!(
+            ui::text(app, &format!("{prefix}tagged-resident")),
+            format!("Resident  {resident}")
+        );
+        assert_eq!(
+            ui::text(app, &format!("{prefix}tagged-compressed")),
+            format!("Compressed  {compressed}")
+        );
+    };
+    check(&app, "");
+    state.set_page(Page::Settings);
+    ui::frame(&mut app, &mut fb);
+    ui::click(&mut app, &mut fb, "jump-graphs");
+    ui::click(&mut app, &mut fb, "preview-memory");
+    let options = agg_gui::widget::find_widget_by_id(app.root(), "preview-device")
+        .unwrap()
+        .properties()
+        .into_iter()
+        .find(|(key, _)| *key == "options")
+        .unwrap()
+        .1
+        .parse::<usize>()
+        .unwrap();
+    for _ in 1..options {
+        ui::click(&mut app, &mut fb, "preview-device");
+        app.on_key_down(agg_gui::Key::ArrowDown, Default::default());
+        app.on_key_down(agg_gui::Key::Enter, Default::default());
+        ui::frame(&mut app, &mut fb);
+        if agg_gui::widget::find_widget_by_id(app.root(), "settings-tagged-resident").is_some() {
+            break;
+        }
+    }
+    check(&app, "settings-");
+}

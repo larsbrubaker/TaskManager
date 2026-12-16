@@ -182,10 +182,11 @@ pub(in crate::ui::pages) enum Comparison {
     Cache,
     Free,
     Composition,
+    Tagged,
 }
 
 impl Comparison {
-    pub(in crate::ui::pages) const ALL: [Self; 7] = [
+    pub(in crate::ui::pages) const ALL: [Self; 8] = [
         Self::Compressor,
         Self::Commit,
         Self::Backing,
@@ -193,10 +194,12 @@ impl Comparison {
         Self::Cache,
         Self::Free,
         Self::Composition,
+        Self::Tagged,
     ];
 
     fn series(self) -> [Id; 2] {
         match self {
+            Self::Tagged => [Id::TaggedResident, Id::TaggedCompressed],
             Self::Compressor => [Id::CompressorOriginal, Id::CompressorResident],
             Self::Composition => [Id::AppBytes, Id::WiredBytes],
             Self::Free => [Id::FreeBytes, Id::SpeculativeBytes],
@@ -217,6 +220,7 @@ impl Comparison {
 
     pub(in crate::ui::pages) fn key(self) -> &'static str {
         match self {
+            Self::Tagged => "tagged",
             Self::Compressor => "compressor",
             Self::Backing => "backing",
             Self::Composition => "composition",
@@ -229,6 +233,7 @@ impl Comparison {
 
     pub(in crate::ui::pages) fn title(self) -> &'static str {
         match self {
+            Self::Tagged => "Tagged pages",
             Self::Compressor => "Compressor",
             Self::Backing => "Page backing",
             Self::Composition => "Memory composition",
@@ -319,6 +324,13 @@ impl Comparison {
             Self::Lists => {
                 let lists = ram.page_lists.unwrap_or_default();
                 (["Active", "Inactive"], [lists.active, lists.inactive])
+            }
+            Self::Tagged => {
+                let tagged = ram.tagged_pages.unwrap_or_default();
+                (
+                    ["Resident", "Compressed"],
+                    [tagged.resident, tagged.compressed],
+                )
             }
             Self::Backing => {
                 let backing = ram.backing.unwrap_or_default();
@@ -422,6 +434,16 @@ impl Comparison {
                 [
                     ("pages-active", "RAM on the active list, recently accessed"),
                     ("pages-inactive", "RAM on the inactive list, still resident"),
+                ],
+            ),
+            Self::Tagged => (
+                "tagged-plot",
+                [
+                    ("tagged-resident", "Tagged pages currently in RAM"),
+                    (
+                        "tagged-compressed",
+                        "Original size of tagged pages in the compressor",
+                    ),
                 ],
             ),
             Self::Backing => (
