@@ -76,6 +76,11 @@ pub enum SeriesId {
     /// Average bytes per completed request in this sample.
     DiskReadSize(String),
     DiskWriteSize(String),
+    /// Driver errors and retries per second, by request direction.
+    DiskReadErrors(String),
+    DiskWriteErrors(String),
+    DiskReadRetries(String),
+    DiskWriteRetries(String),
     /// Bytes per second.
     NetRx(String),
     /// Bytes per second.
@@ -345,7 +350,7 @@ pub struct HistoryStore {
     capacity: usize,
     series: BTreeMap<SeriesId, History>,
     samples_recorded: u64,
-    network: super::network_rates::NetworkRates,
+    events: super::device_rates::DeviceRates,
 }
 
 impl Default for HistoryStore {
@@ -366,7 +371,7 @@ impl HistoryStore {
         result.samples_recorded = end as u64;
         // A sequential replay step after a seek ingests the next frame live.
         // Seed its baseline from the raw counters at the selected frame.
-        result.network.append(latest, &mut Vec::new());
+        result.events.append(latest, &mut Vec::new());
         let start = end.saturating_sub(capacity);
         for (id, (first, values)) in columns {
             if *first >= end || first + values.len() <= start {
@@ -393,7 +398,7 @@ impl HistoryStore {
             capacity: capacity.max(1),
             series: BTreeMap::new(),
             samples_recorded: 0,
-            network: Default::default(),
+            events: Default::default(),
         }
     }
 
@@ -404,7 +409,7 @@ impl HistoryStore {
         let earlier = self.samples_recorded;
         let mut seen = HashSet::new();
         let mut points = snapshot_series(snapshot);
-        self.network.append(snapshot, &mut points);
+        self.events.append(snapshot, &mut points);
         for (id, reading) in points {
             if seen.contains(&id) {
                 continue;

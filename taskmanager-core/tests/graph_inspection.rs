@@ -1,5 +1,7 @@
 //! Exercise graph inspection through pointer events on a live, rebuilt view.
 mod common;
+#[path = "graph_inspection/disk_events.rs"]
+mod disk_events;
 #[path = "graph_inspection/linked.rs"]
 mod linked;
 use linked::assert_linked;

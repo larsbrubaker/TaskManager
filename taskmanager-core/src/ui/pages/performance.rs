@@ -326,8 +326,11 @@ fn detail(
         let text = device_subtitle(fonts, d);
         // GPU name and time range both stretch. Each must fit half of
         // the row before they can share it.
+        let narrow_disk = matches!(d.id, Id::DiskRead(_)) && transfer::narrow();
         let minimum = if matches!(d.id, Id::GpuUtil(_)) {
             header::WINDOW_WIDTH
+        } else if narrow_disk {
+            124.
         } else if matches!(d.id, Id::NetRx(_)) && transfer::narrow() {
             140.
         } else if cpu {
@@ -336,7 +339,7 @@ fn detail(
             178.
         };
         subtitle.add_child(Box::new(
-            label(fonts, text, 15.)
+            label(fonts, text, if narrow_disk { 13. } else { 15. })
                 .with_min_size(agg_gui::Size::new(minimum, 0.))
                 .with_h_anchor(HAnchor::STRETCH)
                 .with_name("performance-subtitle")

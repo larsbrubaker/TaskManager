@@ -1,3 +1,4 @@
+//! Compare sampled storage counters with rates displayed in Performance.
 use super::*;
 
 /// Opt in with a directly attached system drive and working physical counters.
@@ -34,6 +35,8 @@ fn physical_storage_reaches_performance() {
     let mut last = None;
     #[cfg(target_os = "macos")]
     let mut previous_counts = None;
+    #[cfg(target_os = "macos")]
+    let mut previous_events = None;
     for i in 0..if preview.is_some() { 61 } else { 10 } {
         if i > 0 {
             sleep(gap);
@@ -84,6 +87,11 @@ fn physical_storage_reaches_performance() {
             (["Read errors", "Write errors"], disk.errors),
             (["Read retries", "Write retries"], disk.retries),
         ];
+        #[cfg(target_os = "macos")]
+        let events =
+            [disk.errors, disk.retries].map(|pair| pair.unwrap().map(|n| n.into_value().unwrap()));
+        #[cfg(target_os = "macos")]
+        let seconds = snapshot.elapsed.as_secs_f64();
         state.ingest(snapshot);
         app.layout(Size::new(1100., 700.));
         app.paint(&mut GfxCtx::new(&mut fb));
@@ -110,6 +118,27 @@ fn physical_storage_reaches_performance() {
                     taskmanager_core::format::format_count(*value.value().expect("counter"))
                 );
             }
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(previous) = previous_events.replace(events) {
+            for (j, (metric, tab)) in [
+                ("errors", "transfer-disk-errors"),
+                ("retries", "transfer-retries"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                ui::click(&mut app, &mut fb, tab);
+                for (k, direction) in ["Read", "Write"].into_iter().enumerate() {
+                    let delta = events[j][k].checked_sub(previous[j][k]).unwrap();
+                    let rate = (delta as f64 / seconds) as f32;
+                    assert_eq!(
+                        ui::text(&app, &format!("stat-{direction} {metric}/s")),
+                        format!("{rate:.1}")
+                    );
+                }
+            }
+            ui::click(&mut app, &mut fb, "transfer-rates");
         }
         assert!(find_widget_by_id(app.root(), "disk-iops-plot").is_some());
         for (series, rate) in [

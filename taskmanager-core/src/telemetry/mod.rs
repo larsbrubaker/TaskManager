@@ -13,9 +13,9 @@
 //!   health.
 //! - [`sampler`] — `Sampler`, both halves on one thread (wasm, demo, tests).
 
+pub(crate) mod device_rates;
 pub mod history;
 pub mod machine;
-pub(crate) mod network_rates;
 pub mod producer;
 pub mod sampler;
 pub mod series;

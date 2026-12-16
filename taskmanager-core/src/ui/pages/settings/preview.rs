@@ -419,12 +419,21 @@ fn panel(
         if gpu || detail {
             let mut plots = row().with_gap(10.).with_v_anchor(VAnchor::STRETCH);
             let charts = match &d.id {
-                SeriesId::DiskRead(id) if transfer_view == Some(disk::ViewKind::Latency) => {
-                    paired(data, f, prefs, Pair::Latency(id), cursor)
-                }
-                SeriesId::DiskRead(id) if transfer_view == Some(disk::ViewKind::Size) => {
-                    paired(data, f, prefs, Pair::Requests(id), cursor)
-                }
+                SeriesId::DiskRead(id) => match transfer_view {
+                    Some(disk::ViewKind::Latency) => {
+                        paired(data, f, prefs, Pair::Latency(id), cursor)
+                    }
+                    Some(disk::ViewKind::Size) => {
+                        paired(data, f, prefs, Pair::Requests(id), cursor)
+                    }
+                    Some(disk::ViewKind::Errors) => {
+                        paired(data, f, prefs, Pair::DiskErrors(id), cursor)
+                    }
+                    Some(disk::ViewKind::Retries) => {
+                        paired(data, f, prefs, Pair::Retries(id), cursor)
+                    }
+                    _ => performance::transfer::disk_timing(data, f, prefs, id, cursor),
+                },
                 SeriesId::NetRx(id) => {
                     let pair = match transfer_view {
                         Some(disk::ViewKind::Errors) => Pair::Errors(id),
@@ -432,9 +441,6 @@ fn panel(
                         _ => Pair::Packets(id),
                     };
                     paired(data, f, prefs, pair, cursor)
-                }
-                SeriesId::DiskRead(id) => {
-                    performance::transfer::disk_timing(data, f, prefs, id, cursor)
                 }
                 SeriesId::GpuUtil(id) => gpu::charts(
                     data,

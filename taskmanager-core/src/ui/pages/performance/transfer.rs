@@ -1,7 +1,9 @@
 //! Transfer rates, operation counts, activity and latency share a sampling instant and a history window.
+mod paired;
 use super::*;
 use crate::settings::Settings;
 use agg_gui::widgets::WeightedWrapRow;
+pub(in crate::ui::pages) use paired::{paired, Pair};
 
 pub(super) fn ceiling(values: Vec<Reading<f32>>) -> f64 {
     let peak = values
@@ -32,6 +34,13 @@ pub(super) fn narrow() -> bool {
 // height to share spare room between plots while retaining their compact minima.
 fn spare_height(d: &Device, minimum: f64) -> f64 {
     let rows = stats::rows(&d.stats[2..], stats::COLUMNS).count();
+    // Keep the optional error/retry totals below the fold on full
+    // storage dashboards. Their extra row must not shrink every plot.
+    let rows = if matches!(d.id, Id::DiskRead(_)) {
+        rows.min(3)
+    } else {
+        rows
+    };
     let meters = if d.link.is_some() { 70. } else { 0. };
     // Window chrome, device heading, subtitle, meter, margins and padding.
     let fixed = 256. + 73. * rows as f64 + meters;
@@ -289,116 +298,6 @@ pub(in crate::ui::pages) fn disk_timing(
     plots
 }
 
-/// Compare both directions on the same scale, including while it animates.
-/// Never substitute an idle direction's missing latency with a zero.
-pub(in crate::ui::pages) enum Pair<'a> {
-    Latency(&'a str),
-    Requests(&'a str),
-    Packets(&'a str),
-    Errors(&'a str),
-    Drops(&'a str),
-}
-
-pub(in crate::ui::pages) fn paired(
-    data: &TelemetryState,
-    f: &Fonts,
-    style: Settings,
-    pair: Pair<'_>,
-    cursor: &LinkedCursor,
-) -> Vec<DevicePlot> {
-    let format: fn(Reading<f32>) -> String = match pair {
-        Pair::Latency(_) => latency,
-        Pair::Requests(_) => request_size,
-        Pair::Packets(_) => packet_size,
-        Pair::Errors(_) | Pair::Drops(_) => |v| display(v, |n| format!("{n:.1}")),
-    };
-    let (ids, channel, captions) = match pair {
-        Pair::Latency(id) => (
-            [
-                Id::DiskReadLatency(id.into()),
-                Id::DiskWriteLatency(id.into()),
-            ],
-            Channel::Disk,
-            [
-                ("Read latency", "disk-read-latency-plot"),
-                ("Write latency", "disk-write-latency-plot"),
-            ],
-        ),
-        Pair::Requests(id) => (
-            [Id::DiskReadSize(id.into()), Id::DiskWriteSize(id.into())],
-            Channel::Disk,
-            [
-                ("Avg read size", "disk-read-size-plot"),
-                ("Avg write size", "disk-write-size-plot"),
-            ],
-        ),
-        Pair::Errors(id) => (
-            [Id::NetRxErrors(id.into()), Id::NetTxErrors(id.into())],
-            Channel::Network,
-            [
-                ("Receive errors/s", "rx-errors-plot"),
-                ("Send errors/s", "tx-errors-plot"),
-            ],
-        ),
-        Pair::Drops(id) => (
-            [Id::NetRxDrops(id.into()), Id::NetTxDrops(id.into())],
-            Channel::Network,
-            [
-                ("Receive drops/s", "rx-drops-plot"),
-                ("Send drops/s", "tx-drops-plot"),
-            ],
-        ),
-        Pair::Packets(id) => (
-            [Id::NetRxSize(id.into()), Id::NetTxSize(id.into())],
-            Channel::Network,
-            [
-                ("Avg packet in", "packet-in-size-plot"),
-                ("Avg packet out", "packet-out-size-plot"),
-            ],
-        ),
-    };
-    let [Some(read), Some(write)] = ids.each_ref().map(|key| data.history().get(key)) else {
-        return Vec::new();
-    };
-    if ![read, write]
-        .iter()
-        .any(|h| h.values().rev().any(f32::is_finite))
-    {
-        return Vec::new();
-    }
-    let latency = matches!(pair, Pair::Latency(_));
-    let rates = matches!(pair, Pair::Errors(_) | Pair::Drops(_));
-    let (old, new) = pair_scale([read, write], style, latency || rates);
-    [read, write]
-        .into_iter()
-        .zip([channel, Channel::Thermals])
-        .zip(captions)
-        .enumerate()
-        .map(|(i, ((h, channel), (title, name)))| {
-            let graph = TraceGraph::new(channel)
-                .styled(style)
-                .sampled(data.sampled_at);
-            let graph = if latency {
-                graph.response_axes(f, old, new)
-            } else if rates {
-                graph.event_rate_axes(f, old, new)
-            } else {
-                graph.byte_axes(f, old, new)
-            };
-            DevicePlot {
-                title,
-                name,
-                channel,
-                reading: format(h.latest().unwrap_or_default()),
-                graph: graph
-                    .with_scale(channel, Some(h), old, new)
-                    .inspect(f, &data.timeline, Some(h))
-                    .link_cursor(cursor, 5 + i, Some(Box::new(format)), None),
-            }
-        })
-        .collect()
-}
-
 fn pair_scale([read, write]: [&crate::History; 2], style: Settings, decimal: bool) -> (f64, f64) {
     let limit = |prior| {
         let values = [read, write].into_iter().flat_map(|h| {
@@ -458,6 +357,18 @@ fn rate_plot(
     metric: Metric,
 ) -> Option<EventRates> {
     let (keys, labels, rates, plot_id) = match &d.id {
+        Id::DiskRead(_) if metric == Metric::Errors => (
+            metric.keys(d)?,
+            ["Read errors/s", "Write errors/s"],
+            None,
+            "disk-errors-plot",
+        ),
+        Id::DiskRead(_) if metric == Metric::Retries => (
+            metric.keys(d)?,
+            ["Read retries/s", "Write retries/s"],
+            None,
+            "disk-retries-plot",
+        ),
         Id::NetRx(_) if metric == Metric::Errors => (
             metric.keys(d)?,
             ["Receive errors/s", "Send errors/s"],
@@ -471,7 +382,7 @@ fn rate_plot(
             "network-drops-plot",
         ),
         Id::DiskRead(id) => (
-            [Id::DiskReadIops(id.clone()), Id::DiskWriteIops(id.clone())],
+            metric.keys(d)?,
             ["Read IOPS", "Write IOPS"],
             data.latest()
                 .and_then(|s| s.disk(id))
@@ -479,7 +390,7 @@ fn rate_plot(
             "disk-iops-plot",
         ),
         Id::NetRx(id) => (
-            [Id::NetRxPackets(id.clone()), Id::NetTxPackets(id.clone())],
+            metric.keys(d)?,
             ["Packets in/s", "Packets out/s"],
             data.latest()
                 .and_then(|s| s.network(id))
@@ -491,7 +402,7 @@ fn rate_plot(
     };
     let history = data.history();
     let pair = [history.get(&keys[0])?, history.get(&keys[1])?];
-    let rates = if matches!(metric, Metric::Errors | Metric::Drops) {
+    let rates = if matches!(metric, Metric::Errors | Metric::Drops | Metric::Retries) {
         pair.map(|h| h.latest().unwrap_or_default().map(f64::from))
     } else {
         rates.unwrap_or_default()
@@ -522,15 +433,30 @@ pub(super) enum Metric {
     Size,
     Errors,
     Drops,
+    Retries,
 }
 
 impl Metric {
     fn keys(self, d: &Device) -> Option<[Id; 2]> {
         Some(match (self, &d.id) {
+            (Self::Rates, Id::DiskRead(id)) => {
+                [Id::DiskReadIops(id.clone()), Id::DiskWriteIops(id.clone())]
+            }
+            (Self::Rates, Id::NetRx(id)) => {
+                [Id::NetRxPackets(id.clone()), Id::NetTxPackets(id.clone())]
+            }
             (Self::Size, Id::DiskRead(id)) => {
                 [Id::DiskReadSize(id.clone()), Id::DiskWriteSize(id.clone())]
             }
             (Self::Size, Id::NetRx(id)) => [Id::NetRxSize(id.clone()), Id::NetTxSize(id.clone())],
+            (Self::Errors, Id::DiskRead(id)) => [
+                Id::DiskReadErrors(id.clone()),
+                Id::DiskWriteErrors(id.clone()),
+            ],
+            (Self::Retries, Id::DiskRead(id)) => [
+                Id::DiskReadRetries(id.clone()),
+                Id::DiskWriteRetries(id.clone()),
+            ],
             (Self::Errors, Id::NetRx(id)) => {
                 [Id::NetRxErrors(id.clone()), Id::NetTxErrors(id.clone())]
             }
@@ -574,23 +500,29 @@ impl Views {
             Id::NetRx(_) => ("Packets/s", "Packet size", "Average packet size"),
             _ => return None,
         };
+        let (error_tip, error_tab) = if matches!(d.id, Id::DiskRead(_)) {
+            ("Disk errors/s", "transfer-disk-errors")
+        } else {
+            ("Interface errors/s", "transfer-errors")
+        };
         let size = if narrow() { "Size" } else { size };
-        let mut choices = vec![(Metric::Rates, rates, rates, "transfer-rates")];
+        let mut choices = Vec::new();
         for choice in [
+            (Metric::Rates, rates, rates, "transfer-rates"),
             (Metric::Size, size, tip, "transfer-sizes"),
+            (Metric::Errors, "Errors", error_tip, error_tab),
             (
-                Metric::Errors,
-                "Errors",
-                "Interface errors/s",
-                "transfer-errors",
+                Metric::Retries,
+                "Retries",
+                "Disk retries/s",
+                "transfer-retries",
             ),
             (Metric::Drops, "Drops", "Local drops/s", "transfer-drops"),
         ] {
-            if choice
-                .0
-                .histories(data, d)
-                .is_some_and(|pair| pair.iter().any(|h| h.values().rev().any(f32::is_finite)))
-            {
+            if choice.0.histories(data, d).is_some_and(|pair| {
+                choice.0 == Metric::Rates
+                    || pair.iter().any(|h| h.values().rev().any(f32::is_finite))
+            }) {
                 choices.push(choice);
             }
         }
@@ -598,8 +530,11 @@ impl Views {
             .iter()
             .position(|c| c.0 == self.metric.get())
             .unwrap_or(0);
-        self.metric.set(choices[active].0);
-        if choices.len() == 1 {
+        // A drive can report retries without operation counts. In that
+        // case show its measured series directly, without a dead IOPS tab.
+        self.metric
+            .set(choices.get(active).map_or(Metric::Rates, |c| c.0));
+        if choices.len() <= 1 {
             self.shown.set(None);
             return None;
         }

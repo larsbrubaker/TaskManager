@@ -10,6 +10,7 @@ pub(super) struct Sources {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum ViewKind {
+    Retries,
     Errors,
     Drops,
     Timing,
@@ -19,6 +20,7 @@ pub(super) enum ViewKind {
 
 pub(super) fn view(key: Option<&str>) -> Option<ViewKind> {
     match key?.split_once(':')?.0 {
+        "retries" => Some(ViewKind::Retries),
         "errors" => Some(ViewKind::Errors),
         "drops" => Some(ViewKind::Drops),
         "timing" => Some(ViewKind::Timing),
@@ -35,6 +37,10 @@ fn observed(data: &TelemetryState) -> impl Iterator<Item = &SeriesId> {
             SeriesId::DiskActive(_)
                 | SeriesId::DiskResponse(_)
                 | SeriesId::DiskInFlight(_)
+                | SeriesId::DiskReadErrors(_)
+                | SeriesId::DiskWriteErrors(_)
+                | SeriesId::DiskReadRetries(_)
+                | SeriesId::DiskWriteRetries(_)
                 | SeriesId::DiskReadSize(_)
                 | SeriesId::DiskWriteSize(_)
                 | SeriesId::DiskReadLatency(_)
@@ -71,6 +77,12 @@ impl Sources {
             if measured.iter().any(|key| matches!(key, SeriesId::DiskReadSize(id) | SeriesId::DiskWriteSize(id) if id == &d.id)) {
                 entries.push((format!("size:{}", d.id), d.name.clone()));
             }
+            if measured.iter().any(|key| matches!(key, SeriesId::DiskReadErrors(id) | SeriesId::DiskWriteErrors(id) if id == &d.id)) {
+                entries.push((format!("errors:{}", d.id), d.name.clone()));
+            }
+            if measured.iter().any(|key| matches!(key, SeriesId::DiskReadRetries(id) | SeriesId::DiskWriteRetries(id) if id == &d.id)) {
+                entries.push((format!("retries:{}", d.id), d.name.clone()));
+            }
         }
         Self {
             entries,
@@ -82,7 +94,11 @@ impl Sources {
         let Some((view, id)) = key.split_once(':') else {
             return name.into();
         };
-        let metric = if view == "size" {
+        let metric = if view == "errors" {
+            f.tr("Disk errors/s").to_owned()
+        } else if view == "retries" {
+            f.tr("Disk retries/s").to_owned()
+        } else if view == "size" {
             f.tr("Average request size").to_owned()
         } else if view == "latency" {
             f.tr("Read / write latency").to_owned()

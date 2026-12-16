@@ -293,9 +293,11 @@ impl DemoMachine {
             ),
             iops: Some(iops.map(|rate| reading(rates, rate))),
             operations: Some(self.disk_operations.map(|n| Reading::Value(n as u64))),
+            // The simulated drive completes its requests without faults.
+            errors: Some([Reading::Value(0); 2]),
+            retries: Some([Reading::Value(0); 2]),
             total_read: Reading::Value(self.disk_read_total as u64),
             total_written: Reading::Value(self.disk_written_total as u64),
-            ..Default::default()
         });
         for ((&(id, _, _, role), totals), counts) in INTERFACES
             .iter()

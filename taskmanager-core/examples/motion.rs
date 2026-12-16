@@ -58,12 +58,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let fast_replay = scene == "fast-replay";
     let desktop = scene == "desktop";
     let sampling = scene == "sampling";
-    let sizes = matches!(scene, "packet-size" | "request-size");
+    let transfer_tabs = matches!(
+        scene,
+        "packet-size" | "request-size" | "disk-events" | "network-events"
+    );
     let preview = scene == "preview";
     let settings = scene == "settings" || preview || sidebar;
     let floating = scene == "floating";
     let connections = scene == "connections";
-    let last = if sizes
+    let last = if transfer_tabs
         || pages
         || desktop
         || fast_replay
@@ -243,7 +246,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if matches!(
         scene,
-        "network" | "traffic" | "packets" | "drops" | "packet-size"
+        "network" | "traffic" | "packets" | "drops" | "packet-size" | "network-events"
     ) {
         state.show_performance(taskmanager_core::SeriesId::NetRx("en0".into()));
     }
@@ -256,7 +259,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if matches!(scene, "gpu" | "gpu-memory") {
         state.show_performance(taskmanager_core::SeriesId::GpuUtil("gpu0".into()));
     }
-    if matches!(scene, "iops" | "request-size") {
+    if matches!(scene, "iops" | "request-size" | "disk-events") {
         state.show_performance(taskmanager_core::SeriesId::DiskRead("disk0".into()));
     }
     if memory_detail || scene == "paging" {
@@ -389,7 +392,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         app.on_key_down(Key::Enter, Modifiers::default());
         clock::advance(Duration::from_secs(1));
     }
-    if sizes || pages || nav || nav_settings || users || processes || device_scroll {
+    if transfer_tabs || pages || nav || nav_settings || users || processes || device_scroll {
         app.layout(Size::new(1100., 700.));
         app.paint(&mut GfxCtx::new(&mut fb));
         if users {
@@ -420,15 +423,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         inventory::select(&mut app, 0)?;
     }
     for tick in 0..5.max(loop_start + loop_ticks) {
-        if sizes {
-            navigation::press(
-                &mut app,
-                if tick % 2 == 0 {
-                    "transfer-sizes"
-                } else {
-                    "transfer-rates"
-                },
-            )?;
+        if transfer_tabs {
+            let tabs = match scene {
+                "disk-events" => ["transfer-disk-errors", "transfer-retries"],
+                "network-events" => ["transfer-errors", "transfer-drops"],
+                _ => ["transfer-sizes", "transfer-rates"],
+            };
+            navigation::press(&mut app, tabs[tick % 2])?;
         }
         if groups || processes {
             use agg_gui::{widget::find_widget_screen_rect, Modifiers, MouseButton};
@@ -648,7 +649,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ui_thread::invoke_pending_actions();
             sample();
             app.layout(Size::new(1100., 700.));
-            if sizes
+            if transfer_tabs
                 || memory_detail
                 || scene == "drops"
                 || matches!(
@@ -681,6 +682,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         "gpu" => "gpu-memory-plot",
                         "gpu-memory" => "gpu-shared-plot",
                         "npu" => "npu-power-plot",
+                        "disk-events" => ["disk-errors-plot", "disk-retries-plot"][tick % 2],
+                        "network-events" => ["network-errors-plot", "network-drops-plot"][tick % 2],
                         "packet-size" if tick % 2 == 0 => "packet-size-plot",
                         "request-size" if tick % 2 == 0 => "disk-size-plot",
                         "packet-size" | "packets" | "drops" => "network-packets-plot",
