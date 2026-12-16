@@ -104,7 +104,7 @@ fn installer_review_finds_the_product_even_when_install_locations_are_empty() {
 }
 
 /// Only scripts/check-installer.ps1 supplies this randomly generated
-/// per-user product. Use the real asynchronous service for both reviews.
+/// machine-wide product. Use the real asynchronous service for both reviews.
 #[cfg(windows)]
 #[test]
 fn hosted_interactive_installer() {
@@ -135,7 +135,7 @@ fn hosted_interactive_installer() {
         assert_eq!(app.publisher, "TaskManager CI");
         assert_eq!(report.rows[i][0], name);
         assert_eq!(report.rows[i][1], "1.0.0");
-        assert_eq!(report.rows[i][2], "User");
+        assert_eq!(report.rows[i][2], "Shared");
     };
     check(&inventory());
     ui_thread::mark_current_thread_as_ui_thread_with_own_queue();

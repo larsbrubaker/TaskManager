@@ -1,5 +1,5 @@
-# Hosted Windows runner only. Build a unique per-user MSI containing one
-# disposable HKCU marker. The desktop app launches its own normal /x command.
+# Hosted Windows runner only. Build a unique machine-wide MSI containing one
+# disposable HKLM marker. The desktop app launches its own normal /x command.
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
     throw 'Requires a disposable GitHub-hosted Windows runner'
@@ -60,7 +60,7 @@ $code = [guid]::NewGuid().ToString('B').ToUpperInvariant()
 $nonce = $code.Trim('{}')
 $name = "TaskManager CI $nonce"
 $root = Join-Path $env:RUNNER_TEMP $nonce
-$marker = "HKCU:\Software\TaskManagerCI-$nonce"
+$marker = "HKLM:\Software\TaskManagerCI-$nonce"
 $msi = Join-Path $env:SystemRoot 'System32\msiexec.exe'
 $wix = if ($env:WIX) { Join-Path $env:WIX 'bin' } else {
     Join-Path ${env:ProgramFiles(x86)} 'WiX Toolset v3.14\bin'
@@ -76,11 +76,11 @@ try {
     @"
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="$code" UpgradeCode="$([guid]::NewGuid())" Name="$name" Manufacturer="TaskManager CI" Version="1.0.0" Language="1033">
-    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited"/>
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"/>
     <MediaTemplate EmbedCab="yes"/>
     <Directory Id="TARGETDIR" Name="SourceDir">
-      <Component Id="Marker" Guid="$([guid]::NewGuid())">
-        <RegistryValue Root="HKCU" Key="Software\TaskManagerCI-$nonce" Name="Fixture"
+      <Component Id="Marker" Win64="yes" Guid="$([guid]::NewGuid())">
+        <RegistryValue Root="HKLM" Key="Software\TaskManagerCI-$nonce" Name="Fixture"
                        Type="string" Value="$code" KeyPath="yes"/>
       </Component>
     </Directory>
@@ -89,7 +89,7 @@ try {
 </Wix>
 "@ | Set-Content -LiteralPath $source -Encoding utf8
     $obj = Join-Path $root 'fixture.wixobj'
-    & (Join-Path $wix 'candle.exe') -nologo -out $obj $source
+    & (Join-Path $wix 'candle.exe') -arch x64 -nologo -out $obj $source
     if ($LASTEXITCODE) { throw 'Fixture compilation failed' }
     & (Join-Path $wix 'light.exe') -nologo -out $package $obj
     if ($LASTEXITCODE) { throw 'Fixture linking failed' }
@@ -103,6 +103,11 @@ try {
         }
     }
     Assert-Fixture
+    $registration = "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$code"
+    $entry = Get-ItemProperty -LiteralPath $registration
+    if ($entry.DisplayName -ne $name -or $entry.WindowsInstaller -ne 1 -or $entry.Publisher -ne 'TaskManager CI') {
+        throw 'Expected a machine-wide Windows Installer registration for the fixture'
+    }
     $env:TASKMANAGER_CI_PRODUCT = $code
     $test = Start-Process $tests[0].executable -NoNewWindow -PassThru -ArgumentList 'hosted_interactive_installer --nocapture --test-threads=1'
     $answered = @{}
