@@ -29,6 +29,7 @@ impl Control {
         self.marks.borrow_mut().clear();
         self.fills.borrow_mut().clear();
     }
+    #[cfg(test)]
     fn fill(&self, i: usize) -> f64 {
         self.sample(i, Transition::tick)
     }
@@ -48,7 +49,7 @@ impl Control {
         }
     }
     fn toggle(&self, i: usize, mode: crate::settings::Motion) {
-        let from = self.fill(i);
+        let from = self.sample(i, |slide| slide.last_value());
         let mut marks = self.marks.borrow_mut();
         let to = if marks.insert(i) {
             1.
@@ -778,6 +779,7 @@ mod tests {
         clock::advance(Duration::from_millis(50));
         let partial = control.fill(2);
         assert!(partial > 0. && partial < 1.);
+        clock::advance(Duration::from_millis(45));
         control.toggle(2, Motion::Fps60);
         assert!((control.fill(2) - partial).abs() < 1e-6);
         clock::advance(Duration::from_millis(250));

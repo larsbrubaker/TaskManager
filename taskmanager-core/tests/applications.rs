@@ -167,7 +167,17 @@ fn moving_selection_keeps_marks_and_closes_previous_review() {
         if mode == Motion::Off {
             assert_eq!(mid, end)
         } else {
-            assert!(start < mid && mid < end, "{start} {mid} {end}")
+            assert!(start < mid && mid < end, "{start} {mid} {end}");
+            click(&mut h, 395., 219.);
+            clock::advance(Duration::from_millis(50));
+            h.frame();
+            let returning = center(&mut h);
+            assert!(start < returning && returning < end);
+            clock::advance(Duration::from_millis(45));
+            click(&mut h, 395., 261.);
+            assert_eq!(center(&mut h), returning);
+            settle(&mut h);
+            assert_eq!(center(&mut h), end);
         }
     }
 }

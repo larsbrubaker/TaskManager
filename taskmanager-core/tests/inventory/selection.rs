@@ -223,6 +223,7 @@ fn refreshed_switches_follow_each_job_through_reordering_and_reversal() {
             assert!(initial[i] != mid[i]);
         }
         h.click("inventory-refresh");
+        clock::advance(Duration::from_millis(45));
         deliver(&mut h, false);
         assert!(switches(&mut h, 0) == mid, "reversal jumped on {page:?}");
         assert!(switches(&mut h, 240) == initial);

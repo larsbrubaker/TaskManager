@@ -76,9 +76,9 @@ impl Selection {
         }
         let start = self
             .slide
-            .borrow_mut()
-            .as_mut()
-            .map(Transition::tick)
+            .borrow()
+            .as_ref()
+            .map(Transition::last_value)
             .or_else(|| {
                 d.visible
                     .iter()

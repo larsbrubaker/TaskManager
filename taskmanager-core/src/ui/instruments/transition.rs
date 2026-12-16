@@ -30,6 +30,7 @@ pub(in crate::ui) struct Transition {
     next: Option<Instant>,
     from: f64,
     to: f64,
+    last: f64,
     fps: u32,
     cadence_start: f64,
     active: bool,
@@ -48,6 +49,7 @@ impl Transition {
             let window = next.saturating_duration_since(start).as_secs_f64();
             (window - 1. / f64::from(mode.fps().max(1))).clamp(0., 0.36)
         });
+        let active = from != to && mode != Motion::Off && duration > 0.;
         Self {
             start,
             next: None,
@@ -57,7 +59,8 @@ impl Transition {
             to,
             fps: mode.fps(),
             cadence_start: 0.,
-            active: from != to && mode != Motion::Off && duration > 0.,
+            active,
+            last: if active { from } else { to },
         }
     }
     /// Long viewport moves start gently and slow down at the destination.
@@ -141,9 +144,15 @@ impl Transition {
             ..Self::new(from, 1., mode)
         }
     }
+    /// Retarget an interrupted control from its last frame. Sampling the
+    /// clock during input would skip ahead through any missed frames.
+    pub fn last_value(&self) -> f64 {
+        self.last
+    }
     /// Settle a mounted control immediately when reduced motion takes effect.
     pub fn finish(&mut self) -> f64 {
         self.active = false;
+        self.last = self.to;
         self.next = None;
         self.to
     }
@@ -194,8 +203,7 @@ impl Transition {
         let elapsed = clock::since(self.start).as_secs_f64();
         let duration = self.duration;
         if elapsed >= duration {
-            self.active = false;
-            return self.to;
+            return self.finish();
         }
         let rate = f64::from(self.fps);
         let origin = self.cadence_start;
@@ -206,11 +214,12 @@ impl Transition {
             animation::request_draw_after(Duration::from_secs_f64((next - elapsed).max(0.)));
         }
         let t = ((origin + frame / rate) / duration).min(1.);
-        match self.curve {
+        self.last = match self.curve {
             Curve::Smooth => self.from + (self.to - self.from) * t * t * (3. - 2. * t),
             Curve::EaseOut => self.to + (self.from - self.to) * (1. - t).powi(3),
             Curve::Linear => self.from + (self.to - self.from) * t,
-        }
+        };
+        self.last
     }
 }
 

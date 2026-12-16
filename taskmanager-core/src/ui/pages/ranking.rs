@@ -39,7 +39,7 @@ impl Switch {
 
     pub(super) fn toggle(&self, mode: Motion) {
         let target = !self.alternate.get();
-        let from = self.level();
+        let from = self.level_with(|fade| fade.last_value());
         self.alternate.set(target);
         // Express the signed phase relative to the new destination. A
         // reversal then takes exactly as long as the distance already faded.
@@ -185,6 +185,7 @@ mod tests {
             assert_eq!(switch.advance(mode), initial);
             let level = switch.level();
             assert!((0.4..0.6).contains(&level.abs()));
+            clock::advance(Duration::from_millis(45));
             switch.toggle(mode);
             assert_eq!(switch.level(), level);
             clock::advance(Duration::from_millis(55));

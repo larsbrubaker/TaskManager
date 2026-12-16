@@ -71,8 +71,8 @@ impl Switches {
             let mut movement = active.remove(&i);
             if before != after {
                 let from = movement
-                    .as_mut()
-                    .map_or(f64::from(before), Transition::tick);
+                    .as_ref()
+                    .map_or(f64::from(before), Transition::last_value);
                 movement = Some(Transition::navigation(from, f64::from(after), mode));
             }
             if let Some(slide) = movement.filter(Transition::is_animating) {

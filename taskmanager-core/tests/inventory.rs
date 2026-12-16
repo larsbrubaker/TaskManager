@@ -618,6 +618,7 @@ fn startup_and_service_filters_reverse_from_the_displayed_tint() {
         assert_eq!(tint(&mut h, 0), idle);
         let partial = tint(&mut h, 50);
         assert_ne!(partial, idle);
+        clock::advance(Duration::from_millis(45));
         h.click("inventory-filter-2");
         assert_eq!(tint(&mut h, 0), partial);
         assert_eq!(tint(&mut h, 250), idle);

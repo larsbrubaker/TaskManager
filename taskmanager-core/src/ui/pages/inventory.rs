@@ -269,8 +269,8 @@ impl Browser {
             for slot in [previous, data.filter].into_iter().filter(|&n| n != 0) {
                 let mut fade = self.highlights[slot].borrow_mut();
                 let from = fade
-                    .as_mut()
-                    .map_or(f64::from(previous == slot), Transition::tick);
+                    .as_ref()
+                    .map_or(f64::from(previous == slot), Transition::last_value);
                 *fade = Some(Transition::navigation(
                     from,
                     f64::from(data.filter == slot),
