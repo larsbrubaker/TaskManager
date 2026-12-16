@@ -177,3 +177,76 @@ fn folder_access_failure_stays_visible_when_other_sources_are_partial() {
         }
     }
 }
+
+#[test]
+fn extra_triggers_are_inventory_only_even_when_a_sign_in_trigger_is_last() {
+    let setup = include_str!("fixture.ps1")
+        .split_once("Read-Inventory")
+        .unwrap()
+        .0;
+    let fixture = format!(
+        r#"{setup}
+$other = [pscustomobject]@{{Type=2; Enabled=$true}}
+$definition.Triggers=@($other,$trigger)
+$action | Add-Member NoteProperty Arguments "never disclose"
+Read-Inventory
+try {{ Set-LogonState $job $who $after.Path $after.Revision $true }} catch {{ $rejected=$true }}
+if (!$rejected -or $job.Enabled) {{throw 'Multi-trigger task changed'}}
+"#
+    );
+    let Some(report) = run_fixture(&fixture) else {
+        return;
+    };
+    assert_eq!(report.rows.len(), 1);
+    assert_eq!(report.rows[0][2], r"C:\Program Files\Sync.exe");
+    assert_eq!(report.startup_triggers[&0], 2);
+    let item = report.startup[PATH];
+    assert!(!item.enabled && !item.editable);
+    assert_eq!(item.revision, [0; 32]);
+    let mut request = change_request();
+    request.enabled = true;
+    request.revision = item.revision;
+    assert!(apply(
+        request,
+        || Ok(report.clone()),
+        |_| panic!("read-only task reached writer")
+    )
+    .is_err());
+    for invalid in [
+        "$trigger.Enabled=$false",
+        "$trigger.UserId='Other'",
+        "$principal.RunLevel=1",
+        "$definition.Settings.Hidden=$true",
+        "$definition.Actions=@($action,$action)",
+    ] {
+        let fixture = fixture.replace("Read-Inventory", &format!("{invalid}\nRead-Inventory"));
+        assert!(run_fixture(&fixture).unwrap().rows.is_empty(), "{invalid}");
+    }
+}
+
+#[test]
+fn a_task_gaining_a_second_trigger_during_readback_is_not_a_verified_change() {
+    let mut after = read(false);
+    after.startup.get_mut(PATH).unwrap().editable = false;
+    let mut answers = [read(true), after].into_iter();
+    assert_eq!(
+        apply(change_request(), || Ok(answers.next().unwrap()), |_| Ok(()))
+            .err()
+            .as_deref(),
+        Some(UNCERTAIN)
+    );
+}
+
+#[test]
+fn trigger_counts_follow_the_original_index_and_invalid_counts_fail_closed() {
+    let desktop = super::super::packaged::parse("TM-PACKAGES\nTM-END").unwrap();
+    let input = |count| format!("{PATH}\tPC\\Morgan\tSync.exe\t1\ttriggers={count}\nTM-END");
+    for bad in ["", "0", "1", "-3", "2.5", "4294967296", "2x"] {
+        assert!(merge(desktop.clone(), &input(bad)).is_err());
+    }
+    let mixed = merge(read(true), &input("3").replace(PATH, r"\Office\Cloud Sync")).unwrap();
+    assert_eq!(mixed.startup_triggers.len(), 1);
+    assert_eq!(mixed.startup_triggers[&2], 3);
+    assert!(mixed.startup[PATH].editable);
+    assert!(!mixed.startup[r"\Office\Cloud Sync"].editable);
+}

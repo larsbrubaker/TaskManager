@@ -161,6 +161,9 @@ impl Listing {
                     .sort_by_key(|&i| self.report.apps.get(i).and_then(|a| a.size));
             } else if request == Request::Startup && col == 0 {
                 self.visible.sort_by_key(|&i| language.text(status(i)));
+            } else if request == Request::Startup && col == 1 {
+                self.visible
+                    .sort_by_cached_key(|&i| startup::name(&self.report, i).to_lowercase());
             } else if request == Request::Startup && col == 2 {
                 self.visible.sort_by_cached_key(|&i| account(i));
             } else if request == Request::Services && col == 4 {

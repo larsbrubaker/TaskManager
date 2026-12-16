@@ -279,7 +279,9 @@ All 15 sidebar pages have working views. Coverage varies with the OS and the cou
   created by other tools are read-only. On Windows, select **Logon tasks**
   to review and switch existing Task Scheduler entries for your account. Only
   visible, non-elevated tasks with one enabled sign-in trigger and one program
-  qualify. Task Manager rechecks the definition before changing the switch and
+  qualify for changes. Tasks with additional triggers show their count and stay
+  read-only. Search for **triggers** to find them. Check the task folder and
+  program separately before confirming a switch. Task Manager rechecks the definition before changing the switch and
   verifies the result. It does not launch the program. For Registry, Startup
   folder and Other, choose **Windows Settings**. Registration alone does not
   establish whether a program is enabled. Task Manager checks the personal

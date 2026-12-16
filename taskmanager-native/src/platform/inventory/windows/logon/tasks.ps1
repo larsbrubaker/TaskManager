@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 
-function Read-LogonTask($job, $who) {
+function Read-LogonTask($job, $who, [switch]$Inventory) {
     $path = [string]$job.Path
     if (!$path -or $path -match '^\\Microsoft(\\|$)') { return }
     $definition = $job.Definition
@@ -16,12 +16,18 @@ function Read-LogonTask($job, $who) {
         !$principal.UserId -or $principal.UserId -notin $owners) { return }
     $triggers = @($definition.Triggers)
     $actions = @($definition.Actions)
-    if ($triggers.Count -ne 1 -or $actions.Count -ne 1) { return }
-    $trigger = $triggers[0]
+    if ($actions.Count -ne 1 -or ($triggers.Count -ne 1 -and !$Inventory)) { return }
     $action = $actions[0]
-    if (9 -ne $trigger.Type -or $true -ne $trigger.Enabled -or
-        !$trigger.UserId -or $trigger.UserId -notin $owners -or
-        0 -ne $action.Type -or !$action.Path) { return }
+    if (0 -ne $action.Type -or !$action.Path) { return }
+    $match = $false
+    foreach ($trigger in $triggers) {
+        if (9 -eq $trigger.Type -and $true -eq $trigger.Enabled -and
+            $trigger.UserId -and $trigger.UserId -in $owners) {
+            $match = $true
+            break
+        }
+    }
+    if (!$match) { return }
     $enabled = $job.Enabled
     $xml = $job.Xml
     if ($enabled -isnot [bool] -or !$xml) { return }
@@ -29,6 +35,11 @@ function Read-LogonTask($job, $who) {
     # executable path leaves this process, never the XML or arguments.
     $fields = @($path, $who.Name, $action.Path, [int]$enabled)
     if ($fields -match '[\x00-\x1f]') { return }
+    # Disabling a task affects every trigger. Give the inventory a count
+    # instead of a review token and keep these entries out of the writer.
+    if ($triggers.Count -gt 1) {
+        return [pscustomobject]@{Line=(($fields + @("triggers=$($triggers.Count)")) -join [char]9)}
+    }
     $inputText = ($fields + @($who.User.Value, $xml)) -join [char]0
     $hash = [Security.Cryptography.SHA256]::Create()
     try {
@@ -49,7 +60,7 @@ function Set-LogonState($job, $who, $path, $revision, [bool]$desired) {
 function Read-LogonFolder($folder, $who) {
     foreach ($job in $folder.GetTasks(0)) {
         try {
-            $item = Read-LogonTask $job $who
+            $item = Read-LogonTask $job $who -Inventory
             if ($item) { $item.Line }
         } catch { $script:partial = $true }
     }

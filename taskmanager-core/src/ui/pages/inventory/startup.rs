@@ -178,10 +178,28 @@ fn registration(report: &Report, i: usize) -> Option<Registration> {
     }
 }
 
+// A scheduler name is unique only inside its folder. Sort by the same
+// full path that the user sees, including when two tasks run one program.
+pub(super) fn name(report: &Report, i: usize) -> &str {
+    if source(report, i) == Some(StartupSource::LogonTask) {
+        &report.rows[i][3]
+    } else {
+        &report.rows[i][0]
+    }
+}
+
+fn triggers(report: &Report, i: usize) -> Option<u32> {
+    if source(report, i) != Some(StartupSource::LogonTask) {
+        return None;
+    }
+    report.startup_triggers.get(&i).copied().filter(|&n| n > 1)
+}
+
 pub(super) fn search(report: &Report, i: usize, language: Language, query: &str) -> bool {
     let matches = |label| language.text(label).to_lowercase().contains(query);
     matched_file(report, i).is_some_and(|path| path.to_lowercase().contains(query))
         || matches(status(report, i))
+        || (triggers(report, i).is_some() && (matches("triggers") || matches("Read only")))
         || source(report, i).is_some_and(|s| matches(s.label()))
         || match registration(report, i) {
             Some(Registration::Script(format)) => {
@@ -221,7 +239,7 @@ pub(super) fn editable(b: &Browser, d: &Listing) -> bool {
         && !b.state.replaying()
         && b.pending.borrow().is_none()
         && d.selected
-            .filter(|&i| has_state(&d.report, i))
+            .filter(|&i| has_state(&d.report, i) && triggers(&d.report, i).is_none())
             .and_then(|i| d.report.startup.get(&d.report.rows[i][3]))
             .is_some_and(|s| s.editable)
 }
@@ -301,6 +319,7 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
     let reviewing_task = b.startup.confirm.get()
         && d.selected
             .is_some_and(|i| source(&d.report, i) == Some(StartupSource::LogonTask));
+    let trigger_count = d.selected.and_then(|i| triggers(&d.report, i));
     let package = d
         .selected
         .is_some_and(|i| source(&d.report, i) == Some(StartupSource::PackagedApp));
@@ -309,7 +328,7 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
         "Changes future sign-in for this account. Running apps stay open."
     } else {
         host::notice(b).unwrap_or(
-            if (package || kind.is_some())
+            if (package || kind.is_some() || trigger_count.is_some())
                 && !d.stale
                 && !b.state.replaying()
                 && b.pending.borrow().is_none()
@@ -343,6 +362,9 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
                     }
                     Some(Registration::Once) => "Registered to run once at sign-in.",
                     Some(Registration::Policy) => "Windows policy lists this program for sign-in.",
+                    None if trigger_count.is_some() => {
+                        "Other triggers also use this task. Review it in Task Scheduler."
+                    }
                     None => "Startup declared by this app. Check its status in Windows Settings.",
                 }
             } else {
@@ -417,7 +439,8 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
     let mut heading = line(&title, 16., false)
         .with_v_anchor(VAnchor::CENTER)
         .with_name("startup-selection");
-    if file.is_some() || definition_file(&d.report, i) {
+    let task = source(&d.report, i) == Some(StartupSource::LogonTask);
+    if file.is_some() || task || definition_file(&d.report, i) {
         heading = heading.with_ellipsis_mode(agg_gui::EllipsisMode::PathMiddle);
     }
     let mut bar = row()
@@ -429,6 +452,12 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
         let status = if d.stale {
             label(f, f.tr("Last known state"), 13.)
                 .with_tooltip(f.tr("Refresh to check the current state."))
+        } else if let Some(n) = trigger_count {
+            label(
+                f,
+                format!("{}  ·  {n} {}", f.tr("Read only"), f.tr("triggers")),
+                13.,
+            )
         } else {
             label(f, f.tr("Read only"), 13.)
         };
@@ -476,7 +505,7 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
     for action in actions {
         bar = bar.add(action);
     }
-    if definition_file(&d.report, i) {
+    if task || definition_file(&d.report, i) {
         // Elide the program and definition independently. Treating both
         // as one path can join the executable directory to the plist name.
         let path = |text: &str, id: &str| {
@@ -549,10 +578,13 @@ pub(super) fn paint_file(
     if !matches!(cell.col, 1 | 3) {
         return false;
     }
-    let [name, _, command, _] = &d.report.rows[i];
-    let text = if definition_file(&d.report, i) {
+    let name = name(&d.report, i);
+    let command = &d.report.rows[i][2];
+    let text = if source(&d.report, i) == Some(StartupSource::LogonTask)
+        || definition_file(&d.report, i)
+    {
         if cell.col == 1 {
-            name.as_str()
+            name
         } else {
             command.as_str()
         }
@@ -562,7 +594,7 @@ pub(super) fn paint_file(
         if let Some(path) = matched_file(&d.report, i) {
             path.rsplit('\\').next().unwrap_or(name)
         } else if direct_path(name, command).is_some() {
-            name.as_str()
+            name
         } else {
             return false;
         }
@@ -628,7 +660,17 @@ pub(super) fn paint(
     let Some(item) = d.report.startup.get(path) else {
         return draw_text(ctx, rect, text, false, v.text_dim);
     };
-    if !d.stale && item.editable && !b.state.replaying() {
+    if triggers(&d.report, i).is_some() {
+        draw_text(
+            ctx,
+            rect,
+            &crate::fonts::fa::CALENDAR.to_string(),
+            false,
+            b.reveal.ink(cell.row, ink(Channel::Network)),
+        );
+        rect.x += 21.;
+        rect.width -= 21.;
+    } else if !d.stale && item.editable && !b.state.replaying() {
         let t = b.switches.position(i, item.enabled, &b.schedule.paint);
         super::paint_switch(ctx, &mut rect, t, v);
     }

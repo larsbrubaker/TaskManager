@@ -35,16 +35,28 @@ fn merge(mut report: Report, text: &str) -> Result<Report, String> {
             || account.is_empty()
             || command.is_empty()
             || !seen.insert(path.to_lowercase())
-            || token.len() != 64
-            || !token.is_ascii()
             || !matches!(state, "1" | "0")
         {
             return Err(UNAVAILABLE.into());
         }
         let mut revision = [0; 32];
-        for (i, b) in revision.iter_mut().enumerate() {
-            *b = u8::from_str_radix(&token[i * 2..i * 2 + 2], 16).map_err(|_| UNAVAILABLE)?;
-        }
+        let editable = if let Some(count) = token.strip_prefix("triggers=") {
+            let count = count
+                .parse::<u32>()
+                .ok()
+                .filter(|&n| n > 1)
+                .ok_or(UNAVAILABLE)?;
+            report.startup_triggers.insert(report.rows.len(), count);
+            false
+        } else {
+            if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(UNAVAILABLE.into());
+            }
+            for (i, b) in revision.iter_mut().enumerate() {
+                *b = u8::from_str_radix(&token[i * 2..i * 2 + 2], 16).map_err(|_| UNAVAILABLE)?;
+            }
+            true
+        };
         report
             .rows
             .push([name.into(), account.into(), command.into(), path.into()]);
@@ -53,7 +65,7 @@ fn merge(mut report: Report, text: &str) -> Result<Report, String> {
             path.into(),
             StartupItem {
                 enabled: state == "1",
-                editable: true,
+                editable,
                 revision,
             },
         );
@@ -70,7 +82,7 @@ fn merge(mut report: Report, text: &str) -> Result<Report, String> {
             "Some logon tasks could not be read."
         }
         .into();
-    } else if !report.startup.is_empty()
+    } else if report.startup.values().any(|item| item.editable)
         && report.incomplete_startup_sources.is_empty()
         && !report.startup_incomplete(StartupSource::PackagedApp)
     {
@@ -108,7 +120,7 @@ fn apply(
         || !after
             .startup
             .get(&change.row[3])
-            .is_some_and(|s| s.enabled == change.enabled)
+            .is_some_and(|s| s.editable && s.enabled == change.enabled)
     {
         return Err(UNCERTAIN.into());
     }

@@ -62,11 +62,15 @@ fn live_startup_filters_match_host_definitions() {
             assert!(!report.startup_incomplete(StartupSource::PackagedApp));
         }
         assert!(!report.note.starts_with("Logon tasks unavailable"));
-        for (row, source) in report.rows.iter().zip(sources) {
+        for (i, (row, source)) in report.rows.iter().zip(sources).enumerate() {
             let task = report.startup.get(&row[3]);
             assert_eq!(task.is_some(), *source == StartupSource::LogonTask);
             if let Some(item) = task {
-                assert!(item.editable && item.revision != [0; 32]);
+                if let Some(count) = report.startup_triggers.get(&i) {
+                    assert!(*count > 1 && !item.editable && item.revision == [0; 32]);
+                } else {
+                    assert!(item.editable && item.revision != [0; 32]);
+                }
             }
         }
         assert!(find_widget_by_id(app.root(), "startup-settings").is_some());

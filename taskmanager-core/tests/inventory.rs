@@ -785,3 +785,5 @@ mod batch;
 
 #[path = "inventory/links.rs"]
 mod links;
+#[path = "inventory/logon_tasks.rs"]
+mod logon_tasks;
