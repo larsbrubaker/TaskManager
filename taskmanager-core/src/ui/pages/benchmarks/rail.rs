@@ -71,6 +71,7 @@ pub(super) fn build(state: &AppState, f: &Fonts, session: &Rc<Session>) -> View 
                 .on_click(move || {
                     let mut r = switch.run.borrow_mut();
                     if !r.running && (i != r.mode || r.review.is_some()) {
+                        switch.slide.borrow_mut().changed();
                         switch.prior.take();
                         *r = Run {
                             mode: i,
@@ -122,6 +123,7 @@ pub(super) fn build(state: &AppState, f: &Fonts, session: &Rc<Session>) -> View 
         .on_click(move || {
             let mut run = all.run.borrow_mut();
             if !run.running {
+                all.slide.borrow_mut().changed();
                 all.prior.take();
                 run.mode = 0;
                 run.start(&start);

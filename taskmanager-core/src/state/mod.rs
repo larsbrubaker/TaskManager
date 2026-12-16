@@ -220,6 +220,9 @@ impl AppState {
     /// Select by stable series id, even if machines enumerate devices in a different order.
     pub fn show_performance(&self, id: crate::SeriesId) {
         if *self.inner.device.borrow() != id {
+            if self.page() == Page::Performance {
+                self.browse().performance.device_changed();
+            }
             *self.inner.device.borrow_mut() = id;
             Self::changed(&self.inner.device_version);
         }

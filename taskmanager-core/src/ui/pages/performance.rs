@@ -21,7 +21,6 @@ use super::{
 };
 use crate::state::CpuMode as Mode;
 use crate::telemetry::CpuInfo;
-use crate::ui::instruments::transition::Transition;
 use crate::ui::instruments::{Display, LinkedCursor, TraceGraph};
 use crate::{SeriesId as Id, TelemetryState};
 use agg_gui::{LabelAlign, Rebuilder, ScrollView, SizedBox};
@@ -44,6 +43,7 @@ pub(in crate::ui::pages) struct DevicePlot {
 pub(crate) struct Presentation {
     slide: Rc<RefCell<navigation::Slide>>,
     detail: RefCell<Option<Rc<Pane>>>,
+    fade: navigation::Reveal,
 }
 
 struct Pane {
@@ -51,28 +51,27 @@ struct Pane {
     views: cpu::Views,
     transfer: transfer::Views,
     offset: Rc<Cell<f64>>,
-    fade: RefCell<Option<Transition>>,
 }
 
 impl Presentation {
-    fn pane(&self, state: &AppState) -> Rc<Pane> {
+    pub(crate) fn device_changed(&self) {
+        self.slide.borrow_mut().changed();
+    }
+    fn pane(&self, state: &AppState) -> (Rc<Pane>, bool) {
         let mut slot = self.detail.borrow_mut();
         let version = state.device_version();
         if let Some(current) = slot.as_ref().filter(|p| p.version == version) {
-            return current.clone();
+            return (current.clone(), false);
         }
-        let fade = slot
-            .is_some()
-            .then(|| Transition::navigation(0.56, 1., state.settings().motion));
+        let changed = slot.is_some();
         let pane = Rc::new(Pane {
             version,
             views: cpu::Views::default(),
             transfer: transfer::Views::default(),
             offset: Rc::default(),
-            fade: RefCell::new(fade),
         });
         *slot = Some(pane.clone());
-        pane
+        (pane, changed)
     }
 }
 
@@ -101,7 +100,10 @@ pub fn build(state: &AppState, fonts: &Fonts) -> View {
     let right = Rebuilder::new(
         move || key.device_version(),
         move || {
-            let pane = state.browse().performance.pane(&state);
+            let visit = state.browse();
+            let presentation = &visit.performance;
+            let (pane, changed) = presentation.pane(&state);
+            let input = presentation.slide.borrow_mut().detail_start();
             let plots = pane.clone();
             let cursor = LinkedCursor::default();
             let ranking = state
@@ -122,18 +124,10 @@ pub fn build(state: &AppState, fonts: &Fonts) -> View {
                 .with_offset_cell(pane.offset.clone())
                 .with_bar_visibility(agg_gui::ScrollBarVisibility::AlwaysVisible),
             ) as View;
-            if pane.fade.borrow().is_none() {
-                return content;
-            }
             let prefs = state.clone();
-            Box::new(
-                agg_gui::widgets::Opacity::from_fn(
-                    move || navigation::reveal(&pane.fade, prefs.settings().motion),
-                    content,
-                )
-                .with_h_anchor(HAnchor::STRETCH)
-                .with_v_anchor(VAnchor::STRETCH),
-            )
+            presentation
+                .fade
+                .wrap_live(changed, move || prefs.settings().motion, content, input)
         },
     )
     .with_h_anchor(HAnchor::STRETCH)

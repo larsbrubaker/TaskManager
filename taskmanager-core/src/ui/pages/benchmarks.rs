@@ -381,6 +381,7 @@ fn chart(state: &AppState, f: &Fonts, session: &Rc<Session>) -> View {
             if r.running {
                 r.stop();
             } else if r.review.is_some() {
+                b.slide.borrow_mut().changed();
                 *r = b.prior.take().unwrap_or_default();
             } else if r.mode == INTERNET {
                 r.start_download(&start_state, &b.url.borrow());
@@ -577,9 +578,12 @@ fn chart(state: &AppState, f: &Fonts, session: &Rc<Session>) -> View {
         .shown
         .replace(Some(mode))
         .is_some_and(|old| old != mode);
-    let dials = session
-        .fade
-        .wrap(changed, state.settings().motion, Box::new(dials));
+    let dials = session.fade.wrap_at(
+        changed,
+        state.settings().motion,
+        Box::new(dials),
+        session.slide.borrow_mut().detail_start(),
+    );
     let mut panel = column().with_gap(6.).add(Box::new(header));
     if mode == INTERNET && r.review.is_none() {
         panel = panel.add(download::address(session, f, &r));

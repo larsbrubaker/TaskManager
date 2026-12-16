@@ -380,7 +380,9 @@ impl Section {
                 .with_h_anchor(HAnchor::STRETCH)
                 .with_corner_radius(7.)
                 .on_click(move || {
-                    state.system_info().category.set(name);
+                    if state.system_info().category.replace(name) != name {
+                        state.browse().hardware.slide.borrow_mut().changed();
+                    }
                     agg_gui::animation::request_draw();
                 })
                 .with_name(format!("category-{i}")),
@@ -451,7 +453,12 @@ pub fn system(state: &AppState, fonts: &Fonts) -> View {
                     presentation.offset.set(0.);
                 }
                 let details = tab.details(&state, &f, presentation.offset.clone());
-                let pane = presentation.fade.wrap(changed, mode, details);
+                let pane = presentation.fade.wrap_at(
+                    changed,
+                    mode,
+                    details,
+                    presentation.slide.borrow_mut().detail_start(),
+                );
                 Box::new(
                     row()
                         .with_padding(14.)

@@ -62,8 +62,9 @@ impl Transition {
     }
     /// Long viewport moves start gently and slow down at the destination.
     /// Short hops take less time without changing telemetry interpolation.
-    pub fn scroll_progress(distance: f64, mode: Motion) -> Self {
+    pub fn scroll_progress(distance: f64, mode: Motion, start: Instant) -> Self {
         Self {
+            start,
             duration: (0.21 + distance.abs() * 0.00011).min(0.38),
             curve: Curve::Smooth,
             ..Self::new(0., 1., mode)
@@ -73,7 +74,7 @@ impl Transition {
     /// jump remains, even when two sections share the same scroll limit.
     pub fn section(distance: f64, remaining: f64, mode: Motion, start: Instant) -> Self {
         let mut slide = if distance.abs() > 0.5 {
-            Self::scroll_progress(distance, mode)
+            Self::scroll_progress(distance, mode, start)
         } else {
             Self::navigation(0., 1., mode)
         };

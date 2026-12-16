@@ -23,9 +23,6 @@ pub(super) fn reveal(fade: &RefCell<Option<Transition>>, mode: Motion) -> f64 {
 pub(super) struct Reveal(Rc<RefCell<Option<Transition>>>);
 
 impl Reveal {
-    pub(super) fn wrap(&self, changed: bool, mode: Motion, content: View) -> View {
-        self.wrap_at(changed, mode, content, None)
-    }
     pub(super) fn wrap_at(
         &self,
         changed: bool,
@@ -33,6 +30,16 @@ impl Reveal {
         content: View,
         input: Option<web_time::Instant>,
     ) -> View {
+        self.wrap_live(changed, move || mode, content, input)
+    }
+    pub(super) fn wrap_live(
+        &self,
+        changed: bool,
+        motion: impl Fn() -> Motion + 'static,
+        content: View,
+        input: Option<web_time::Instant>,
+    ) -> View {
+        let mode = motion();
         let start = input.unwrap_or_else(agg_gui::clock::now);
         if mode == Motion::Off {
             self.0.take();
@@ -46,7 +53,7 @@ impl Reveal {
         let fade = self.0.clone();
         let vertical = content.v_anchor();
         Box::new(
-            agg_gui::widgets::Opacity::from_fn(move || reveal(&fade, mode), content)
+            agg_gui::widgets::Opacity::from_fn(move || reveal(&fade, motion()), content)
                 .with_h_anchor(HAnchor::STRETCH)
                 .with_v_anchor(vertical),
         )
@@ -85,6 +92,9 @@ pub(super) fn list(
 
 #[derive(Default)]
 pub(super) struct Slide {
+    // The detail builder and list layout can run in either order.
+    marker_input: Option<web_time::Instant>,
+    detail_input: Option<web_time::Instant>,
     pub(super) position: f64,
     origin: f64,
     progress: f64,
@@ -94,10 +104,19 @@ pub(super) struct Slide {
     animation: Option<Transition>,
 }
 impl Slide {
+    pub(super) fn changed(&mut self) {
+        let now = agg_gui::clock::now();
+        self.marker_input = Some(now);
+        self.detail_input = Some(now);
+    }
+    pub(super) fn detail_start(&mut self) -> Option<web_time::Instant> {
+        self.detail_input.take()
+    }
     fn track(&mut self, goal: usize, mode: Motion, device_step: Option<f64>) -> f64 {
         if self.applying_scroll {
             return self.position;
         }
+        let input = self.marker_input.take();
         let target = goal as f64;
         if self.goal.is_none() || mode == Motion::Off {
             self.position = target;
@@ -106,11 +125,12 @@ impl Slide {
         } else if self.goal != Some(goal) {
             self.origin = self.position;
             let rows = (target - self.origin).abs();
+            let start = input.unwrap_or_else(agg_gui::clock::now);
             // Adjacent selections respond immediately. Longer device jumps
             // build speed so the first frame doesn't skip entire cards.
             self.animation = Some(match device_step {
-                Some(step) if rows > 1. => Transition::scroll_progress(rows * step, mode),
-                _ => Transition::navigation(0., 1., mode),
+                Some(step) if rows > 1. => Transition::scroll_progress(rows * step, mode, start),
+                _ => Transition::share_reveal(start, mode),
             });
         }
         self.goal = Some(goal);

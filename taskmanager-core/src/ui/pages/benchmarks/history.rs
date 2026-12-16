@@ -48,6 +48,7 @@ fn review(state: &AppState, session: &Session, index: usize) {
     let Some(item) = d.scores.get(index) else {
         return;
     };
+    session.slide.borrow_mut().changed();
     let reviewed = Run {
         positions: run.positions.clone(),
         progress: Needle::settled(1.),

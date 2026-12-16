@@ -562,3 +562,105 @@ fn two_cpu_tab_clicks_before_redraw_toggle_back_to_overall() {
     h.frame();
     assert_eq!(h.rect("cpu-view-marker"), initial);
 }
+
+#[test]
+fn delayed_list_layout_finishes_the_marker_and_details_on_the_input_clock() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    for (page, button, marker, detail) in [
+        (
+            Page::Performance,
+            "device-memory",
+            "device-marker",
+            "performance-title",
+        ),
+        (
+            Page::SystemInfo,
+            "category-5",
+            "category-marker",
+            "category-title",
+        ),
+        (
+            Page::Benchmarks,
+            "bench-mode-2",
+            "bench-marker",
+            "bench-dials",
+        ),
+    ] {
+        let mut h = switching();
+        h.state.set_page(page);
+        h.frame();
+        clock::advance(Duration::from_secs(1));
+        h.frame();
+        h.click_before_frame(button);
+        clock::advance(Duration::from_millis(220));
+        h.frame();
+        let center = |id| {
+            let r = h.rect(id);
+            r.y + r.height / 2.
+        };
+        assert!(
+            (center(marker) - center(button)).abs() < 1.,
+            "{marker} still moving"
+        );
+        let settled = pixels(&mut h, detail);
+        clock::advance(Duration::from_millis(250));
+        h.frame();
+        assert!(settled == pixels(&mut h, detail), "{detail} still fading");
+    }
+}
+
+#[test]
+fn rapid_device_switches_share_the_detail_reveal_until_its_deadline() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let mut h = switching();
+    h.click("device-memory");
+    clock::advance(Duration::from_millis(100));
+    h.frame();
+    let mid = pixels(&mut h, "performance-title");
+    h.click("device-cpu");
+    h.click("device-memory");
+    assert!(
+        mid == pixels(&mut h, "performance-title"),
+        "detail dimmed again"
+    );
+    clock::advance(Duration::from_millis(110));
+    h.frame();
+    let end = pixels(&mut h, "performance-title");
+    assert!(mid != end);
+    clock::advance(Duration::from_millis(200));
+    h.frame();
+    assert!(end == pixels(&mut h, "performance-title"));
+}
+
+#[test]
+fn long_device_jump_matches_the_same_frame_after_a_layout_stall() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let sample = |late: bool, motion| {
+        let mut h = switching();
+        h.size = Size::new(800., 600.);
+        h.state.edit_settings(|s| s.motion = motion);
+        h.frame();
+        h.state
+            .show_performance(taskmanager_core::SeriesId::Sensor("system/fan-0".into()));
+        if !late {
+            h.frame();
+        }
+        clock::advance(Duration::from_millis(100));
+        h.frame();
+        (
+            h.rect("device-marker"),
+            h.rect("device-thermals"),
+            pixels(&mut h, "performance-title"),
+        )
+    };
+    for motion in [Motion::Fps30, Motion::Fps60, Motion::Fps120] {
+        let normal = sample(false, motion);
+        let delayed = sample(true, motion);
+        assert_eq!(normal.0, delayed.0);
+        assert_eq!(normal.1, delayed.1);
+        assert!(normal.2 == delayed.2);
+    }
+}
