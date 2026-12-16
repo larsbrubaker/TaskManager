@@ -104,7 +104,7 @@ fn installer_review_finds_the_product_even_when_install_locations_are_empty() {
 }
 
 /// Only scripts/check-installer.ps1 supplies this randomly generated
-/// machine-wide product. Use the real asynchronous service for both reviews.
+/// product and scope. Use the real asynchronous service for both reviews.
 #[cfg(windows)]
 #[test]
 fn hosted_interactive_installer() {
@@ -118,6 +118,8 @@ fn hosted_interactive_installer() {
         Ok("github-hosted")
     );
     assert!(super::valid_code(&code));
+    let scope = std::env::var("TASKMANAGER_CI_SCOPE").unwrap();
+    assert!(matches!(scope.as_str(), "User" | "Shared"));
     let name = format!("TaskManager CI {}", &code[1..37]);
     let inventory = || super::super::local(Request::Applications).unwrap();
     let check = |report: &Report| {
@@ -135,7 +137,7 @@ fn hosted_interactive_installer() {
         assert_eq!(app.publisher, "TaskManager CI");
         assert_eq!(report.rows[i][0], name);
         assert_eq!(report.rows[i][1], "1.0.0");
-        assert_eq!(report.rows[i][2], "Shared");
+        assert_eq!(report.rows[i][2], scope);
     };
     check(&inventory());
     ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
@@ -197,9 +199,13 @@ fn user_install_properties_supply_missing_products_without_overriding_restrictio
     let mocks = r#"
 function Get-ItemProperty {
     param($Path)
-    if ($Path -is [array]) {
-        [pscustomobject]@{DisplayName='Existing';PSChildName='{12345678-ABCD-1234-5678-1234567890AB}';DisplayVersion='2';PSPath='HKEY_CURRENT_USER';WindowsInstaller=1;NoRemove=1}
-    } else {
+    if ($Path -like 'HKLM:*Uninstall*') {
+        [pscustomobject]@{DisplayName='Machine';PSChildName='HKEY_CURRENT_USER Tools';PSPath='HKLM:\Uninstall\HKEY_CURRENT_USER Tools'}
+    }
+    if ($Path -like 'HKCU:*Uninstall*') {
+        [pscustomobject]@{DisplayName='Existing';PSChildName='{12345678-ABCD-1234-5678-1234567890AB}';DisplayVersion='2';PSPath='HKCU:\Uninstall\Existing';WindowsInstaller=1;NoRemove=1}
+    }
+    if ($Path -is [string] -and $Path -like '*InstallProperties') {
         if ($Path -notlike '*UserData\CurrentUser\Products\*\InstallProperties') { throw 'Wrong scope' }
         foreach ($entry in '87654321DCBA432165872143658709BA','87654321DCBA432165872143658709BB','87654321DCBA432165872143658709BC','invalid') {
             [pscustomobject]@{DisplayName='Fixture';DisplayVersion='1.0.0';Publisher='Example';PSParentPath="HKLM:\Products\$entry";WindowsInstaller=1;NoRemove=$entry.EndsWith('BC')}
@@ -224,14 +230,17 @@ function Get-ItemProperty {
     let report =
         super::super::application_listing(&String::from_utf8(out.stdout).unwrap(), "fixture")
             .unwrap();
-    assert_eq!(report.rows.len(), 3);
-    assert_eq!(report.rows[0][0], "Existing");
-    assert!(!report.apps[0].windows_installer);
+    assert_eq!(report.rows[0][0], "Machine");
+    assert_eq!(report.rows[0][2], "Shared");
+    assert_eq!(report.rows[1][0], "Existing");
+    assert_eq!(report.rows[1][2], "User");
+    assert!(!report.apps[1].windows_installer);
+    assert_eq!(report.rows.len(), 4);
     assert_eq!(
-        report.apps[1].identifier,
+        report.apps[2].identifier,
         "{12345678-ABCD-1234-5678-1234567890BB}"
     );
-    assert_eq!(report.rows[1][2], "User");
-    assert!(report.apps[1].windows_installer);
-    assert!(!report.apps[2].windows_installer);
+    assert_eq!(report.rows[2][2], "User");
+    assert!(report.apps[2].windows_installer);
+    assert!(!report.apps[3].windows_installer);
 }

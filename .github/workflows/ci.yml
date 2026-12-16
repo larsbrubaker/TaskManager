@@ -75,7 +75,12 @@ jobs:
       - name: Cancel then remove a disposable machine-wide MSI in Windows Installer
         if: runner.os == 'Windows' && runner.environment == 'github-hosted'
         timeout-minutes: 5
-        run: ./scripts/check-installer.ps1
+        run: ./scripts/check-installer.ps1 -Scope Shared
+
+      - name: Cancel then remove a disposable per-user MSI in Windows Installer
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted'
+        timeout-minutes: 5
+        run: ./scripts/check-installer.ps1 -Scope User
 
       - name: Check interface MTU and packet sizes in Performance (read only)
         env:

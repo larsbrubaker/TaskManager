@@ -6,11 +6,15 @@ function WriteApplication($entry, $scope, $code) {
     $kind = if ($entry.WindowsInstaller -eq 1 -and -not $entry.NoRemove -and -not $entry.SystemComponent -and -not $entry.ParentKeyName) {'MSI'} else {'-'}
     $row + [char]9 + $meta + [char]9 + $kind
 }
+# Use the requested registry root. PSPath can contain a drive alias
+# or a product name that happens to include a hive name.
+Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | ForEach-Object {
+    if ($_.DisplayName) { WriteApplication $_ 'Shared' $_.PSChildName }
+}
 $personal = @{}
-Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*','HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | ForEach-Object {
-    $scope = if ($_.PSPath -like '*HKEY_CURRENT_USER*') {'User'} else {'Shared'}
-    if ($scope -eq 'User') { $personal[$_.PSChildName] = $true }
-    if ($_.DisplayName) { WriteApplication $_ $scope $_.PSChildName }
+Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | ForEach-Object {
+    $personal[$_.PSChildName] = $true
+    if ($_.DisplayName) { WriteApplication $_ 'User' $_.PSChildName }
 }
 
 # Some per-user products have only Installer's own registration. Never

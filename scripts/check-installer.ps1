@@ -1,5 +1,6 @@
-# Hosted Windows runner only. Build a unique machine-wide MSI containing one
-# disposable HKLM marker. The desktop app launches its own normal /x command.
+# Hosted Windows runner only. Build a unique MSI containing one
+# disposable registry marker. The desktop app launches its own normal /x command.
+param([ValidateSet('Shared', 'User')][string]$Scope = 'Shared')
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
     throw 'Requires a disposable GitHub-hosted Windows runner'
@@ -85,7 +86,9 @@ $code = [guid]::NewGuid().ToString('B').ToUpperInvariant()
 $nonce = $code.Trim('{}')
 $name = "TaskManager CI $nonce"
 $root = Join-Path $env:RUNNER_TEMP $nonce
-$marker = "HKLM:\Software\TaskManagerCI-$nonce"
+$hive = if ($Scope -eq 'User') { 'HKCU' } else { 'HKLM' }
+$install = if ($Scope -eq 'User') { 'InstallScope="perUser" InstallPrivileges="limited"' } else { 'InstallScope="perMachine"' }
+$marker = "${hive}:\Software\TaskManagerCI-$nonce"
 $msi = Join-Path $env:SystemRoot 'System32\msiexec.exe'
 $wix = if ($env:WIX) { Join-Path $env:WIX 'bin' } else {
     Join-Path ${env:ProgramFiles(x86)} 'WiX Toolset v3.14\bin'
@@ -101,11 +104,11 @@ try {
     @"
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="$code" UpgradeCode="$([guid]::NewGuid())" Name="$name" Manufacturer="TaskManager CI" Version="1.0.0" Language="1033">
-    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"/>
+    <Package InstallerVersion="500" Compressed="yes" $install/>
     <MediaTemplate EmbedCab="yes"/>
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Component Id="Marker" Win64="yes" Guid="$([guid]::NewGuid())">
-        <RegistryValue Root="HKLM" Key="Software\TaskManagerCI-$nonce" Name="Fixture"
+        <RegistryValue Root="$hive" Key="Software\TaskManagerCI-$nonce" Name="Fixture"
                        Type="string" Value="$code" KeyPath="yes"/>
       </Component>
     </Directory>
@@ -128,11 +131,19 @@ try {
         }
     }
     Assert-Fixture
-    $registration = "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$code"
-    $entry = Get-ItemProperty -LiteralPath $registration
-    if ($entry.DisplayName -ne $name -or $entry.WindowsInstaller -ne 1 -or $entry.Publisher -ne 'TaskManager CI') {
-        throw 'Expected a machine-wide Windows Installer registration for the fixture'
+    $registration = "${hive}:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$code"
+    # Some personal installations are visible only via InstallProperties.
+    # The native test requires an exact Installer context match in either case.
+    if ($Scope -eq 'Shared' -or (Test-Path -LiteralPath $registration)) {
+        $entry = Get-ItemProperty -LiteralPath $registration
+        if ($entry.DisplayName -ne $name -or $entry.WindowsInstaller -ne 1 -or $entry.Publisher -ne 'TaskManager CI') {
+            throw "Unexpected $Scope Windows Installer registration for the fixture"
+        }
+        Write-Host "Verified $hive Uninstall entry for the fixture"
+    } else {
+        Write-Host 'Checking per-user Installer registration without an HKCU Uninstall entry'
     }
+    $env:TASKMANAGER_CI_SCOPE = $Scope
     $env:TASKMANAGER_CI_PRODUCT = $code
     $test = Start-Process $tests[0].executable -NoNewWindow -PassThru -ArgumentList 'hosted_interactive_installer --nocapture --test-threads=1'
     $answered = @{}
@@ -163,12 +174,14 @@ try {
     if (!$test.HasExited) { throw 'Timed out waiting for the fixture review' }
     if ($test.ExitCode -ne 0 -or $answered.Count -ne 2) { throw 'Expected cancellation followed by removal' }
     if (([InstallerPrompt]::MsiQueryProductState($code) -eq 5) -or
+        (Test-Path -LiteralPath $registration) -or
         (Get-ItemProperty -LiteralPath $marker -Name Fixture -ErrorAction SilentlyContinue)) {
         throw 'Installer left the fixture registered or the marker present'
     }
     $installed = $false
     Write-Host 'Verified fixture removal and refreshed Installed Apps'
 } finally {
+    Remove-Item Env:TASKMANAGER_CI_SCOPE -ErrorAction SilentlyContinue
     Remove-Item Env:TASKMANAGER_CI_PRODUCT -ErrorAction SilentlyContinue
     if ($installed -and ([InstallerPrompt]::MsiQueryProductState($code) -eq 5)) {
         Assert-Fixture
