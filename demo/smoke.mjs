@@ -493,6 +493,15 @@ try {
     } while (true);
     await page.screenshot({ path: `${output}/web-preview-${name}.png` });
   }
+  // Composition has a two-row legend. Check both app memory and the
+  // compressed RAM key on the lower row before moving on to page counts.
+  await page.mouse.click(620, 263);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await page.mouse.move(860, 180);
+  await waitForKey("composition", [224, 106, 242], { x: 378, y: 118, width: 13, height: 10 });
+  await waitForKey("compressed", [255, 208, 60], { x: 378, y: 214, width: 13, height: 10 });
+  await page.screenshot({ path: `${output}/web-preview-composition.png` });
   // Page counts have their own scales and legend colors.
   for (const [name, color] of [
     ["swap", [76, 188, 240]],

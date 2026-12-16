@@ -163,8 +163,14 @@ fn hardware(mut line: FlexRow, f: &Fonts, memory: &MemoryInfo, style: Settings) 
 
 pub(in crate::ui::pages) struct MemoryPlot {
     pub graph: TraceGraph,
-    pub peak: Option<(Channel, &'static str, String)>,
+    pub third: Option<ExtraTrace>,
     pub values: [(Channel, &'static str, String); 2],
+}
+
+pub(in crate::ui::pages) struct ExtraTrace {
+    pub value: (Channel, &'static str, String),
+    pub id: &'static str,
+    hint: &'static str,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -175,21 +181,24 @@ pub(in crate::ui::pages) enum Comparison {
     Lists,
     Cache,
     Free,
+    Composition,
 }
 
 impl Comparison {
-    pub(in crate::ui::pages) const ALL: [Self; 6] = [
+    pub(in crate::ui::pages) const ALL: [Self; 7] = [
         Self::Compressor,
         Self::Commit,
         Self::Backing,
         Self::Lists,
         Self::Cache,
         Self::Free,
+        Self::Composition,
     ];
 
     fn series(self) -> [Id; 2] {
         match self {
             Self::Compressor => [Id::CompressorOriginal, Id::CompressorResident],
+            Self::Composition => [Id::AppBytes, Id::WiredBytes],
             Self::Free => [Id::FreeBytes, Id::SpeculativeBytes],
             Self::Cache => [Id::CachedBytes, Id::PurgeableBytes],
             Self::Lists => [Id::ActiveBytes, Id::InactiveBytes],
@@ -210,6 +219,7 @@ impl Comparison {
         match self {
             Self::Compressor => "compressor",
             Self::Backing => "backing",
+            Self::Composition => "composition",
             Self::Free => "free-pages",
             Self::Cache => "cache",
             Self::Lists => "page-lists",
@@ -221,6 +231,7 @@ impl Comparison {
         match self {
             Self::Compressor => "Compressor",
             Self::Backing => "Page backing",
+            Self::Composition => "Memory composition",
             Self::Free => "Free pages",
             Self::Cache => "Memory cache",
             Self::Lists => "Page lists",
@@ -243,17 +254,35 @@ impl Comparison {
         else {
             return None;
         };
-        // A peak can exceed today's limit after a pagefile resize. Use the
-        // measured series, never the maximum of just the visible window.
-        let peak_history = (self == Self::Commit)
-            .then(|| data.history().get(&Id::CommitPeak))
-            .flatten()
-            .filter(|h| h.values().next_back().is_some());
+        // A third measurement can arrive late or be absent from a recording.
+        // Use the same scale for every visible series, including historical peaks.
+        let extra = match self {
+            Self::Commit => Some((
+                Id::CommitPeak,
+                "Peak commit",
+                ram.commit_peak.unwrap_or_default(),
+                "commit-peak",
+                "Highest commit charge since system startup",
+            )),
+            Self::Composition => Some((
+                Id::CompressorResident,
+                "Compressed",
+                ram.compressed,
+                "composition-compressed",
+                "RAM occupied by compressed data",
+            )),
+            _ => None,
+        }
+        .and_then(|(id, name, value, key, hint)| {
+            let h = data.history().get(&id)?;
+            h.values().next_back()?;
+            Some((h, name, value, key, hint))
+        });
         let histories = [first, second];
         let ceiling = |prior: bool| {
             let peak = histories
                 .into_iter()
-                .chain(peak_history)
+                .chain(extra.map(|(history, ..)| history))
                 .flat_map(|h| {
                     if prior {
                         h.previous_window(style.columns(), style.regions()).0
@@ -278,6 +307,7 @@ impl Comparison {
                 ["Original size", "Compressed"],
                 [ram.compressor_original.unwrap_or_default(), ram.compressed],
             ),
+            Self::Composition => (["App memory", "Wired"], [ram.app, ram.wired]),
             Self::Free => {
                 let pool = ram.free_pages.unwrap_or_default();
                 (["Free", "Speculative"], [pool.free, pool.speculative])
@@ -313,15 +343,15 @@ impl Comparison {
             graph = graph.with_scale(*channel, Some(history), old, new);
         }
         let mut names = names.to_vec();
-        let peak = if let Some(history) = peak_history {
+        let third = if let Some((history, name, reading, id, hint)) = extra {
             let channel = Channel::Energy;
             graph = graph.with_scale(channel, Some(history), old, new);
-            names.push("Peak commit");
-            Some((
-                channel,
-                "Peak commit",
-                display(ram.commit_peak.unwrap_or_default(), format_bytes),
-            ))
+            names.push(name);
+            Some(ExtraTrace {
+                value: (channel, name, display(reading, format_bytes)),
+                id,
+                hint,
+            })
         } else {
             None
         };
@@ -331,7 +361,7 @@ impl Comparison {
         Some(MemoryPlot {
             graph,
             values,
-            peak,
+            third,
         })
     }
 
@@ -345,7 +375,7 @@ impl Comparison {
         let MemoryPlot {
             graph,
             values,
-            peak,
+            third,
         } = self.plot(data, fonts, style)?;
         // Usage, one slot per activity and pressure precede the comparisons.
         let panel = paging::COUNT + 2 + self as usize;
@@ -358,6 +388,16 @@ impl Comparison {
                         "Size of pages before compression, including any swapped out",
                     ),
                     ("compressor-resident", "RAM occupied by compressed data"),
+                ],
+            ),
+            Self::Composition => (
+                "composition-plot",
+                [
+                    (
+                        "composition-app",
+                        "Anonymous memory excluding purgeable pages",
+                    ),
+                    ("composition-wired", "RAM that must stay resident"),
                 ],
             ),
             Self::Free => (
@@ -407,7 +447,7 @@ impl Comparison {
         };
         // Keep three keys on one line at the default desktop size. Allow
         // more room for translated labels and fixed-width instrument text.
-        let minimum = if peak.is_some()
+        let minimum = if third.is_some()
             && style.language == crate::language::Language::English
             && style.display_font == crate::settings::DisplayFont::NotoSans
         {
@@ -418,9 +458,12 @@ impl Comparison {
         let mut legend = agg_gui::widgets::WeightedWrapRow::new(minimum, 21., 5.);
         let labels = labels
             .into_iter()
-            .chain([("commit-peak", "Highest commit charge since system startup")]);
-        for (i, ((channel, name, reading), (id, hint))) in
-            values.into_iter().chain(peak).zip(labels).enumerate()
+            .chain(third.as_ref().map(|t| (t.id, t.hint)));
+        for (i, ((channel, name, reading), (id, hint))) in values
+            .into_iter()
+            .chain(third.map(|t| t.value))
+            .zip(labels)
+            .enumerate()
         {
             let color = if style.colored {
                 ink(channel)

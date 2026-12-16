@@ -383,6 +383,7 @@ fn compressed_history_and_live_readings_fit_every_compact_preview() {
         "page-lists",
         "cache",
         "free-pages",
+        "composition",
         "swap",
         "compressor-activity",
         "page-io",
@@ -411,6 +412,7 @@ fn compressed_history_and_live_readings_fit_every_compact_preview() {
                 | "page-lists"
                 | "cache"
                 | "free-pages"
+                | "composition"
                 | "swap"
                 | "compressor-activity"
                 | "page-io"
@@ -434,6 +436,16 @@ fn compressed_history_and_live_readings_fit_every_compact_preview() {
                 assert!(reading.text_str().ends_with('%'));
             } else if resource == "compressor" {
                 assert!(h.visible("settings-compressed"));
+            } else if resource == "composition" {
+                for (key, prefix) in [
+                    ("app", "Memoria de apps"),
+                    ("wired", "Fija"),
+                    ("compressed", "Comprimida"),
+                ] {
+                    let id = format!("settings-composition-{key}");
+                    assert!(h.label_text(&id).starts_with(prefix));
+                    assert_eq!(h.property(&id, "ellipsis_active"), "false", "{key}");
+                }
             } else if resource == "free-pages" {
                 assert!(h.label_text("settings-free").starts_with("Libre  "));
                 assert!(h

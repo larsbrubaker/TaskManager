@@ -81,6 +81,8 @@ fn replay_restores_counts_and_history_at_the_selected_sample() {
         sample.memory.committed = Value(generation << 30);
         sample.memory.commit_limit = Some(Value((generation + 2) << 30));
         sample.memory.commit_peak = Some(Value((generation + 1) << 30));
+        sample.memory.app = Value(generation << 30);
+        sample.memory.wired = Value(generation << 28);
         sample.memory.compressed = Value(generation << 29);
         sample.memory.compressor_original = Some(Value(generation << 30));
         sample.memory.zero_filled = Some(Value(16_777_215 + generation));
@@ -109,6 +111,9 @@ fn replay_restores_counts_and_history_at_the_selected_sample() {
             taskmanager_core::format::format_bytes(1280 << 20)
         )
     );
+    assert_eq!(h.label_text("composition-app"), "App memory  2.0 GB");
+    assert_eq!(h.label_text("composition-wired"), "Wired  512.0 MB");
+    assert_eq!(h.label_text("composition-compressed"), "Compressed  1.0 GB");
     assert_eq!(h.label_text("pages-free"), "Free  512.0 MB");
     assert_eq!(h.label_text("pages-speculative"), "Speculative  128.0 MB");
     for id in [
@@ -116,6 +121,8 @@ fn replay_restores_counts_and_history_at_the_selected_sample() {
         SeriesId::CopyOnWrite,
         SeriesId::CachedBytes,
         SeriesId::PurgeableBytes,
+        SeriesId::AppBytes,
+        SeriesId::WiredBytes,
         SeriesId::FreeBytes,
         SeriesId::SpeculativeBytes,
     ] {
@@ -341,10 +348,15 @@ fn pressure_cursor_links_to_paging_activity() {
     h.frame();
     assert_linked_cursor(&mut h, ["page-lists-plot", "cache-plot"], 1);
     h.app.on_mouse_move(780., 400.);
-    h.app.on_mouse_wheel(780., 400., -225.);
+    h.app.on_mouse_wheel(780., 400., -3.);
     clock::advance(Duration::from_millis(500));
     h.frame();
     assert_linked_cursor(&mut h, ["cache-plot", "free-pages-plot"], 1);
+    h.app.on_mouse_move(780., 400.);
+    h.app.on_mouse_wheel(780., 400., -225.);
+    clock::advance(Duration::from_millis(500));
+    h.frame();
+    assert_linked_cursor(&mut h, ["free-pages-plot", "composition-plot"], 1);
 }
 
 fn assert_linked_cursor<const N: usize>(h: &mut Harness, names: [&str; N], source: usize) {

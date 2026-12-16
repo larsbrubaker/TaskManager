@@ -9,6 +9,7 @@ pub(super) fn selection() -> (&'static str, bool) {
         "page-lists",
         "cache",
         "free-pages",
+        "composition",
     ];
     let scene = [
         "system",

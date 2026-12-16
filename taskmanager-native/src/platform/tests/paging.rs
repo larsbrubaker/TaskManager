@@ -338,7 +338,7 @@ fn active_and_inactive_memory_reach_performance() {
         return;
     }
     #[cfg(target_os = "macos")]
-    fn reference() -> [u64; 4] {
+    fn reference() -> [u64; 7] {
         let output = Command::new("/usr/bin/vm_stat").output().unwrap();
         assert!(output.status.success());
         let text = String::from_utf8(output.stdout).unwrap();
@@ -351,11 +351,14 @@ fn active_and_inactive_memory_reach_performance() {
             .unwrap()
             .parse()
             .unwrap();
-        let [active, inactive, file, purgeable] = [
+        let [active, inactive, file, purgeable, anonymous, wired, compressed] = [
             "Pages active:",
             "Pages inactive:",
             "File-backed pages:",
             "Pages purgeable:",
+            "Anonymous pages:",
+            "Pages wired down:",
+            "Pages occupied by compressor:",
         ]
         .map(|key| {
             text.lines()
@@ -367,7 +370,15 @@ fn active_and_inactive_memory_reach_performance() {
                 .unwrap()
                 * size
         });
-        [active, inactive, file + purgeable, purgeable]
+        [
+            active,
+            inactive,
+            file + purgeable,
+            purgeable,
+            anonymous.saturating_sub(purgeable),
+            wired,
+            compressed,
+        ]
     }
     #[cfg(target_os = "linux")]
     fn reference() -> [u64; 2] {
@@ -401,10 +412,16 @@ fn active_and_inactive_memory_reach_performance() {
             snapshot.memory.cached,
             #[cfg(target_os = "macos")]
             snapshot.memory.purgeable.unwrap(),
+            #[cfg(target_os = "macos")]
+            snapshot.memory.app,
+            #[cfg(target_os = "macos")]
+            snapshot.memory.wired,
+            #[cfg(target_os = "macos")]
+            snapshot.memory.compressed,
         ]
         .map(|v| v.into_value().unwrap());
         state.ingest(snapshot.into());
-        eprintln!("Memory bytes (active, inactive, plus cache and purgeable on macOS): {before:?} / {values:?} / {after:?}");
+        eprintln!("Memory bytes (active, inactive, plus cache, purgeable, app, wired and compressed on macOS): {before:?} / {values:?} / {after:?}");
         if before.map(format_bytes) == after.map(format_bytes)
             && values.map(format_bytes) == after.map(format_bytes)
         {
@@ -436,5 +453,15 @@ fn active_and_inactive_memory_reach_performance() {
             ui::text(&app, "cache-purgeable"),
             format!("Purgeable  {}", readings[3])
         );
+        for ((id, name), expected) in [
+            ("composition-app", "App memory"),
+            ("composition-wired", "Wired"),
+            ("composition-compressed", "Compressed"),
+        ]
+        .into_iter()
+        .zip(&readings[4..])
+        {
+            assert_eq!(ui::text(&app, id), format!("{name}  {expected}"));
+        }
     }
 }

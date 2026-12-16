@@ -286,7 +286,11 @@ fn panel(
             })
             .flatten()
     };
-    let separate = if detail || comparison == Some(Comparison::Commit) {
+    let separate = if detail
+        || matches!(
+            comparison,
+            Some(Comparison::Commit | Comparison::Composition)
+        ) {
         true
     } else if gpu
         || demand.is_some()
@@ -472,7 +476,7 @@ fn panel(
         }
     }
     let events = device.and_then(|d| performance::transfer::event_rates(data, f, prefs, d, cursor));
-    let mut peak = None;
+    let mut third = None;
     let mut neural_power = None;
     let cpu_name;
     let (accent, graph, series) = if let Some(d) = device {
@@ -534,12 +538,15 @@ fn panel(
         let Some(plot) = kind.plot(data, f, prefs) else {
             return Box::new(label(f, f.tr("Waiting for data…"), 14.));
         };
-        peak = plot.peak;
+        third = plot.third;
         let series = plot
             .values
             .into_iter()
             .zip(match kind {
                 Comparison::Compressor => ["settings-original", "settings-compressed"],
+                Comparison::Composition => {
+                    ["settings-composition-app", "settings-composition-wired"]
+                }
                 Comparison::Free => ["settings-free", "settings-speculative"],
                 Comparison::Cache => ["settings-cached", "settings-purgeable"],
                 Comparison::Lists => ["settings-active", "settings-inactive"],
@@ -707,7 +714,8 @@ fn panel(
         Box::new(graph.with_name("settings-preview-graph"))
     };
     let content = Box::new(if separate {
-        let footer = if let Some((channel, name, value)) = peak {
+        let footer = if let Some(extra) = third {
+            let (channel, name, value) = extra.value;
             let text = format!("{}  {}", f.tr(name), f.tr(&value));
             let ink = color(channel);
             Box::new(
@@ -718,7 +726,7 @@ fn panel(
                         readout(f, prefs, &text, 13.)
                             .with_color(ink)
                             .with_tooltip(text)
-                            .with_name("settings-commit-peak"),
+                            .with_name(format!("settings-{}", extra.id)),
                     ))
                     .add_flex(history(), 1.),
             ) as View

@@ -132,6 +132,8 @@ pub enum SeriesId {
     PurgeableBytes,
     FreeBytes,
     SpeculativeBytes,
+    AppBytes,
+    WiredBytes,
     ZeroFilled,
 }
 
@@ -186,6 +188,10 @@ pub fn snapshot_series(s: &Snapshot) -> Vec<(SeriesId, Reading<f32>)> {
         (SeriesId::MemoryPressure, s.memory.pressure_pct),
         (SeriesId::SystemPower, s.power.system_w),
     ];
+    if s.memory.app.is_value() || s.memory.wired.is_value() {
+        out.push((SeriesId::AppBytes, s.memory.app.map(|n| n as f32)));
+        out.push((SeriesId::WiredBytes, s.memory.wired.map(|n| n as f32)));
+    }
     if let Some(purgeable) = s.memory.purgeable {
         out.push((SeriesId::PurgeableBytes, purgeable.map(|n| n as f32)));
     }

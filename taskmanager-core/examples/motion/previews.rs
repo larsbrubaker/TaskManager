@@ -8,6 +8,7 @@ pub(super) const STEPS: &[(&str, i32, &str)] = &[
     ("preview-device", 1, "settings-inactive"),
     ("preview-device", 1, "settings-purgeable"),
     ("preview-device", 1, "settings-speculative"),
+    ("preview-device", 1, "settings-composition-compressed"),
     ("preview-device", 1, "settings-swap-plot"),
     ("preview-device", 1, "settings-compressor-plot"),
     ("preview-device", 1, "settings-page-io-plot"),
