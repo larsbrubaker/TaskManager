@@ -423,3 +423,43 @@ fn logical_grid_balances_ten_cpus_on_resize_without_another_tick() {
         }
     }
 }
+
+#[test]
+fn stationary_pointer_follows_the_nearest_visible_cpu_reading_across_refreshes() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_native(Default::default());
+    state.edit_settings(|s| s.motion = Motion::Fps60);
+    state.show_performance(SeriesId::CpuTotal);
+    let sample = |n| {
+        let mut s = Snapshot::new(clock::now());
+        s.generation = n;
+        s.cpu.per_cpu = (0..8)
+            .map(|i| CoreSample {
+                util_pct: Value((n + i) as f32),
+                kernel_pct: Value(i as f32),
+            })
+            .collect();
+        state.ingest(s.into());
+    };
+    for n in 1..=60 {
+        sample(n);
+    }
+    let mut h = Harness::with_state(state.clone());
+    h.size = Size::new(860., 620.);
+    h.frame();
+    clock::advance(Duration::from_millis(100));
+    point(&mut h, "core-5-plot", 5);
+    assert!(h.label_text("core-0").ends_with("54.0%"));
+    clock::advance(Duration::from_millis(800));
+    h.frame();
+    assert!(h.label_text("core-0").ends_with("55.0%"));
+    clock::advance(Duration::from_millis(100));
+    sample(61);
+    h.frame();
+    assert!(h.label_text("core-0").ends_with("55.0%"));
+    clock::advance(Duration::from_millis(800));
+    h.frame();
+    assert!(h.label_text("core-0").ends_with("56.0%"));
+}

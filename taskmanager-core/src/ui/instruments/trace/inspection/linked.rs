@@ -4,16 +4,20 @@ use super::*;
 use std::{cell::Cell, rc::Rc};
 
 #[derive(Clone, Copy)]
-pub(super) struct Hit {
+struct Hit {
     widget: WidgetId,
-    pub panel: usize,
-    pub slot: usize,
+    panel: usize,
+    style: Settings,
+    width: f64,
+    x: f64,
+    count: usize,
+    live: Option<crate::telemetry::state::SampleTime>,
 }
 #[derive(Clone, Default)]
 pub(in crate::ui) struct LinkedCursor(Rc<Cell<Option<Hit>>>);
 
 impl LinkedCursor {
-    pub(super) fn hit(&self) -> Option<Hit> {
+    fn hit(&self) -> Option<Hit> {
         self.0
             .get()
             .filter(|hit| under_mouse_state_of(hit.widget) == UnderMouseState::FirstUnderMouse)
@@ -28,6 +32,11 @@ pub(super) struct Link {
 }
 
 impl TraceGraph {
+    fn cursor_clock(&self) -> Option<crate::telemetry::state::SampleTime> {
+        self.sampled_at
+            .filter(|t| !self.still && !self.style.compress && t.next.is_none())
+    }
+
     pub(in crate::ui) fn link_cursor(
         mut self,
         cursor: &LinkedCursor,
@@ -35,7 +44,16 @@ impl TraceGraph {
         format: Option<Box<dyn Fn(Reading<f32>) -> String>>,
         seek: Option<Box<dyn Fn(u64)>>,
     ) -> Self {
+        let live = self.cursor_clock();
         if let Some(probe) = &mut self.inspection {
+            // A newly sampled chart can replace the hovered widget before
+            // another mouse event. Preserve its coordinate and hit owner.
+            if let Some(mut hit) = cursor.0.get().filter(|hit| hit.panel == panel) {
+                hit.live = live;
+                hit.style = self.style;
+                hit.count = probe.ages.len();
+                cursor.0.set(Some(hit));
+            }
             probe.link = Some(Link {
                 cursor: cursor.clone(),
                 panel,
@@ -59,13 +77,17 @@ impl Link {
             if !(area.y..=area.y + area.height).contains(&pos.y) {
                 return None;
             }
-            column(graph.style, area.width, pos.x - area.x, ages.len()).map(|(i, _)| i)
+            column(graph.style, area.width, pos.x - area.x, ages.len(), 1.).map(|(i, _)| i)
         };
         match event {
-            Event::MouseMove { pos } => self.cursor.0.set(slot(*pos).map(|slot| Hit {
+            Event::MouseMove { pos } => self.cursor.0.set(area.contains(*pos).then_some(Hit {
                 widget: WidgetId::of(graph),
                 panel: self.panel,
-                slot,
+                style: graph.style,
+                width: area.width,
+                x: pos.x - area.x,
+                count: ages.len(),
+                live: graph.cursor_clock(),
             })),
             Event::MouseLeave
                 if self
@@ -96,7 +118,14 @@ impl Link {
 impl LinkedCursor {
     /// Index from the newest column, shared across differently sized charts.
     pub(in crate::ui) fn selection(&self) -> Option<(usize, usize)> {
-        self.hit().map(|hit| (hit.panel, hit.slot))
+        let hit = self.hit()?;
+        // Resolve the source coordinate on every frame, even while the
+        // pointer rests. Titles and plots can paint in either order.
+        let progress = hit.live.map_or(1., |at| {
+            Transition::history(hit.style.motion, at, hit.style.interval.duration())
+                .tick_for_widget(hit.style.motion)
+        });
+        column(hit.style, hit.width, hit.x, hit.count, progress).map(|(slot, _)| (hit.panel, slot))
     }
 }
 

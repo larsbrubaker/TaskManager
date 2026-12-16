@@ -50,9 +50,22 @@ impl TimeAxis {
         self.intervals * (1. - ((RATIO - 1.) * x / self.width).ln_1p() / RATIO.ln())
     }
 
-    pub(super) fn nearest(self, x: f64) -> usize {
-        let newer = self.age(x).floor().max(0.) as usize;
-        let mid = (self.x(newer as f64) + self.x((newer + 1) as f64)) * 0.5;
+    // The incoming endpoint stays on the right while its first
+    // interval grows. All older samples advance together.
+    pub(super) fn position(self, slot: usize, progress: f64) -> f64 {
+        if slot == 0 {
+            self.width
+        } else {
+            self.x((slot - 1) as f64 + progress)
+        }
+    }
+
+    pub(super) fn nearest(self, x: f64, progress: f64) -> usize {
+        if x == self.width {
+            return 0;
+        }
+        let newer = (self.age(x) + (1. - progress)).floor().max(0.) as usize;
+        let mid = (self.position(newer, progress) + self.position(newer + 1, progress)) * 0.5;
         newer + usize::from(x <= mid)
     }
 
@@ -104,9 +117,36 @@ mod tests {
                     let next = axis.x(i as f64 + 1.);
                     let mid = (x + next) * 0.5;
                     assert!(x > next);
-                    assert_eq!(axis.nearest(x), i);
-                    assert_eq!(axis.nearest(mid + 0.001), i);
-                    assert_eq!(axis.nearest(mid - 0.001), i + 1);
+                    assert_eq!(axis.nearest(x, 1.), i);
+                    assert_eq!(axis.nearest(mid + 0.001, 1.), i);
+                    assert_eq!(axis.nearest(mid - 0.001, 1.), i + 1);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn moving_column_selects_the_visible_reading_including_the_incoming_segment() {
+        for spacing in [Spacing::Fit, Spacing::Uniform, Spacing::Px8] {
+            let axis = TimeAxis::new(
+                Settings {
+                    spacing,
+                    ..Default::default()
+                },
+                590.,
+            );
+            for progress in [0.01, 0.25, 0.7, 1.] {
+                let x = |i: usize| {
+                    axis.x(if i == 0 {
+                        0.
+                    } else {
+                        (i - 1) as f64 + progress
+                    })
+                };
+                for i in 0..59 {
+                    let mid = (x(i) + x(i + 1)) * 0.5;
+                    assert_eq!(axis.nearest(mid + 0.001, progress), i);
+                    assert_eq!(axis.nearest(mid - 0.001, progress), i + 1);
                 }
             }
         }

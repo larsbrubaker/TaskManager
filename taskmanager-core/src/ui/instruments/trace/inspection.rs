@@ -168,13 +168,23 @@ pub(super) fn pointer(graph: &TraceGraph, ctx: &dyn DrawCtx) -> Option<Point> {
     Some(pos)
 }
 
-fn column(style: Settings, width: f64, x: f64, count: usize) -> Option<(usize, f64)> {
+fn column(
+    style: Settings,
+    width: f64,
+    x: f64,
+    count: usize,
+    progress: f64,
+) -> Option<(usize, f64)> {
     if !(0.0..=width).contains(&x) || width <= 0. {
         return None;
     }
     let axis = TimeAxis::new(style, width);
-    let slot = axis.nearest(x);
-    let at = axis.x(slot as f64);
+    let mut slot = axis.nearest(x, progress);
+    // The outgoing point is no longer available to the legend.
+    if count == style.columns() && style.spacing.pixels().is_none() {
+        slot = slot.min(count - 1);
+    }
+    let at = axis.position(slot, progress);
     (slot < count && at >= -1e-6).then_some((slot, at.max(0.)))
 }
 
@@ -286,9 +296,9 @@ pub(super) enum Target {
 impl Inspection {
     pub fn pointer(&self, graph: &TraceGraph, ctx: &dyn DrawCtx) -> Option<Target> {
         match &self.link {
-            Some(link) => link.cursor.hit().map(|hit| Target::Linked {
-                slot: hit.slot,
-                source: hit.panel == link.panel,
+            Some(link) => link.cursor.selection().map(|(panel, slot)| Target::Linked {
+                slot,
+                source: panel == link.panel,
             }),
             None => pointer(graph, ctx).map(Target::Local),
         }
@@ -319,7 +329,7 @@ impl Inspection {
         let Some(target) = pointer else { return };
         let (slot, x, source) = match target {
             Target::Linked { slot, source } => {
-                let x = TimeAxis::new(graph.style, w).x(slot as f64);
+                let x = TimeAxis::new(graph.style, w).position(slot, progress);
                 if slot >= self.ages.len() || x < -1e-6 || h < 22. {
                     return;
                 }
@@ -329,7 +339,8 @@ impl Inspection {
                 if !(0.0..=h).contains(&(pos.y - rect.y)) || w < 190. || h < 42. {
                     return;
                 }
-                let Some((slot, x)) = column(graph.style, w, pos.x - rect.x, self.ages.len())
+                let Some((slot, x)) =
+                    column(graph.style, w, pos.x - rect.x, self.ages.len(), progress)
                 else {
                     return;
                 };
@@ -349,13 +360,7 @@ impl Inspection {
             let caption = TraceGraph::age_label(&self.timeline, range, graph.style.language);
             lines.push((caption, v.text_color));
         }
-        // Follow the very same fractional age as the moving trace.
-        let x = 3.
-            + if slot == 0 || progress >= 1. {
-                x
-            } else {
-                TimeAxis::new(graph.style, w).x(slot as f64 - 1. + progress)
-            };
+        let x = 3. + x;
         ctx.begin_path();
         ctx.move_to(x, 3.);
         ctx.line_to(x, h + 3.);
@@ -540,6 +545,7 @@ mod tests {
 
     #[test]
     fn columns_match_the_chart_even_with_unused_space_or_clipped_history() {
+        let column = |s, w, x, n| column(s, w, x, n, 1.);
         let mut s = Settings::default();
         assert_eq!(column(s, 590., 590., 60), Some((0, 590.)));
         assert_eq!(column(s, 590., 0., 60), Some((59, 0.)));
