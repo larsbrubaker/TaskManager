@@ -58,8 +58,7 @@ try {
 
   // Compare only the solid key. Neither the changing rates nor the graph
   // itself should turn a missed resource switch into a passing check.
-  // Wait for the actual dark-panel palette color. A fixed delay can
-  // catch a partially faded frame on a busy software renderer.
+  // Wait for full color so a fading page title or legend cannot become the baseline.
   async function waitForKey(name, rgb, clip = { x: 378, y: 125, width: 13, height: 10 }) {
     const deadline = Date.now() + 3000;
     do {
@@ -91,13 +90,14 @@ try {
     await page.waitForTimeout(400);
     if (y === 65) {
       const heading = () => page.screenshot({clip: {x: 490, y: 75, width: 220, height: 42}});
-      const cpu = await heading();
+      await waitForKey("cpu-heading", [230, 230, 235], {x: 490, y: 75, width: 22, height: 42});
       // The first stat label stays fixed below the queue and load plots, and both CPU grids.
       const stat = () => page.screenshot({clip: {x: 498, y: 593, width: 92, height: 17}});
       await page.screenshot({path: `${output}/web-cpu-initial.png`});
       const baseline = await stat();
       const tabs = () => page.screenshot({clip: {x: 975, y: 156, width: 232, height: 30}});
       const logical = await tabs();
+      const cpu = await heading();
       const modes = new Set([logical.toString("base64")]);
       for (const [name, x] of [["classes", 1075], ["overall", 1003], ["logical", 1160]]) {
         await page.mouse.click(x, 170);
