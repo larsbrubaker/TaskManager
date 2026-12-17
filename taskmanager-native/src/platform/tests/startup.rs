@@ -66,7 +66,9 @@ fn live_startup_filters_match_host_definitions() {
             let task = report.startup.get(&row[3]);
             assert_eq!(task.is_some(), *source == StartupSource::LogonTask);
             if let Some(item) = task {
-                if report.startup_any_sign_in.contains(&i) {
+                if report.startup_any_sign_in.contains(&i)
+                    || report.startup_extra_programs.contains_key(&i)
+                {
                     assert!(!item.editable && item.revision == [0; 32]);
                 } else if let Some(count) = report.startup_triggers.get(&i) {
                     assert!(*count > 1 && !item.editable && item.revision == [0; 32]);

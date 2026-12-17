@@ -194,6 +194,10 @@ pub(super) fn name(report: &Report, i: usize) -> &str {
 pub(super) fn search(report: &Report, i: usize, language: Language, query: &str) -> bool {
     let matches = |label| language.text(label).to_lowercase().contains(query);
     matched_file(report, i).is_some_and(|path| path.to_lowercase().contains(query))
+        || scope::extra(report, i)
+            .iter()
+            .any(|p| p.to_lowercase().contains(query))
+        || (!scope::extra(report, i).is_empty() && matches("programs"))
         || matches(status(report, i))
         || restriction(report, i).is_some_and(|r| r.badge(language).to_lowercase().contains(query))
         || source(report, i).is_some_and(|s| matches(s.label()))
@@ -508,7 +512,10 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
             )
         };
         let bottom = row()
-            .add_flex(path(&r[2], "startup-program"), 1.)
+            .add_flex(
+                scope::programs(&d, i, f).unwrap_or_else(|| path(&r[2], "startup-program")),
+                1.,
+            )
             .add(Box::new(label(f, "·", 13.).with_color(caption)))
             .add_flex(path(&r[3], "startup-detail"), 1.);
         return card(body.add(fixed(33., Box::new(bar))).add(Box::new(bottom)));
@@ -627,7 +634,14 @@ pub(super) fn paint_file(
     ctx.set_font_size(13.);
     let width = cell.rect.width - 18.;
     let measure = |s: &str| ctx.measure_text(s).map_or(0., |m| m.width);
-    let shown = if resolved {
+    let extra = scope::extra(&d.report, i);
+    let shown = if cell.col == 3 && !extra.is_empty() {
+        format!(
+            "{} {}",
+            extra.len() + 1,
+            b.state.settings().language.text("programs")
+        )
+    } else if resolved {
         command::label(text, width, measure)
     } else if cell.col == 1 && source == Some(StartupSource::PackagedApp) {
         package_label(text, width, measure)

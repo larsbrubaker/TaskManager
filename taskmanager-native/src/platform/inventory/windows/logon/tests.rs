@@ -217,7 +217,7 @@ if (!$rejected -or $job.Enabled) {{throw 'Multi-trigger task changed'}}
         "$trigger.UserId='Other'",
         "$principal.RunLevel=1",
         "$definition.Settings.Hidden=$true",
-        "$definition.Actions=@($action,$action)",
+        "$definition.Actions=@($action,[pscustomobject]@{Type=5; Path='Other'})",
     ] {
         let fixture = fixture.replace("Read-Inventory", &format!("{invalid}\nRead-Inventory"));
         assert!(run_fixture(&fixture).unwrap().rows.is_empty(), "{invalid}");
@@ -305,7 +305,7 @@ $definition.Triggers=@($personal,$trigger)
         r"$principal.UserId='PC\Another'",
         "$principal.RunLevel=1",
         "$definition.Settings.Hidden=$true",
-        "$definition.Actions=@($action,$action)",
+        "$definition.Actions=@($action,[pscustomobject]@{Type=5; Path='Other'})",
     ] {
         let script = fixture.replace("Read-Inventory", &format!("{invalid}\nRead-Inventory"));
         assert!(run_fixture(&script).unwrap().rows.is_empty(), "{invalid}");
@@ -333,6 +333,67 @@ fn any_sign_in_preserves_indices_and_rejects_invalid_counts_and_readback() {
     let mut answers = [read(true), after].into_iter();
     assert_eq!(
         apply(change_request(), || Ok(answers.next().unwrap()), |_| Ok(()))
+            .err()
+            .as_deref(),
+        Some(UNCERTAIN)
+    );
+}
+
+#[test]
+fn multiple_programs_remain_one_read_only_task_without_arguments() {
+    let setup = include_str!("fixture.ps1")
+        .split_once("Read-Inventory")
+        .unwrap()
+        .0;
+    let fixture = format!(
+        r#"{setup}
+$other = [pscustomobject]@{{Type=0; Path='C:\Tools\Second.exe'; Arguments='private'}}
+$definition.Actions=@($action,$other)
+Assert-Excluded
+Read-Inventory
+"#
+    );
+    let Some(report) = run_fixture(&fixture) else {
+        return;
+    };
+    assert_eq!(report.rows.len(), 1);
+    let item = report.startup[PATH];
+    assert!(!item.editable && item.revision == [0; 32]);
+    assert_eq!(report.rows[0][2], r"C:\Program Files\Sync.exe");
+    assert_eq!(report.startup_extra_programs[&0], [r"C:\Tools\Second.exe"]);
+    assert!(!serde_json::to_string(&report).unwrap().contains("private"));
+}
+
+#[test]
+fn extra_programs_cannot_carry_an_edit_token_or_hide_a_missing_path() {
+    let decode = |tail: &str| {
+        merge(
+            Report::default(),
+            &format!("{PATH}\tPC\\Morgan\tC:\\Program Files\\Sync.exe\t0\t{tail}\nTM-END"),
+        )
+    };
+    for tail in [
+        "programs=2,triggers=1",
+        "programs=2,triggers=1\t ",
+        "programs=3,triggers=1\tSecond.exe",
+        "programs=2,triggers=0\tSecond.exe",
+        "triggers=2\tSecond.exe",
+        &format!("programs=2,{}\tSecond.exe", "a".repeat(64)),
+        &format!("{}\tSecond.exe", "a".repeat(64)),
+    ] {
+        assert!(decode(tail).is_err());
+    }
+    let report = decode("programs=3,any-sign-in=2\tSecond.exe\tThird.exe").unwrap();
+    assert!(report.startup_any_sign_in.contains(&0));
+    assert_eq!(report.startup_triggers[&0], 2);
+    assert_eq!(
+        report.startup_extra_programs[&0],
+        ["Second.exe", "Third.exe"]
+    );
+    assert!(!report.startup[PATH].editable);
+    let mut reads = [read(true), report].into_iter();
+    assert_eq!(
+        apply(change_request(), || Ok(reads.next().unwrap()), |_| Ok(()))
             .err()
             .as_deref(),
         Some(UNCERTAIN)

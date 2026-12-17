@@ -25,7 +25,7 @@ fn merge(mut report: Report, text: &str) -> Result<Report, String> {
         .collect::<std::collections::HashSet<_>>();
     for line in lines {
         let fields: Vec<_> = line.split('\t').collect();
-        let [path, account, command, state, token] = fields[..] else {
+        let [path, account, command, state, token, ref extra @ ..] = fields[..] else {
             return Err(UNAVAILABLE.into());
         };
         let name = path.rsplit('\\').next().ok_or(UNAVAILABLE)?;
@@ -40,12 +40,32 @@ fn merge(mut report: Report, text: &str) -> Result<Report, String> {
             return Err(UNAVAILABLE.into());
         }
         let mut revision = [0; 32];
+        let token = if let Some(programs) = token.strip_prefix("programs=") {
+            let (count, scope) = programs.split_once(',').ok_or(UNAVAILABLE)?;
+            if extra.is_empty()
+                || count.parse::<usize>().ok() != Some(extra.len() + 1)
+                || extra
+                    .iter()
+                    .any(|p| p.trim().is_empty() || p.chars().any(char::is_control))
+            {
+                return Err(UNAVAILABLE.into());
+            }
+            report.startup_extra_programs.insert(
+                report.rows.len(),
+                extra.iter().map(|p| (*p).to_owned()).collect(),
+            );
+            scope
+        } else if extra.is_empty() {
+            token
+        } else {
+            return Err(UNAVAILABLE.into());
+        };
         let any = token.strip_prefix("any-sign-in=");
         let editable = if let Some(count) = any.or_else(|| token.strip_prefix("triggers=")) {
             let count = count
                 .parse::<u32>()
                 .ok()
-                .filter(|&n| n > 1 || (n == 1 && any.is_some()))
+                .filter(|&n| n > 1 || (n == 1 && (any.is_some() || !extra.is_empty())))
                 .ok_or(UNAVAILABLE)?;
             if any.is_some() {
                 report.startup_any_sign_in.insert(report.rows.len());
@@ -55,7 +75,10 @@ fn merge(mut report: Report, text: &str) -> Result<Report, String> {
             }
             false
         } else {
-            if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+            if !extra.is_empty()
+                || token.len() != 64
+                || !token.bytes().all(|b| b.is_ascii_hexdigit())
+            {
                 return Err(UNAVAILABLE.into());
             }
             for (i, b) in revision.iter_mut().enumerate() {

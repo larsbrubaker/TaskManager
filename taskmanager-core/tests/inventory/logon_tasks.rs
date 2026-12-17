@@ -6,10 +6,10 @@ use taskmanager_core::{
 };
 
 fn listing(language: Language) -> Harness {
-    task_listing(language, false)
+    task_listing(language, false, false)
 }
 
-fn task_listing(language: Language, any: bool) -> Harness {
+fn task_listing(language: Language, any: bool, multiple: bool) -> Harness {
     let state = AppState::new();
     state.start_demo();
     state.edit_settings(|s| s.language = language);
@@ -57,8 +57,17 @@ fn task_listing(language: Language, any: bool) -> Harness {
     } else {
         report.startup_triggers.insert(1, 3);
     }
+    if multiple {
+        report
+            .startup_extra_programs
+            .insert(1, vec![r"C:\Tools\Backup.exe".into()]);
+    }
     let saved = serde_json::to_vec(&report).unwrap();
     let decoded: Report = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(
+        decoded.startup_extra_programs,
+        report.startup_extra_programs
+    );
     assert_eq!(decoded.startup_triggers, report.startup_triggers);
     assert_eq!(decoded.startup_any_sign_in, report.startup_any_sign_in);
     assert!(decoded
@@ -157,7 +166,7 @@ fn any_sign_in_preserves_the_running_account_and_scope_in_replay() {
         (Language::English, "Any sign-in", "Any user"),
         (Language::Spanish, "Cualquier inicio", "Cualquier usuario"),
     ] {
-        let mut h = task_listing(language, true);
+        let mut h = task_listing(language, true, false);
         for replay in [false, true] {
             if replay {
                 clock::advance(std::time::Duration::from_secs(1));
@@ -191,6 +200,54 @@ fn any_sign_in_preserves_the_running_account_and_scope_in_replay() {
                     .unwrap();
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn multiple_programs_are_searchable_and_browsable_in_one_read_only_row() {
+    use agg_gui::{Key, Modifiers};
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    for language in [Language::English, Language::Spanish] {
+        let mut h = task_listing(language, true, true);
+        for replay in [false, true] {
+            if replay {
+                clock::advance(std::time::Duration::from_secs(1));
+                h.state.tick_demo();
+                h.frame();
+                h.click("status-stop");
+                assert!(h.state.replaying());
+            }
+            h.click("inventory-search");
+            h.app.on_text_input("backup.exe");
+            h.frame();
+            assert!(h.label_text("inventory-count").starts_with("1 "));
+            service_click(&mut h, agg_gui::MouseButton::Left, 36.);
+            clock::advance(std::time::Duration::from_millis(300));
+            h.frame();
+            assert_eq!(h.property("startup-programs", "options"), "2");
+            assert_eq!(h.property("startup-programs", "selected"), "1");
+            assert_eq!(h.label_text("startup-detail"), r"\Studio\Sync");
+            assert!(h.label_text("startup-selection").contains(r"PC\Morgan"));
+            assert!(!h.visible("startup-toggle") && !h.visible("startup-apply"));
+            if !replay {
+                if let Some(prefix) = std::env::var_os("TASKMANAGER_PROGRAMS_PREVIEW") {
+                    let mut fb = agg_gui::Framebuffer::new(800, 600);
+                    h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+                    std::fs::write(
+                        format!("{}-{language:?}.png", prefix.to_string_lossy()),
+                        agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 800, 600)
+                            .unwrap(),
+                    )
+                    .unwrap();
+                }
+            }
+            h.click("startup-programs");
+            h.app.on_key_down(Key::ArrowUp, Modifiers::default());
+            h.app.on_key_down(Key::Enter, Modifiers::default());
+            h.frame();
+            assert_eq!(h.property("startup-programs", "selected"), "0");
         }
     }
 }

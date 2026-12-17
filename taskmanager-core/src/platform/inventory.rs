@@ -181,6 +181,10 @@ pub struct Report {
     /// triggers. Keys refer to the original report, before sort or filter.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub startup_triggers: std::collections::BTreeMap<usize, u32>,
+    /// Additional executable paths in task order, after the first in row[2].
+    /// A task with several program actions is always read-only.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub startup_extra_programs: std::collections::BTreeMap<usize, Vec<String>>,
     /// Original row indices of Windows tasks triggered by any account's sign-in.
     /// The account in the row still identifies who runs the task.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
@@ -354,6 +358,7 @@ pub(super) fn sample(request: Request) -> Report {
         startup_sources: None,
         startup_files: Default::default(),
         startup_triggers: Default::default(),
+        startup_extra_programs: Default::default(),
         startup_any_sign_in: Default::default(),
         incomplete_startup_sources: Vec::new(),
         scan: None,

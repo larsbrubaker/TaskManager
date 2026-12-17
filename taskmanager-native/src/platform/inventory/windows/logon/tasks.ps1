@@ -16,9 +16,12 @@ function Read-LogonTask($job, $who, [switch]$Inventory) {
         !$principal.UserId -or $principal.UserId -notin $owners) { return }
     $triggers = @($definition.Triggers)
     $actions = @($definition.Actions)
-    if ($actions.Count -ne 1 -or ($triggers.Count -ne 1 -and !$Inventory)) { return }
-    $action = $actions[0]
-    if (0 -ne $action.Type -or !$action.Path) { return }
+    if (!$Inventory -and ($actions.Count -ne 1 -or $triggers.Count -ne 1)) { return }
+    if (!$actions.Count) { return }
+    foreach ($action in $actions) {
+        if (0 -ne $action.Type -or [string]::IsNullOrWhiteSpace($action.Path) -or
+            $action.Path -match '[\x00-\x1f]') { return }
+    }
     $match = $false
     $anySignIn = $false
     foreach ($trigger in $triggers) {
@@ -35,15 +38,16 @@ function Read-LogonTask($job, $who, [switch]$Inventory) {
     if ($enabled -isnot [bool] -or !$xml) { return }
     # The fingerprint covers arguments, conditions and triggers. Only the
     # executable path leaves this process, never the XML or arguments.
-    $fields = @($path, $who.Name, $action.Path, [int]$enabled)
+    $fields = @($path, $who.Name, $actions[0].Path, [int]$enabled)
     if ($fields -match '[\x00-\x1f]') { return }
-    # Disabling a task affects every trigger. Give the inventory a count
-    # instead of a review token and keep these entries out of the writer.
-    if ($anySignIn) {
-        return [pscustomobject]@{Line=(($fields + @("any-sign-in=$($triggers.Count)")) -join [char]9)}
-    }
-    if ($triggers.Count -gt 1) {
-        return [pscustomobject]@{Line=(($fields + @("triggers=$($triggers.Count)")) -join [char]9)}
+    # Shared triggers and multi-program tasks never receive a revision.
+    if ($anySignIn -or $triggers.Count -gt 1 -or $actions.Count -gt 1) {
+        $scope = if ($anySignIn) { 'any-sign-in' } else { 'triggers' }
+        $token = "$scope=$($triggers.Count)"
+        if ($actions.Count -gt 1) { $token = "programs=$($actions.Count),$token" }
+        $fields += @($token)
+        for ($i = 1; $i -lt $actions.Count; $i++) { $fields += @($actions[$i].Path) }
+        return [pscustomobject]@{Line=($fields -join [char]9)}
     }
     $inputText = ($fields + @($who.User.Value, $xml)) -join [char]0
     $hash = [Security.Cryptography.SHA256]::Create()

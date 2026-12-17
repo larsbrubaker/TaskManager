@@ -7,6 +7,8 @@ pub(super) fn spanish(original: &str) -> &str {
         "Source / state" => "Origen / estado",
         "Any sign-in" => "Cualquier inicio de sesión",
         "Any user signing in can trigger this task. Review it in Task Scheduler." => "Cualquier usuario puede activarla al entrar. Revisa el Programador de tareas.",
+        "programs" => "programas",
+        "This task starts several programs. Review it in Task Scheduler." => "Inicia varios programas. Revisa el Programador de tareas.",
         "triggers" => "desencadenadores",
         "Other triggers also use this task. Review it in Task Scheduler." => "Hay más desencadenadores. Revisa la tarea en el Programador de tareas.",
         "Tasks" => "Tareas",
