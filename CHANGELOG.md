@@ -2,6 +2,13 @@
 
 All notable changes to TaskManager are documented here.
 
+## 0.2.6
+
+- Live readings appear on the first frame that lays out a new sample. This reduces extra redraws when animation is off.
+- Performance → NPU gives the core grid more room in larger windows. When power readings are available, the chart shares that space.
+- Task Manager reuses the same process table storage for CPU and disk rate calculations. Missing readings still leave gaps in each counter independently.
+- On Apple silicon, temperature monitoring reuses discovered sensors between scans and checks again when a scan returns no sensors.
+
 ## 0.2.5
 
 - Performance → Memory shows RAM pressure history on macOS. Settings → Graphs → Memory now previews system pressure, including CPU and I/O wait where available.
