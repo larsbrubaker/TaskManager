@@ -258,3 +258,46 @@ fn compact_graphs_show_the_preview_and_every_control_together() {
         assert_eq!(h.property("pref-interval", "selected"), "2");
     }
 }
+
+#[test]
+fn resize_during_return_to_appearance_keeps_visible_rows_in_place() {
+    use taskmanager_core::settings::Motion;
+    let _clock = clock::scoped_virtual(None);
+    for (start, end, elapsed) in [(710., 790., 36), (710., 790., 85), (790., 710., 85)] {
+        ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+        let state = AppState::new();
+        state.enable_desktop(None);
+        state.enable_updates(|| Err("Offline".into()), |_| Ok(()));
+        state.start_demo();
+        state.set_page(Page::Settings);
+        let mut h = Harness::with_state(state);
+        h.state.edit_settings(|p| p.motion = Motion::Off);
+        let row = |h: &Harness| h.rect("pref-hide").y - h.rect("jump-about").y;
+        h.size.height = end;
+        h.frame();
+        h.click("jump-about");
+        // Measure the bottom scroll limit at the destination size before the jump.
+        let bottom = row(&h);
+        h.size.height = start;
+        h.state.edit_settings(|p| p.motion = Motion::Fps60);
+        h.frame();
+        h.click("jump-appearance");
+        clock::advance(Duration::from_millis(elapsed));
+        h.frame();
+        let before = row(&h);
+        assert!(before < -40. && before > -500., "{before}");
+        h.size.height = end;
+        h.frame();
+        assert!(
+            (row(&h) - before.min(bottom)).abs() <= 1.,
+            "{start} to {end} at {elapsed}, limit {bottom}: {before} -> {}",
+            row(&h)
+        );
+        clock::advance(Duration::from_millis(40));
+        h.frame();
+        assert!(row(&h) < before.min(bottom));
+        clock::advance(Duration::from_millis(500));
+        h.frame();
+        assert!(h.rect("pref-theme").y > end - 220.);
+    }
+}

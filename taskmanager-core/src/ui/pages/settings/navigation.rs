@@ -387,12 +387,11 @@ impl Panel {
         for stop in &mut self.stops[index + 1..] {
             stop.top += delta;
         }
-        // Anchor the controls below the preview as their origin moves.
-        // Resume the remaining ease from the same painted row.
+        // Keep the rows below the preview anchored on the way back too,
+        // until the top of the viewport reaches the preview itself.
         let current = p.offset.get();
-        if (p.pinned && p.slide.is_some() && p.active > index)
-            || (!p.pinned && current >= self.stops[index].top + PREVIEW + p.extra)
-        {
+        let below = current >= self.stops[index].top + PREVIEW + p.extra;
+        if (p.pinned && p.slide.is_some() && (p.active > index || below)) || (!p.pinned && below) {
             let offset = (current + delta).max(0.);
             p.offset.set(offset);
             p.expected += offset - current;
