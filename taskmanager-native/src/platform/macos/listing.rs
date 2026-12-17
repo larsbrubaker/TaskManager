@@ -74,47 +74,44 @@ const PID: usize = 40;
 const COMMAND: usize = 243;
 const PARENT: usize = 560;
 
-fn records() -> Option<Vec<u8>> {
+/// Reuse the allocation between samples. Only the returned prefix belongs to
+/// this tick. A process burst can exhaust the spare room, so retry once with
+/// a fresh size query before falling back to sysinfo.
+fn records(space: &mut Vec<u8>) -> Option<&[u8]> {
     let mut mib = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_ALL, 0];
-    let mut len = 0;
-    // SAFETY: four initialized query elements. A null output requests
-    // the required byte count. Neither call supplies a replacement value.
-    if unsafe {
-        libc::sysctl(
-            mib.as_mut_ptr(),
-            4,
-            std::ptr::null_mut(),
-            &mut len,
-            std::ptr::null_mut(),
-            0,
-        )
-    } != 0
-    {
-        return None;
-    }
-    // Leave room for processes created between the size query and read.
-    // An overrun, incomplete list or unknown ABI uses the generic provider.
-    let mut bytes = Vec::new();
-    len = len.checked_add(32 * KINFO_PROC_SIZE)?;
-    bytes.try_reserve_exact(len).ok()?;
-    bytes.resize(len, 0u8);
-    // SAFETY: the byte buffer has len writable bytes. Decode fields as
-    // bytes so we never assume alignment or dereference kernel pointers.
-    let result = unsafe {
-        libc::sysctl(
-            mib.as_mut_ptr(),
-            4,
-            bytes.as_mut_ptr().cast(),
-            &mut len,
-            std::ptr::null_mut(),
-            0,
-        )
+    let mut query = |buffer: &mut [u8]| {
+        let mut len = buffer.len();
+        let out = if buffer.is_empty() {
+            std::ptr::null_mut()
+        } else {
+            buffer.as_mut_ptr().cast()
+        };
+        // SAFETY: the name has four elements. A null output queries size,
+        // otherwise the slice provides len writable bytes. No new value.
+        let rc =
+            unsafe { libc::sysctl(mib.as_mut_ptr(), 4, out, &mut len, std::ptr::null_mut(), 0) };
+        if rc == 0 {
+            Ok(len)
+        } else {
+            Err(unix::errno())
+        }
     };
-    if result != 0 || len > bytes.len() || !len.is_multiple_of(KINFO_PROC_SIZE) {
+    let len = match (!space.is_empty()).then(|| query(space)) {
+        Some(Ok(len)) => len,
+        None | Some(Err(libc::ENOMEM)) => {
+            let required = query(&mut []).ok()?.checked_add(32 * KINFO_PROC_SIZE)?;
+            space
+                .try_reserve_exact(required.saturating_sub(space.len()))
+                .ok()?;
+            space.resize(required, 0);
+            query(space).ok()?
+        }
+        Some(Err(_)) => return None,
+    };
+    if !len.is_multiple_of(KINFO_PROC_SIZE) {
         return None;
     }
-    bytes.truncate(len);
-    Some(bytes)
+    space.get(..len)
 }
 
 pub(crate) fn executable(pid: u32, buf: &mut [u8]) -> Option<&std::path::Path> {
@@ -130,8 +127,11 @@ pub(crate) fn executable(pid: u32, buf: &mut [u8]) -> Option<&std::path::Path> {
 
 /// Report only complete snapshots whose own process matches the independent
 /// libproc identity. Failure leaves the caller free to use sysinfo this tick.
-pub(crate) fn rows(mut owner: impl FnMut(u32) -> Reading<String>) -> Option<Vec<ProcessRow>> {
-    let bytes = records()?;
+pub(crate) fn rows(
+    space: &mut Vec<u8>,
+    mut owner: impl FnMut(u32) -> Reading<String>,
+) -> Option<Vec<ProcessRow>> {
+    let bytes = records(space)?;
     let mut rows = Vec::with_capacity(bytes.len() / KINFO_PROC_SIZE);
     let mut buf = [0; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
     let now = std::time::SystemTime::now()
@@ -194,6 +194,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn repeated_table_reads() {
+        let measure = std::env::var_os("TASKMANAGER_STATS").is_some();
+        let ticks = if measure { 150 } else { 2 };
+        let mut space = vec![0; KINFO_PROC_SIZE];
+        for run in 0..if measure { 8 } else { 1 } {
+            let reuse = run % 4 == 0 || run % 4 == 3;
+            let start = super::super::process_cpu_time().unwrap();
+            for _ in 0..ticks {
+                if !reuse {
+                    space = Vec::new();
+                }
+                let bytes = records(&mut space).unwrap();
+                assert!(!bytes.is_empty());
+                assert!(bytes.len().is_multiple_of(KINFO_PROC_SIZE));
+                std::hint::black_box(bytes);
+            }
+            if measure {
+                let elapsed = super::super::process_cpu_time().unwrap() - start;
+                eprintln!(
+                    "process table reuse {reuse} CPU per tick {:?}",
+                    elapsed / ticks
+                );
+            }
+        }
+    }
+
+    #[test]
     fn listing_agrees_with_independent_child_and_launchd_identities() {
         let mut child = std::process::Command::new("/bin/sleep")
             .arg("1")
@@ -201,8 +228,13 @@ mod tests {
             .unwrap();
         let pid = child.id();
         let identity = super::super::read_identity(pid).unwrap();
-        let table = rows(|uid| Reading::Value(uid.to_string())).unwrap();
+        let mut space = vec![0; KINFO_PROC_SIZE];
+        let table = rows(&mut space, |uid| Reading::Value(uid.to_string())).unwrap();
         child.wait().unwrap();
+        let next = rows(&mut space, |_| Reading::Unavailable).unwrap();
+        assert!(!next
+            .iter()
+            .any(|row| row.key == ProcessKey::new(pid, identity.stamp)));
         let entry = |id| table.iter().find(|r| r.key.pid.0 == id).unwrap();
         let row = entry(pid);
         assert_eq!(row.key.start_time, identity.stamp);
@@ -228,7 +260,7 @@ mod tests {
         let path = dir.path().join("sleep-link");
         std::os::unix::fs::symlink("/bin/sleep", &path).unwrap();
         let mut child = std::process::Command::new(&path).arg("1").spawn().unwrap();
-        let table = rows(|_| Reading::Unavailable).unwrap();
+        let table = rows(&mut Vec::new(), |_| Reading::Unavailable).unwrap();
         let row = table.iter().find(|r| r.key.pid.0 == child.id()).unwrap();
         let check = crate::platform::verified_executable(row.key, row.exe.as_deref().unwrap());
         child.wait().unwrap();

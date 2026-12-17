@@ -155,6 +155,8 @@ struct Totals {
 }
 
 pub struct ProcessSampler {
+    #[cfg(target_os = "macos")]
+    listing_space: Vec<u8>,
     identities: IdentityCache,
     names: NameLookup<Uid>,
     totals: CounterTracker<ProcessKey, Totals>,
@@ -164,6 +166,8 @@ pub struct ProcessSampler {
 impl ProcessSampler {
     pub fn new() -> Self {
         Self {
+            #[cfg(target_os = "macos")]
+            listing_space: Vec::new(),
             identities: IdentityCache::new(os::CACHE_IDENTITY),
             names: NameLookup::default(),
             totals: CounterTracker::default(),
@@ -189,7 +193,7 @@ impl ProcessSampler {
         self.totals.begin_tick();
         self.names.begin_tick();
         #[cfg(target_os = "macos")]
-        if let Some(rows) = os::listing::rows(|uid| {
+        if let Some(rows) = os::listing::rows(&mut self.listing_space, |uid| {
             os::sysinfo_uid(uid).map_or(Reading::Unavailable, |uid| {
                 resolve_name(uid, users, &mut self.names)
             })
