@@ -2,6 +2,13 @@
 
 All notable changes to TaskManager are documented here.
 
+## 0.2.5
+
+- Performance → Memory shows RAM pressure history on macOS. Settings → Graphs → Memory now previews system pressure, including CPU and I/O wait where available.
+- Graph readouts stay beside the pointer while the marker follows the closest sample.
+- The Settings preview grows in taller windows. Resizing keeps the selected section in view.
+- macOS collects the process list in one snapshot and checks process start times before applying task counters.
+
 ## 0.2.4
 
 - macOS collects live network counters without reloading interface details every second.
