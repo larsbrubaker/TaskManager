@@ -247,6 +247,10 @@ fn panel(
             .find(|kind| mix.shown == Plot::Memory && mix.shown_id.as_deref() == Some(kind.key()))
     };
 
+    let pressure = {
+        let mix = preview.0.borrow();
+        mix.shown == Plot::Memory && mix.shown_id.as_deref() == Some(pressure::KEY)
+    };
     let activity = {
         let mix = preview.0.borrow();
         (mix.shown == Plot::Memory)
@@ -258,6 +262,7 @@ fn panel(
             .flatten()
     };
     let separate = if detail
+        || pressure
         || matches!(
             comparison,
             Some(Comparison::Commit | Comparison::Composition)
@@ -525,7 +530,9 @@ fn panel(
         let Some(plot) = kind.plot(data, f, prefs) else {
             return Box::new(label(f, f.tr("Waiting for data…"), 14.));
         };
-        third = plot.third;
+        third = plot
+            .third
+            .map(|extra| (extra.value, format!("settings-{}", extra.id)));
         let series = plot
             .values
             .into_iter()
@@ -545,6 +552,17 @@ fn panel(
             .map(|((channel, name, value), id)| (channel, name, id, value))
             .collect();
         (Channel::Memory, plot.graph.on_dark_panel(), series)
+    } else if pressure {
+        let Some(mut plot) = pressure::plot(data, f, prefs) else {
+            return Box::new(label(f, f.tr("Waiting for data…"), 14.));
+        };
+        if plot.values.len() == 3 {
+            third = plot
+                .values
+                .pop()
+                .map(|(channel, name, id, value)| ((channel, name, value), id.to_owned()));
+        }
+        (plot.values[0].0, plot.graph.on_dark_panel(), plot.values)
     } else if preview.0.borrow().shown == Plot::Memory {
         let Some(s) = data.latest() else {
             return Box::new(label(f, f.tr("Waiting for data…"), 14.));
@@ -707,8 +725,7 @@ fn panel(
         Box::new(graph.with_name("settings-preview-graph"))
     };
     let content = Box::new(if separate {
-        let footer = if let Some(extra) = third {
-            let (channel, name, value) = extra.value;
+        let footer = if let Some(((channel, name, value), id)) = third {
             let text = format!("{}  {}", f.tr(name), f.tr(&value));
             let ink = color(channel);
             Box::new(
@@ -719,7 +736,7 @@ fn panel(
                         readout(f, prefs, &text, 13.)
                             .with_color(ink)
                             .with_tooltip(text)
-                            .with_name(format!("settings-{}", extra.id)),
+                            .with_name(id),
                     ))
                     .add_flex(history(), 1.),
             ) as View

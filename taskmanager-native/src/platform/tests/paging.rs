@@ -50,9 +50,17 @@ fn mac_page_counts_reach_memory_charts() {
         if i == 0 {
             assert_eq!([total, cow], [Reading::Unavailable; 2]);
         }
+        let pressure = snapshot.memory.pressure_pct;
         state.ingest(snapshot);
         app.layout(Size::new(1100., 700.));
         app.paint(&mut GfxCtx::new(&mut fb));
+        if let Reading::Value(pct) = pressure {
+            assert_eq!(
+                ui::text(&app, "stat-RAM pressure"),
+                format!("RAM pressure  {pct:.1}%")
+            );
+            assert!(find_widget_by_id(app.root(), "pressure-plot").is_some());
+        }
         for (id, label, bytes) in [
             ("pages-free", "Free", parts[0]),
             ("pages-speculative", "Speculative", parts[1]),
@@ -104,6 +112,60 @@ fn mac_page_counts_reach_memory_charts() {
         )
         .unwrap();
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_ram_pressure_matches_sysctl_in_performance_and_settings() {
+    use taskmanager_core::{
+        build_app, install_theme_and_fonts, settings::Motion, AppState, SeriesId,
+    };
+    if std::env::var_os("TASKMANAGER_CHECK_RAM_PRESSURE").is_none() {
+        return;
+    }
+    let reference = || {
+        let result = Command::new("/usr/sbin/sysctl")
+            .args(["-n", "kern.memorystatus_level"])
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        let free = std::str::from_utf8(&result.stdout)
+            .unwrap()
+            .trim()
+            .parse::<u32>()
+            .unwrap();
+        100u32.checked_sub(free).unwrap()
+    };
+    let (mut provider, _) = native_platform();
+    let state = AppState::new();
+    state.start_native(Default::default());
+    state.edit_settings(|s| s.motion = Motion::Off);
+    let mut matched = None;
+    for generation in 1..=8 {
+        let before = reference();
+        let mut snapshot = Snapshot::new(Instant::now());
+        snapshot.generation = generation;
+        snapshot.memory = provider.sample_memory(&mut Vec::new());
+        let after = reference();
+        let measured = snapshot.memory.pressure_pct;
+        state.ingest(snapshot.into());
+        if before == after {
+            assert_eq!(measured, Reading::Value(after as f32));
+            matched = Some(format!("RAM pressure  {after}.0%"));
+            break;
+        }
+        sleep(GAP);
+    }
+    let expected = matched.expect("no stable pressure reading");
+    agg_gui::ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    state.show_performance(SeriesId::MemoryUsed);
+    let mut app = build_app(&state, &install_theme_and_fonts(1.).unwrap());
+    let mut fb = agg_gui::Framebuffer::new(1100, 700);
+    ui::frame(&mut app, &mut fb);
+    assert_eq!(ui::text(&app, "stat-RAM pressure"), expected);
+    preview_memory(&state, &mut app, &mut fb, "settings-pressure-ram");
+    assert_eq!(ui::text(&app, "settings-pressure-ram"), expected);
+    eprintln!("Matched sysctl in both views: {expected}");
 }
 
 #[cfg(windows)]

@@ -506,6 +506,7 @@ try {
     ["page-io", [60, 207, 174]],
     ["faults", [90, 220, 100]],
     ["reuse", [76, 188, 240]],
+    ["creation", [224, 106, 242]],
   ]) {
     await page.mouse.click(620, 343);
     await page.keyboard.press("ArrowDown");
@@ -514,6 +515,13 @@ try {
     await waitForKey(name, color);
     await page.screenshot({ path: `${output}/web-preview-${name}.png` });
   }
+  await page.mouse.click(620, 343);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await page.mouse.move(860, 180);
+  await waitForKey("pressure-cpu", [90, 220, 100], { x: 378, y: 118, width: 13, height: 10 });
+  await waitForKey("pressure-io", [60, 207, 174], { x: 378, y: 294, width: 13, height: 10 });
+  await page.screenshot({ path: `${output}/web-preview-pressure.png` });
   await page.mouse.click(903, 343); // Disk
   await waitForKey("disk", [60, 207, 174]);
   // The timing view splits the preview into three equal plots. Check

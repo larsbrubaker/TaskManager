@@ -111,3 +111,112 @@ fn demo_pressure_replays_and_fits_the_compact_dashboard() {
     assert_eq!(h.label_text("summary-demand"), queued);
     assert_eq!(labels.map(|id| h.label_text(id)), expected);
 }
+
+#[test]
+fn memory_pressure_without_cpu_or_io_stalls_has_its_own_history_and_preview() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _time = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_native(Default::default());
+    state.edit_settings(|p| p.motion = taskmanager_core::settings::Motion::Off);
+    state.show_performance(SeriesId::MemoryUsed);
+    let mut h = Harness::with_state(state.clone());
+    h.size = Size::new(1100., 700.);
+    let push = |generation, pct| {
+        let mut sample = Snapshot::new(clock::now());
+        sample.generation = generation;
+        sample.memory.used = Value(8 << 30);
+        sample.memory.total = Value(16 << 30);
+        sample.memory.pressure_pct = pct;
+        state.ingest(sample.into());
+    };
+    push(1, taskmanager_core::Reading::Unsupported);
+    h.frame();
+    assert!(!h.visible("pressure-plot"));
+    push(2, Value(31.));
+    h.frame();
+    assert!(h.visible("pressure-plot"));
+    assert_eq!(h.label_text("stat-RAM pressure"), "RAM pressure  31.0%");
+    assert!(!h.visible("stat-CPU wait"));
+    assert!(!h.visible("stat-I/O wait"));
+    state.set_page(Page::Settings);
+    h.frame();
+    h.click("jump-graphs");
+    h.click("preview-memory");
+    h.click("preview-device");
+    h.app
+        .on_key_down(agg_gui::Key::ArrowDown, Default::default());
+    h.app.on_key_down(agg_gui::Key::Enter, Default::default());
+    h.frame();
+    assert_eq!(h.label_text("settings-pressure-ram"), "RAM pressure  31.0%");
+    push(3, taskmanager_core::Reading::Unavailable);
+    h.frame();
+    assert_eq!(
+        h.label_text("settings-pressure-ram"),
+        "RAM pressure  Unavailable"
+    );
+    push(4, Value(0.));
+    h.frame();
+    assert_eq!(h.label_text("settings-pressure-ram"), "RAM pressure  0.0%");
+}
+
+#[test]
+fn compact_pressure_preview_keeps_all_three_traces_and_the_history_range() {
+    use agg_gui::Key;
+    use taskmanager_core::{language::Language, settings::Motion};
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _time = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_interactive_demo();
+    state.set_page(Page::Settings);
+    state.edit_settings(|p| {
+        p.motion = Motion::Off;
+        p.language = Language::Spanish;
+        p.compress = true;
+    });
+    let mut h = Harness::with_state(state.clone());
+    h.size = Size::new(800., 600.);
+    h.frame();
+    h.click("jump-graphs");
+    h.click("preview-memory");
+    h.click("preview-device");
+    let count: usize = h.property("preview-device", "options").parse().unwrap();
+    for _ in 1..count {
+        h.app.on_key_down(Key::ArrowDown, Default::default());
+    }
+    h.app.on_key_down(Key::Enter, Default::default());
+    h.frame();
+    let plot = h.rect("settings-preview-graph");
+    let range = h.rect("settings-preview-range");
+    for (id, name) in [
+        ("cpu", "Espera de CPU"),
+        ("ram", "Presión de RAM"),
+        ("io", "Espera de E/S"),
+    ] {
+        let key = format!("settings-pressure-{id}");
+        let label = h.label_text(&key);
+        assert!(label.starts_with(name) && label.ends_with('%'), "{label}");
+        let r = h.rect(&key);
+        assert!(r.x >= plot.x && r.x + r.width <= plot.x + plot.width);
+        if id == "io" {
+            assert!(r.y + r.height <= plot.y && r.x + r.width <= range.x);
+        } else {
+            assert!(r.y >= plot.y + plot.height);
+        }
+    }
+    if let Some(path) = std::env::var_os("TASKMANAGER_PRESSURE_SETTINGS") {
+        let mut fb = agg_gui::Framebuffer::new(800, 600);
+        h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+        std::fs::write(
+            path,
+            agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 800, 600).unwrap(),
+        )
+        .unwrap();
+    }
+    state.set_page(Page::Summary);
+    h.frame();
+    state.set_page(Page::Settings);
+    h.frame();
+    assert!(h.visible("settings-pressure-ram"));
+    assert_eq!(h.rect("settings-preview-graph"), plot);
+}

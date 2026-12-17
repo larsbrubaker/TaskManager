@@ -1,5 +1,5 @@
-//! Summary and Performance use measured waiting time, distinct from device
-//! activity. A full stall can raise the severity independently of the bar.
+//! Pressure histories shared by Performance and the Settings preview.
+//! RAM pressure can be reported independently of CPU and I/O stalls.
 use super::*;
 use crate::ui::instruments::{Display, LinkedCursor, TraceGraph};
 use crate::{telemetry::PressureLevel, Snapshot, TelemetryState};
@@ -124,45 +124,75 @@ pub(super) fn tile(
     ))
 }
 
+pub(super) const KEY: &str = "system-pressure";
+
+fn measured(
+    data: &TelemetryState,
+) -> impl Iterator<Item = (Channel, &'static str, &'static str, &crate::History)> {
+    RESOURCES
+        .into_iter()
+        .zip([
+            "settings-pressure-cpu",
+            "settings-pressure-ram",
+            "settings-pressure-io",
+        ])
+        .filter_map(|((id, _, name, channel), key)| {
+            let history = data.history().get(&id)?;
+            history.values().next_back()?;
+            Some((channel, name, key, history))
+        })
+}
+
+pub(super) fn available(data: &TelemetryState) -> bool {
+    measured(data).next().is_some()
+}
+
+pub(super) struct Plot {
+    pub graph: TraceGraph,
+    pub values: Vec<(Channel, &'static str, &'static str, String)>,
+}
+
+pub(super) fn plot(
+    data: &TelemetryState,
+    f: &Fonts,
+    style: crate::settings::Settings,
+) -> Option<Plot> {
+    let mut traces = measured(data).peekable();
+    let &(channel, _, _, reference) = traces.peek()?;
+    let mut graph = TraceGraph::new(channel)
+        .styled(style)
+        .sampled(data.sampled_at)
+        .percent_axes(f, false);
+    let mut values = Vec::new();
+    for (ch, name, key, history) in traces {
+        graph = graph.with_trace(ch, Some(history), 100.);
+        values.push((ch, name, key, percent(history.latest().unwrap_or_default())));
+    }
+    let graph = graph
+        .inspect(f, &data.timeline, Some(reference))
+        .percent_labels(values.iter().map(|v| v.1).collect());
+    Some(Plot { graph, values })
+}
+
 pub(super) fn chart(
     data: &TelemetryState,
     f: &Fonts,
     style: crate::settings::Settings,
     cursor: &LinkedCursor,
 ) -> Option<View> {
-    let h = data.history();
-    let reference = h
-        .get(&SeriesId::CpuStall)
-        .or_else(|| h.get(&SeriesId::IoStall))?;
-    let mut graph = TraceGraph::new(Channel::Cpu)
-        .styled(style)
-        .sampled(data.sampled_at)
-        .percent_axes(f, false);
-    let mut names = Vec::new();
+    let plot = plot(data, f, style)?;
     let mut legend = agg_gui::widgets::WeightedWrapRow::new(172., 18., 5.);
-    for (id, _, name, ch) in RESOURCES {
-        let Some(history) = h.get(&id) else { continue };
-        if !history.iter().any(|v| v.is_value()) {
-            continue;
-        }
+    for (i, (ch, name, _, value)) in plot.values.into_iter().enumerate() {
         let color = if style.colored {
             ink(ch)
         } else {
             current_visuals().text_color
         };
-        let value = percent(history.latest().unwrap_or_default());
         let caption = format!("{}  {}", f.tr(name), f.tr(&value));
         let item = row()
             .with_gap(5.)
             .with_v_anchor(VAnchor::STRETCH)
-            .add(trace_key(
-                color,
-                if style.dashed_overlay() {
-                    names.len()
-                } else {
-                    0
-                },
-            ))
+            .add(trace_key(color, if style.dashed_overlay() { i } else { 0 }))
             .add_flex(
                 Box::new(
                     readout(f, style, &caption, 12.)
@@ -175,12 +205,9 @@ pub(super) fn chart(
                 1.,
             );
         legend.push(Box::new(item), 1.);
-        graph = graph.with_trace(ch, Some(history), 100.);
-        names.push(name);
     }
-    let graph = graph
-        .inspect(f, &data.timeline, Some(reference))
-        .percent_labels(names)
+    let graph = plot
+        .graph
         .link_cursor(cursor, super::performance::paging::COUNT + 1, None, None)
         .with_name("pressure-plot");
     Some(Box::new(

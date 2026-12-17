@@ -96,8 +96,11 @@ All 14 sidebar pages have working views. Coverage varies with the OS and the cou
   waited for CPU, RAM or I/O over the last ten seconds (PSI). Summary shows
   the highest severity. A resource becomes elevated at 10% and critical at
   40% or when all active tasks stall for 10%. Click the tile and scroll
-  down in Memory to inspect pressure alongside page activity. Systems without
-  CPU and I/O readings retain the RAM tile. At narrow widths Summary stacks
+  down in Memory to inspect pressure alongside page activity. macOS shows RAM
+  pressure on its own, using the percentage of memory the kernel does not
+  consider free. The severity comes from the operating system. Open Settings →
+  Graphs → Memory → System pressure to preview the available histories.
+  At narrow widths Summary stacks
   transfer rates and moves process IDs and memory below process names.
 - **CPU demand** appears on the Summary CPU card and beneath overall utilization
   in Performance. Windows reads Processor Queue Length, the number of threads

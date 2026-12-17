@@ -12,6 +12,7 @@ pub(super) struct Inventory {
     memory: Entries,
     comparisons: [bool; Comparison::ALL.len()],
     activity: [bool; paging::COUNT],
+    pressure: bool,
     npus: Entries,
     gpus: gpu::Sources,
     disks: disk::Sources,
@@ -78,7 +79,10 @@ impl Inventory {
         let comparisons = Comparison::ALL.map(|kind| kind.available(data));
         let activities = paging::activities(data);
         let activity = activities.each_ref().map(|kind| kind.available(data));
-        let memory_changed = self.comparisons != comparisons || self.activity != activity;
+        let pressure = pressure::available(data);
+        let memory_changed = self.comparisons != comparisons
+            || self.activity != activity
+            || self.pressure != pressure;
         let neural = m
             .npus
             .iter()
@@ -149,8 +153,9 @@ impl Inventory {
         if memory_changed {
             self.comparisons = comparisons;
             self.activity = activity;
+            self.pressure = pressure;
             self.memory.clear();
-            if comparisons.contains(&true) || activity.contains(&true) {
+            if pressure || comparisons.contains(&true) || activity.contains(&true) {
                 self.memory.push(("usage".into(), "In use".into()));
                 for (kind, available) in Comparison::ALL.into_iter().zip(comparisons) {
                     if available {
@@ -161,6 +166,10 @@ impl Inventory {
                     if available {
                         self.memory.push((kind.key.into(), kind.title.into()));
                     }
+                }
+                if pressure {
+                    self.memory
+                        .push((pressure::KEY.into(), "System pressure".into()));
                 }
             }
         }
