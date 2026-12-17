@@ -430,6 +430,35 @@ mod tests {
     use crate::{telemetry::CoreSample, Reading, SeriesId};
 
     #[test]
+    fn demo_history_matches_live_charts_without_preroll_in_a_new_recording() {
+        let _clock = clock::scoped_virtual(None);
+        let state = AppState::new();
+        state.start_interactive_demo();
+        let cpu = state
+            .telemetry()
+            .unwrap()
+            .history()
+            .get(&SeriesId::CpuTotal)
+            .unwrap()
+            .iter()
+            .collect::<Vec<_>>();
+        assert_eq!(cpu.len(), 61);
+        {
+            let d = state.diagnostics();
+            assert_eq!(d.live_count, 61);
+            assert_eq!(d.live.iter().map(|frame| frame[0]).collect::<Vec<_>>(), cpu);
+            assert!(d.tape.is_empty());
+        }
+        state.toggle_recording();
+        assert_eq!(state.diagnostics().tape.len(), 1);
+        clock::advance(Duration::from_secs(1));
+        state.tick_demo();
+        let d = state.diagnostics();
+        assert_eq!(d.live_count, 62);
+        assert_eq!(d.tape.len(), 2);
+    }
+
+    #[test]
     fn irregular_intervals_preserve_phase_across_speed_changes_and_late_ticks() {
         let _clock = clock::scoped_virtual(None);
         let state = AppState::new();

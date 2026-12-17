@@ -781,7 +781,7 @@ commit.
 
 ### Browser delivery
 
-The interactive demo starts with 61 samples from the seeded machine. The first
+The interactive demo starts with 61 samples from the seeded machine at the default interval, including Flight Recorder charts and sensor ranges. The first
 establishes rate baselines. Only simulation time advances during startup, so
 animation and input still use the frame clock. Live native sampling starts cold.
 The web build uses wasm-pack and Vite with relative asset URLs. CI serves the

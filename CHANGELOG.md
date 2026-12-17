@@ -4,6 +4,7 @@ All notable changes to TaskManager are documented here.
 
 ## 0.2.9
 
+- Flight Recorder and sensor ranges open with the same minute of simulated activity as the other demo pages. New recordings begin when you press Record.
 - Graphs keep moving when you hover during replay or inspect compressed history. In Flight Recorder, clicking a graph seeks to the sample highlighted on the last visible frame.
 - Turning off Color by resource in Settings now gives live and replay meters the same monochrome appearance as their graphs.
 - Processor charts resize with the window and keep core and engine readings legible in compact layouts.

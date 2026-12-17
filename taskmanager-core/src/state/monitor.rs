@@ -225,7 +225,11 @@ impl AppState {
         let step = sampler.set_interval(self.settings().interval.duration());
         let intervals = (u128::from(seconds) * 1000 / step.as_millis()) as u32;
         for i in 0..intervals {
-            sampler.tick(origin + step * i);
+            // Feed Flight Recorder and sensor ranges the same simulated
+            // minute as the device histories, without advancing the UI clock.
+            if let Some(sample) = sampler.tick(origin + step * i) {
+                self.observe_sample(&sample);
+            }
         }
         self.set_processor_brand(sampler.machine().processor_brand());
         *self.inner.monitor.borrow_mut() = Some(Monitor::Demo {
