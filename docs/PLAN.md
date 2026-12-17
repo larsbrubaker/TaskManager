@@ -6,7 +6,7 @@ implementation of the design of TMOG** (Task Manager OG, tmog.org, by Dave Plumm
 reproduce its screens closely by looking at them, and nothing else. We never read,
 decompile or reuse TMOG code, and we ship under our own name, logo and copy.
 
-**Status · 2026-12-16** — All 14 sidebar destinations have initial working views.
+**Status · 2026-12-17** — All 14 sidebar destinations and Settings are in 0.2.10. See the [handoff and open work](HANDOFF.md).
 Native sampling runs on a worker with bounded delivery. The browser and native demo
 step a seeded sampler on the UI clock. Live traces scroll linearly between readings. When delivery runs late by up to one sixth of an interval, the next slide recovers that time gradually so an on-time reading can follow without a jump. Longer stalls restart at normal speed. This adjustment leaves recorded times, replay and meter easing unchanged.
 Dashboard meters ease over 360 ms. Live and replay charts keep moving during inspection. Compressed charts track sliding samples up to the first fixed bucket. A stationary pointer follows the nearest visible sample as the chart scrolls. Linked plots and CPU labels use the source chart’s spacing and sample clock. The default Recent detail time axis gradually expands the most recent intervals on the right. Even spacing and fixed pixel pitches are available in Graphs.
