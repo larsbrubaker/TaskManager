@@ -87,7 +87,7 @@ Run `cargo test -p taskmanager-native storage_reaches_performance` on macOS or W
 Benchmarks measures single-thread and parallel CPU throughput on desktop, single-thread
 average and peak in the browser, and memory copy speed on both. Summary adjusts the
 process count to the window height. Settings supports a page or floating panel,
-persisted preferences, live graph preview, temperature units, Noto Sans or Cascadia
+persisted preferences, live graph previews matching the active Performance theme, temperature units, Noto Sans or Cascadia
 Code readouts, fitted or fixed graph spacing (2–16 logical pixels), 30/60/120 fps or
 reduced motion, process display options, desktop always-on-top and About. New or unreadable profiles use Match System for motion. The desktop checks accessibility during idle passes on macOS and Windows, Linux subscribes to Settings portal changes and the web shell listens for prefers-reduced-motion. The hint shows the effective rate. Changing other settings preserves this choice. Explicit rates and older saved profiles stay fixed until Match System is selected. Graphs, meters and navigation schedule the next frame so the shell can sleep between ticks. The Settings bar measures translated titles and fits all seven desktop section names at 800 × 600 in English and Spanish. Both edges of the selection follow the card fade through reversals. Settings keeps the section slide on its original schedule when a resize clips the scroll position.
 Desktop options include independent CPU, GPU and memory combinations for both icons (highest measured GPU utilization),

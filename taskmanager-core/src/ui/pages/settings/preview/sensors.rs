@@ -56,7 +56,6 @@ pub(super) fn plot(
         TraceGraph::new(channel)
             .styled(prefs)
             .sampled(data.sampled_at)
-            .on_dark_panel()
     };
     let (channel, title, key, graph) = match kind {
         SensorKind::Power => {
@@ -86,7 +85,7 @@ pub(super) fn plot(
                 fan.channel,
                 "Fan speed",
                 "settings-fan",
-                fan.fan_graph(data, prefs, f).on_dark_panel(),
+                fan.fan_graph(data, prefs, f),
             )
         }
         _ => return None,

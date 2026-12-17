@@ -209,10 +209,19 @@ fn panel(
     preview: Preview,
     cursor: &crate::ui::instruments::LinkedCursor,
 ) -> View {
-    let v = crate::theme::visuals(true);
+    let v = current_visuals();
     let color = |channel| {
         if prefs.colored {
-            ChannelPalette::for_look(true).color(channel)
+            ChannelPalette::for_look(v.is_dark()).color(channel)
+        } else {
+            v.text_color
+        }
+    };
+    // Match the trace swatches to the plot and darken light-theme labels
+    // for readability, as on the corresponding Performance page.
+    let text_color = |channel| {
+        if prefs.colored {
+            ink(channel)
         } else {
             v.text_color
         }
@@ -301,7 +310,7 @@ fn panel(
                             .with_ellipsis_if_clipped(true)
                             .with_tooltip(hint)
                             .with_name(id)
-                            .with_color(ink),
+                            .with_color(text_color(kind.channels[i])),
                     ),
                     1.,
                 );
@@ -312,7 +321,7 @@ fn panel(
                 .with_color(v.text_color)
                 .with_tooltip(f.tr(plot.description)),
         );
-        let graph = plot.graph.on_dark_panel();
+        let graph = plot.graph;
         let graph = if prefs.motion == Motion::Off {
             graph.still()
         } else {
@@ -415,7 +424,7 @@ fn panel(
                     &caption
                 };
                 let heading = readout(f, prefs, value, reading_size)
-                    .with_color(color(plot.channel))
+                    .with_color(text_color(plot.channel))
                     .with_name(key)
                     .with_h_anchor(HAnchor::STRETCH)
                     .with_ellipsis_if_clipped(true)
@@ -436,7 +445,7 @@ fn panel(
                 } else {
                     format!("settings-{}", plot.name)
                 };
-                let graph = plot.graph.on_dark_panel().with_name(name);
+                let graph = plot.graph.with_name(name);
                 let graph = if prefs.motion == Motion::Off {
                     graph.still()
                 } else {
@@ -481,13 +490,9 @@ fn panel(
             )];
             if let Some(plot) = performance::neural::power_plot(data, f, prefs, cursor) {
                 readings.push((plot.channel, plot.title, "settings-npu-watts", plot.reading));
-                neural_power = Some(plot.graph.on_dark_panel());
+                neural_power = Some(plot.graph);
             }
-            (
-                d.channel,
-                d.npu_graph(data, prefs, f, cursor).on_dark_panel(),
-                readings,
-            )
+            (d.channel, d.npu_graph(data, prefs, f, cursor), readings)
         } else {
             let ids = if matches!(d.id, SeriesId::DiskRead(_)) {
                 ["settings-read", "settings-write"]
@@ -499,11 +504,7 @@ fn panel(
                 .enumerate()
                 .map(|(i, id)| (d.traces[i].1, d.stats[i].0, id, d.stats[i].1.clone()))
                 .collect::<Vec<_>>();
-            (
-                d.channel,
-                d.transfer_graph(data, prefs, f).on_dark_panel(),
-                pair,
-            )
+            (d.channel, d.transfer_graph(data, prefs, f), pair)
         }
     } else if matches!(preview.0.borrow().shown, Plot::Energy | Plot::Thermals) {
         let mix = preview.0.borrow();
@@ -517,7 +518,7 @@ fn panel(
         )
     } else if let Some(plot) = demand {
         let series = plot.readings();
-        (Channel::Network, plot.graph.on_dark_panel(), series)
+        (Channel::Network, plot.graph, series)
     } else if let Some(load) = load {
         let series = load
             .readings
@@ -525,7 +526,7 @@ fn panel(
             .zip(["settings-load-1", "settings-load-5", "settings-load-15"])
             .map(|((ch, label, value), id)| (ch, label, id, value))
             .collect();
-        (Channel::Network, load.graph.on_dark_panel(), series)
+        (Channel::Network, load.graph, series)
     } else if let Some(kind) = comparison {
         let Some(plot) = kind.plot(data, f, prefs) else {
             return Box::new(label(f, f.tr("Waiting for data…"), 14.));
@@ -551,7 +552,7 @@ fn panel(
             })
             .map(|((channel, name, value), id)| (channel, name, id, value))
             .collect();
-        (Channel::Memory, plot.graph.on_dark_panel(), series)
+        (Channel::Memory, plot.graph, series)
     } else if pressure {
         let Some(mut plot) = pressure::plot(data, f, prefs) else {
             return Box::new(label(f, f.tr("Waiting for data…"), 14.));
@@ -562,7 +563,7 @@ fn panel(
                 .pop()
                 .map(|(channel, name, id, value)| ((channel, name, value), id.to_owned()));
         }
-        (plot.values[0].0, plot.graph.on_dark_panel(), plot.values)
+        (plot.values[0].0, plot.graph, plot.values)
     } else if preview.0.borrow().shown == Plot::Memory {
         let Some(s) = data.latest() else {
             return Box::new(label(f, f.tr("Waiting for data…"), 14.));
@@ -570,7 +571,7 @@ fn panel(
         let (graph, usage) = summary::memory_graph(data, f, prefs, s);
         (
             Channel::Memory,
-            graph.on_dark_panel(),
+            graph,
             vec![(Channel::Memory, "Memory", "settings-memory", usage)],
         )
     } else {
@@ -598,7 +599,7 @@ fn panel(
                 value,
             ));
         }
-        (Channel::Cpu, graph.on_dark_panel(), readings)
+        (Channel::Cpu, graph, readings)
     };
     let graph = if prefs.motion == Motion::Off {
         graph.still()
@@ -653,7 +654,7 @@ fn panel(
             .add(Box::new(
                 readout(f, prefs, text, size)
                     .with_name(id)
-                    .with_color(color(channel))
+                    .with_color(text_color(channel))
                     .with_tooltip(tip),
             ));
     }
@@ -698,7 +699,7 @@ fn panel(
                     .add(trace_key(ink, if prefs.dashed_overlay() { i } else { 0 }))
                     .add(Box::new(
                         readout(f, prefs, reading, 13.)
-                            .with_color(ink)
+                            .with_color(text_color(d.traces[i].1))
                             .with_tooltip(format!("{}  {}", f.tr(events.labels[i]), f.tr(value))),
                     ));
             }
@@ -708,7 +709,6 @@ fn panel(
             .with_name("settings-byte-plot");
         let rates = events
             .graph
-            .on_dark_panel()
             .with_name(format!("settings-{}", events.plot_id));
         let rates = if prefs.motion == Motion::Off {
             rates.still()
@@ -734,7 +734,7 @@ fn panel(
                     .add(trace_key(ink, if prefs.dashed_overlay() { 2 } else { 0 }))
                     .add(Box::new(
                         readout(f, prefs, &text, 13.)
-                            .with_color(ink)
+                            .with_color(text_color(channel))
                             .with_tooltip(text)
                             .with_name(id),
                     ))

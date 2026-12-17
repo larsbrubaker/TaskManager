@@ -587,7 +587,7 @@ try {
   // After switching themes the Graphs card should still be in place.
   await page.waitForTimeout(350);
   await page.screenshot({ path: `${output}/web-graphs.png` });
-  await waitForKey("network", [76, 188, 240]);
+  await waitForKey("network", [42, 159, 214]);
   const changeInterval = async (arrow, expected) => {
     await page.mouse.click(1030, 670);
     await page.keyboard.press(arrow);
@@ -604,7 +604,7 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.classList.contains("dark")), false);
   assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).smooth, saved), false);
   await page.screenshot({ path: `${output}/web-light.png` });
-  await waitForKey("restored-network", [76, 188, 240]);
+  await waitForKey("restored-network", [42, 159, 214]);
   // Reload goes straight to Graphs. Return to Appearance to toggle curves.
   await page.mouse.click(440, 74);
   await page.waitForTimeout(450);
