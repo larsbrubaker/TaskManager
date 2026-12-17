@@ -490,6 +490,10 @@ Implementations:
     without root, `launchctl`/plists for startup items and services, `kextstat`-style
     listing via `KextManager` for drivers, `proc_pidinfo` + `proc_pidfdinfo` for sockets,
     `/Applications` bundles for installed apps, `system_profiler -json` for System Info.
+    Apple silicon refreshes retained HID probes every tick, excluding PMU calibration references.
+    Rediscover on inventory reload, once a minute, on an empty scan or after a lost reading.
+    With `TASKMANAGER_CHECK_TEMPERATURES=1`, the native inventory test compares probe IDs across rediscovery.
+    On M5, four alternating 12-sample release runs (first reading excluded) averaged 55.0 ms for sensors, down from 59.1 ms. Both builds reported 47 sensors. Whole-sample CPU averaged 21.6 ms versus 21.9 ms.
   - **Windows**: PDH counters (per-CPU kernel time across groups, page activity, disk active time), DXGI and PDH for
     GPU engines, `GetSystemPowerStatus`, Services via the SCM, startup items from Run keys
     and the Startup folder, installed apps from Uninstall keys, drivers via

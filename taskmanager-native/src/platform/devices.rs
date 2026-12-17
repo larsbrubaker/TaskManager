@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 use std::net::UdpSocket;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[cfg(not(target_os = "linux"))]
 use sysinfo::Networks;
@@ -317,13 +317,7 @@ fn named_components(
     components
         .list()
         .iter()
-        // Apple PMU calibration references are fixed trim values, not probes.
-        .filter(|c| {
-            !c.label()
-                .split_whitespace()
-                .last()
-                .is_some_and(|word| word.eq_ignore_ascii_case("tcal"))
-        })
+        .filter(|c| is_probe(c.label()))
         .map(move |component| {
             let label = component.label().trim();
             let label = if label.is_empty() { "sensor" } else { label };
@@ -338,29 +332,85 @@ fn named_components(
         })
 }
 
-pub fn sensor_infos(components: &Components) -> Vec<SensorInfo> {
-    named_components(components)
-        .map(|(name, _)| SensorInfo {
-            id: format!("temp/{name}"),
-            name,
-            kind: SensorKind::Temperature,
-        })
-        .collect()
+// Apple PMU calibration references are fixed trim values, not probes.
+fn is_probe(label: &str) -> bool {
+    !label
+        .split_whitespace()
+        .next_back()
+        .is_some_and(|word| word.eq_ignore_ascii_case("tcal"))
 }
 
-/// Refresh the hardware sensors and report every temperature.
-pub fn sensors(components: &mut Components) -> Vec<SensorSample> {
-    components.refresh(true);
-    named_components(components)
-        .map(|(name, component)| SensorSample {
-            id: format!("temp/{name}"),
-            kind: SensorKind::Temperature,
-            value: component
-                .temperature()
-                .and_then(taskmanager_core::platform::parse::power::component_celsius)
-                .map_or(Reading::Unavailable, Reading::Value),
-        })
-        .collect()
+#[derive(Default)]
+pub(super) struct Temperatures {
+    list: Components,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    scanned: Option<Instant>,
+}
+
+impl Temperatures {
+    pub(super) fn inventory(&mut self) -> Vec<SensorInfo> {
+        self.discover(Instant::now());
+        named_components(&self.list)
+            .map(|(name, _)| SensorInfo {
+                id: format!("temp/{name}"),
+                name,
+                kind: SensorKind::Temperature,
+            })
+            .collect()
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    fn discover(&mut self, now: Instant) {
+        // A new client also replaces dead service handles with the same label.
+        self.list = Components::new_with_refreshed_list();
+        self.scanned = Some(now);
+    }
+
+    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+    fn discover(&mut self, _now: Instant) {
+        self.list.refresh(true);
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    fn refresh(&mut self, now: Instant) {
+        if self.list.list().is_empty()
+            || self
+                .scanned
+                .is_none_or(|last| now.saturating_duration_since(last) >= Duration::from_secs(60))
+        {
+            self.discover(now);
+            return;
+        }
+        // Each component holds its own HID service. Refresh the actual
+        // reading every tick, skipping the full match and metadata queries.
+        for sensor in self.list.list_mut() {
+            if is_probe(sensor.label()) {
+                let present = sensor.temperature().is_some();
+                sensor.refresh();
+                if present && sensor.temperature().is_none() {
+                    // Publish the gap now and look for a replacement next tick.
+                    self.scanned = None;
+                }
+            }
+        }
+    }
+
+    pub(super) fn sample(&mut self, now: Instant) -> Vec<SensorSample> {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        self.refresh(now);
+        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+        self.discover(now);
+        named_components(&self.list)
+            .map(|(name, component)| SensorSample {
+                id: format!("temp/{name}"),
+                kind: SensorKind::Temperature,
+                value: component
+                    .temperature()
+                    .and_then(taskmanager_core::platform::parse::power::component_celsius)
+                    .map_or(Reading::Unavailable, Reading::Value),
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -484,5 +534,73 @@ mod tests {
             "Loopback packets {:?}, errors {:?}, drops {:?}",
             second.totals, second.errors, second.drops
         );
+    }
+    #[test]
+    fn skip_only_temperature_calibration_labels() {
+        assert!(!is_probe("PMU tcal"));
+        assert!(!is_probe("PMU TCAL  "));
+        assert!(is_probe("PMU tdev1"));
+        assert!(is_probe("tcal board"));
+        assert!(is_probe("unlabelled-tcal"));
+        assert!(is_probe(""));
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    fn apple_temperature_inventory_recovers_after_an_empty_scan() {
+        use crate::platform::{native_platform, TelemetryProvider};
+        use std::collections::BTreeSet;
+        if std::env::var_os("TASKMANAGER_CHECK_TEMPERATURES").is_none() {
+            return;
+        }
+        let reference = Components::new_with_refreshed_list();
+        let probes: BTreeSet<_> = named_components(&reference)
+            .map(|(name, _)| format!("temp/{name}"))
+            .collect();
+        assert!(!probes.is_empty());
+        let (mut provider, _) = native_platform();
+        // Simulate a transient empty device list before a manual inventory reload.
+        provider.components = Default::default();
+        let inventory: BTreeSet<_> = provider
+            .machine_info()
+            .sensors
+            .into_iter()
+            .map(|s| s.id)
+            .filter(|id| id.starts_with("temp/"))
+            .collect();
+        assert_eq!(inventory, probes);
+        let start = Instant::now();
+        let initial_scan = provider.components.scanned;
+        assert!(initial_scan.is_some());
+        for seconds in [0, 1, 61, 62] {
+            let sample = provider.sample(start + Duration::from_secs(seconds));
+            if seconds < 60 {
+                assert_eq!(provider.components.scanned, initial_scan);
+            } else {
+                assert_eq!(
+                    provider.components.scanned,
+                    Some(start + Duration::from_secs(61))
+                );
+            }
+            let readings: Vec<_> = sample
+                .sensors
+                .iter()
+                .filter(|s| s.id.starts_with("temp/"))
+                .collect();
+            assert_eq!(readings.len(), probes.len());
+            assert_eq!(
+                readings
+                    .iter()
+                    .map(|s| s.id.clone())
+                    .collect::<BTreeSet<_>>(),
+                probes
+            );
+            let measured = readings.iter().filter(|s| s.value.is_value()).count();
+            assert!(measured > 0);
+            eprintln!(
+                "t={seconds}s, {measured} measured of {} temperature probes",
+                probes.len()
+            );
+        }
     }
 }

@@ -68,7 +68,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use sysinfo::{Components, CpuRefreshKind, DiskRefreshKind, Disks, System, Users};
+use sysinfo::{CpuRefreshKind, DiskRefreshKind, Disks, System, Users};
 use taskmanager_core::telemetry::{CoreSample, CpuSample, MemorySample};
 use taskmanager_core::{
     ActionError, MachineInfo, PlatformServices, ProcessKey, ProviderHealth, Reading, Snapshot,
@@ -105,7 +105,7 @@ pub struct NativeProvider {
     disks: Disks,
     #[cfg(not(target_os = "linux"))]
     networks: sysinfo::Networks,
-    components: Components,
+    components: devices::Temperatures,
     users: Users,
     graphics: gpu::Sampler,
     #[cfg(target_os = "macos")]
@@ -136,7 +136,7 @@ impl NativeProvider {
             disks: Disks::new_with_refreshed_list_specifics(DiskRefreshKind::everything()),
             #[cfg(not(target_os = "linux"))]
             networks: sysinfo::Networks::new_with_refreshed_list(),
-            components: Components::new_with_refreshed_list(),
+            components: devices::Temperatures::default(),
             users: Users::new_with_refreshed_list(),
             graphics: gpu::Sampler::default(),
             #[cfg(target_os = "macos")]
@@ -280,7 +280,7 @@ impl TelemetryProvider for NativeProvider {
         let mut info = machine::read_machine_info(&self.sys, &self.disks, networks);
         #[cfg(windows)]
         self.kernel.configure(&info.cpu);
-        info.sensors = devices::sensor_infos(&self.components);
+        info.sensors = self.components.inventory();
         info.gpus = self.graphics.discover();
         #[cfg(target_os = "macos")]
         {
@@ -371,7 +371,7 @@ impl TelemetryProvider for NativeProvider {
             snapshot.networks = self.devices.networks(&mut self.networks, elapsed);
         }
         timer.mark("networks");
-        snapshot.sensors = devices::sensors(&mut self.components);
+        snapshot.sensors = self.components.sample(now);
         #[cfg(target_os = "macos")]
         self.residency.sample(&mut snapshot.sensors);
         timer.mark("sensors");
