@@ -363,7 +363,7 @@ try {
   // Settings
   await page.waitForTimeout(450);
   await page.screenshot({ path: `${output}/web-settings.png` });
-  await page.mouse.click(1085, 650); // Smooth curves
+  await page.mouse.click(1085, 640); // Smooth curves
   await page.waitForFunction(key => JSON.parse(localStorage.getItem(key))?.smooth === false, saved);
   await page.mouse.click(590, 74); // Graphs
   await page.waitForTimeout(480);
@@ -589,7 +589,7 @@ try {
   await page.screenshot({ path: `${output}/web-graphs.png` });
   await waitForKey("network", [42, 159, 214]);
   const changeInterval = async (arrow, expected) => {
-    await page.mouse.click(1030, 670);
+    await page.mouse.click(1030, 590);
     await page.keyboard.press(arrow);
     await page.keyboard.press("Enter");
     await page.waitForFunction(([key, value]) =>
@@ -597,7 +597,7 @@ try {
   };
   await changeInterval("ArrowUp", "Half");
   await page.screenshot({ path: `${output}/web-sampling.png` });
-  await page.mouse.click(1085, 532); // Dashed secondary lines
+  await page.mouse.click(1085, 482); // Dashed secondary lines
   await page.waitForFunction(key => JSON.parse(localStorage.getItem(key))?.dashed === true, saved);
   await page.reload();
   await ready();
@@ -608,12 +608,12 @@ try {
   // Reload goes straight to Graphs. Return to Appearance to toggle curves.
   await page.mouse.click(440, 74);
   await page.waitForTimeout(450);
-  await page.mouse.click(1085, 650);
+  await page.mouse.click(1085, 640);
   await page.waitForFunction(key => JSON.parse(localStorage.getItem(key))?.smooth === true, saved);
   await page.mouse.click(590, 74);
   await page.waitForTimeout(480);
   await changeInterval("ArrowDown", "One");
-  await page.mouse.click(1085, 532);
+  await page.mouse.click(1085, 482);
   await page.waitForFunction(key => JSON.parse(localStorage.getItem(key))?.dashed === false, saved);
   await page.mouse.click(175, 773);
   await page.waitForFunction(key => JSON.parse(localStorage.getItem(key))?.theme === "dark", saved);
@@ -724,7 +724,7 @@ try {
   assert.equal(await reduced.evaluate(key => localStorage.getItem(key), saved), null);
   await openAppearance();
   const changeCurves = async (smooth, motion) => {
-    await reduced.mouse.click(1085, 650);
+    await reduced.mouse.click(1085, 640);
     await reduced.waitForFunction(([key, value]) =>
       JSON.parse(localStorage.getItem(key))?.smooth === value, [saved, smooth]);
     assert.equal(await reduced.evaluate(key => JSON.parse(localStorage.getItem(key)).motion, saved), motion);

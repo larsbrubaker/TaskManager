@@ -30,10 +30,27 @@ fn section(
     extra: Option<View>,
     items: Vec<View>,
 ) -> Section {
+    section_rows(
+        f,
+        icon,
+        name,
+        extra,
+        items.into_iter().map(|item| (ROW, item)),
+    )
+}
+
+fn section_rows(
+    f: &Fonts,
+    icon: char,
+    name: &'static str,
+    extra: Option<View>,
+    items: impl IntoIterator<Item = (f64, View)>,
+) -> Section {
     let mut body = column().with_gap(2.);
-    let n = items.len();
-    for item in items {
+    let mut height = 60.;
+    for (row_height, item) in items {
         body = body.add(item);
+        height += row_height + 2.;
     }
     let mut heading = row()
         .add(Box::new(
@@ -43,7 +60,6 @@ fn section(
     if let Some(control) = extra {
         heading = heading.add_flex(control, 1.);
     }
-    let height = 60. + n as f64 * (ROW + 2.);
     Section {
         name,
         icon,
@@ -56,6 +72,20 @@ const ROW: f64 = 44.;
 
 fn option(f: &Fonts, title: &str, hint: &str, control: View) -> View {
     described_option(f, title, Box::new(option_hint(f, hint)), control)
+}
+
+// Keep the chart and all seven graph controls together at 800 × 600.
+// Menus retain their second line for the longer, state-dependent hints.
+fn graph_switch(f: &Fonts, title: &str, hint: &str, control: View) -> (f64, View) {
+    let height = 24.;
+    let hint = option_hint(f, hint).with_name(format!("{}-hint", control.id().unwrap_or(title)));
+    let line = row()
+        .with_v_anchor(VAnchor::STRETCH)
+        .with_inner_padding(agg_gui::Insets::symmetric(4., 0.))
+        .add(Box::new(label(f, f.tr(title), 14.)))
+        .add_flex(Box::new(hint), 1.)
+        .add(control);
+    (height, fixed(height, Box::new(line)))
 }
 
 fn option_hint(f: &Fonts, hint: &str) -> Label {
@@ -375,93 +405,102 @@ fn content(s: &AppState, f: &Fonts, floating: bool, navigation: Navigation) -> V
             ),
         ],
     );
-    let graphs = section(
+    let graphs = section_rows(
         f,
         fa::LINE_CHART,
         "Graphs",
         Some(navigation.preview().controls(s, f)),
         vec![
-            option(
+            graph_switch(
                 f,
                 "Smooth curves",
                 "Round transitions between adjacent readings.",
                 controls.switch("pref-smooth", |p| p.smooth, |p, v| p.smooth = v),
             ),
-            described_option(
-                f,
-                "Sample spacing",
-                spacing_hint(s, f),
-                controls.menu(
+            (
+                ROW,
+                described_option(
                     f,
-                    "pref-spacing",
-                    |p| p.spacing,
-                    [
-                        (Spacing::Fit, "Recent detail"),
-                        (Spacing::Px2, "2 px"),
-                        (Spacing::Px4, "4 px"),
-                        (Spacing::Px8, "8 px"),
-                        (Spacing::Px12, "12 px"),
-                        (Spacing::Px16, "16 px"),
-                        (Spacing::Uniform, "Even spacing"),
-                    ],
-                    |p, v| p.spacing = v,
+                    "Sample spacing",
+                    spacing_hint(s, f),
+                    controls.menu(
+                        f,
+                        "pref-spacing",
+                        |p| p.spacing,
+                        [
+                            (Spacing::Fit, "Recent detail"),
+                            (Spacing::Px2, "2 px"),
+                            (Spacing::Px4, "4 px"),
+                            (Spacing::Px8, "8 px"),
+                            (Spacing::Px12, "12 px"),
+                            (Spacing::Px16, "16 px"),
+                            (Spacing::Uniform, "Even spacing"),
+                        ],
+                        |p, v| p.spacing = v,
+                    ),
                 ),
             ),
-            option(
+            graph_switch(
                 f,
                 "Color by resource",
                 "Give each resource a distinct chart color.",
                 controls.switch("pref-color", |p| p.colored, |p, v| p.colored = v),
             ),
-            option(
+            graph_switch(
                 f,
                 "Dashed secondary lines",
-                "Distinguish overlaid traces, including kernel time.",
+                "Identify overlays such as kernel time.",
                 controls.switch("pref-dashes", |p| p.dashed, |p, v| p.dashed = v),
             ),
-            option(
+            graph_switch(
                 f,
                 "Compress older history",
-                "Average older samples in groups of two, four and eight.",
+                "Average groups of 2, 4 and 8 readings.",
                 controls.switch("pref-compress", |p| p.compress, |p, v| p.compress = v),
             ),
-            option(
-                f,
-                "History length",
-                "Change the number of points in each chart.",
-                controls.menu(
+            (
+                ROW,
+                option(
                     f,
-                    "pref-span",
-                    |p| p.span,
-                    [
-                        (Span::Normal, "1×   60 points"),
-                        (Span::Double, "2×   120 points"),
-                        (Span::Quad, "4×   240 points"),
-                    ],
-                    |p, v| p.span = v,
+                    "History length",
+                    "Change the number of points in each chart.",
+                    controls.menu(
+                        f,
+                        "pref-span",
+                        |p| p.span,
+                        [
+                            (Span::Normal, "1×   60 points"),
+                            (Span::Double, "2×   120 points"),
+                            (Span::Quad, "4×   240 points"),
+                        ],
+                        |p, v| p.span = v,
+                    ),
                 ),
             ),
-            described_option(
-                f,
-                "Sampling interval",
-                Box::new(
-                    option_hint(f, "Live only. Replay keeps the original timing.")
-                        .with_name("interval-hint"),
-                ),
-                controls.menu(
+            (
+                ROW,
+                described_option(
                     f,
-                    "pref-interval",
-                    |p| p.interval,
-                    [
-                        SampleInterval::Half,
-                        SampleInterval::One,
-                        SampleInterval::Two,
-                        SampleInterval::Three,
-                        SampleInterval::Four,
-                        SampleInterval::Five,
-                    ]
-                    .map(|interval| (interval, interval.label())),
-                    |p, v| p.interval = v,
+                    "Sampling interval",
+                    Box::new(
+                        option_hint(f, "Live only. Replay keeps the original timing.")
+                            .with_name("interval-hint"),
+                    ),
+                    controls.menu(
+                        f,
+                        "pref-interval",
+                        |p| p.interval,
+                        [
+                            SampleInterval::Half,
+                            SampleInterval::One,
+                            SampleInterval::Two,
+                            SampleInterval::Three,
+                            SampleInterval::Four,
+                            SampleInterval::Five,
+                        ]
+                        .map(|interval| (interval, interval.label())),
+                        |p, v| p.interval = v,
+                    ),
                 ),
             ),
         ],

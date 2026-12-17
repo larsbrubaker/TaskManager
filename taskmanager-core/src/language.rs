@@ -98,12 +98,12 @@ impl Language {
             "Sampling interval" => "Intervalo de muestreo",
             "Live only. Replay keeps the original timing." => "Solo en vivo. Se respeta el ritmo de la grabación.",
             "Dashed secondary lines" => "Líneas secundarias discontinuas",
-            "Distinguish overlaid traces, including kernel time." => {
-                "Distingue las series superpuestas, incluido el tiempo del núcleo."
+            "Identify overlays such as kernel time." => {
+                "Por ejemplo, el tiempo del núcleo."
             }
             "Compress older history" => "Comprimir el historial antiguo",
-            "Average older samples in groups of two, four and eight." => {
-                "Promedia las muestras antiguas en grupos de dos, cuatro y ocho."
+            "Average groups of 2, 4 and 8 readings." => {
+                "Promedia grupos de 2, 4 y 8 lecturas."
             }
             "History length" => "Longitud del historial",
             "Change the number of points in each chart." => {

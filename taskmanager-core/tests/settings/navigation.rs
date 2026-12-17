@@ -187,3 +187,74 @@ fn pinned_about_stays_at_the_bottom_while_preview_height_changes() {
         assert!((h.rect("pref-smooth").y - bottom).abs() <= 1.);
     }
 }
+
+#[test]
+fn compact_graphs_show_the_preview_and_every_control_together() {
+    let _clock = clock::scoped_virtual(None);
+    for floating in [false, true] {
+        let mut h = settings();
+        h.state.edit_settings(|p| {
+            p.motion = taskmanager_core::settings::Motion::Off;
+            p.floating_settings = floating;
+            p.language = taskmanager_core::language::Language::Spanish;
+        });
+        h.state.enable_desktop(None);
+        h.state.set_page(Page::Summary);
+        h.size = Size::new(800., 600.);
+        h.frame();
+        h.click("settings-button");
+        h.click("jump-graphs");
+        h.app.on_mouse_move(0., 0.);
+        h.frame();
+        if let Some(dir) = std::env::var_os("TM_GRAPH_PANEL") {
+            let mut fb = agg_gui::Framebuffer::new(800, 600);
+            h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+            std::fs::write(
+                std::path::Path::new(&dir).join(format!("graph-panel-{floating}.png")),
+                agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 800, 600).unwrap(),
+            )
+            .unwrap();
+        }
+        let bottom = if floating {
+            agg_gui::widget::find_widget_by_type(h.app.root(), "Window")
+                .unwrap()
+                .bounds()
+                .y
+        } else {
+            36.
+        };
+        for id in ["pref-smooth", "pref-color", "pref-dashes", "pref-compress"] {
+            let label = agg_gui::widget::find_widget_by_id(h.app.root(), &format!("{id}-hint"))
+                .unwrap()
+                .as_any()
+                .unwrap()
+                .downcast_ref::<agg_gui::Label>()
+                .unwrap();
+            assert_eq!(label.shown_text(), label.text_str(), "{id}");
+        }
+        let graph = h.rect("settings-preview-graph");
+        assert!(graph.height >= 72.);
+        let mut above = graph.y;
+        for id in [
+            "pref-smooth",
+            "pref-spacing",
+            "pref-color",
+            "pref-dashes",
+            "pref-compress",
+            "pref-span",
+            "pref-interval",
+        ] {
+            let r = h.rect(id);
+            assert!(
+                r.y >= bottom + 10. && r.y + r.height < above,
+                "{floating} {id} {r:?}, bottom={bottom}"
+            );
+            above = r.y;
+        }
+        h.click("pref-interval");
+        h.app.on_key_down(Key::ArrowDown, Modifiers::default());
+        h.app.on_key_down(Key::Enter, Modifiers::default());
+        h.frame();
+        assert_eq!(h.property("pref-interval", "selected"), "2");
+    }
+}
