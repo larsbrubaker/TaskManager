@@ -142,6 +142,20 @@ fn cooling_reaches_thermals_and_cpu_history() {
             sleep(gap);
         }
         let s = producer.tick(Instant::now()).unwrap();
+        // Changing probe order must preserve the order seen by recordings.
+        let groups = s.sensors.iter().filter_map(|sensor| {
+            let id = sensor.id.as_str();
+            if id.starts_with("temp/") {
+                Some(0)
+            } else if id.starts_with("cpu/residency/") || id.starts_with("media/floor/") {
+                Some(1)
+            } else if id.ends_with("/smc-hotspot") || id.starts_with("system/fan-") {
+                Some(2)
+            } else {
+                None
+            }
+        });
+        assert!(groups.is_sorted());
         for sensor in &s.sensors {
             if sensor.kind == SensorKind::Temperature {
                 if let Some(value) = sensor.value.value() {

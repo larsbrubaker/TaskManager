@@ -371,8 +371,13 @@ impl TelemetryProvider for NativeProvider {
             snapshot.networks = self.devices.networks(&mut self.networks, elapsed);
         }
         timer.mark("networks");
-        snapshot.sensors = self.components.sample(now);
-        timer.mark("sensors");
+        #[cfg(not(target_os = "macos"))]
+        {
+            snapshot.sensors = self.components.sample(now);
+            timer.mark("sensors");
+        }
+        // Keep IOReport close to process collection on macOS. Waiting for
+        // HID temperatures first increases CPU time on Apple silicon.
         #[cfg(target_os = "macos")]
         {
             self.residency.sample(&mut snapshot.sensors);
@@ -384,6 +389,11 @@ impl TelemetryProvider for NativeProvider {
         {
             self.smc.sample(now, &mut snapshot);
             timer.mark("smc");
+            // Keep the original order in snapshots and saved recordings.
+            let mut temperatures = self.components.sample(now);
+            temperatures.append(&mut snapshot.sensors);
+            snapshot.sensors = temperatures;
+            timer.mark("sensors");
         }
         snapshot.uptime = match System::uptime() {
             0 => Reading::Unavailable,
