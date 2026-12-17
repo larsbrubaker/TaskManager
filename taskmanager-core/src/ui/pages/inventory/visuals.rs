@@ -142,7 +142,7 @@ pub(super) fn overview(b: &Rc<Browser>, f: &Fonts) -> View {
             detail = format!("{text} · {}", f.tr(reason));
             &detail
         };
-        let value = |s: &str| -> View {
+        let value = |s: &str, size: f64| -> View {
             Box::new(
                 label(f, s, size)
                     .with_name(id)
@@ -152,23 +152,32 @@ pub(super) fn overview(b: &Rc<Browser>, f: &Fonts) -> View {
                     .with_tooltip(hint),
             )
         };
-        let number = if slot == 0 && matches!(req, Connections | Drivers) {
+        let number = if driver {
+            // A large count should keep the same emphasis as a single digit.
+            // Only shorten the filtered total when its full text cannot fit.
+            let compact = if slot == 0 {
+                value(&format!("{} / {total}", d.visible.len()), 15.)
+            } else {
+                value(text, 13.)
+            };
+            ranking::caption_with_reserve(value(text, 18.), compact, 1.)
+        } else if slot == 0 && req == Connections {
             ranking::caption(
-                value(text),
-                value(&format!("{} / {total}", d.visible.len())),
+                value(text, size),
+                value(&format!("{} / {total}", d.visible.len()), size),
             )
         } else {
-            value(text)
+            value(text, size)
         };
         // Share two aligned rows across compact summary cards. The localized
-        // total needs the full lower row, so its ring sits by the title.
+        // total on Connections and Startup needs the full lower row.
         let full_row = |child: View| -> View {
             Box::new(row().with_v_anchor(VAnchor::STRETCH).add_flex(child, 1.))
         };
         let (top, main, bottom) = if !stacked {
             let both: View = Box::new(column().with_gap(4.).add(heading).add(number));
             (None, both, None)
-        } else if slot == 0 {
+        } else if slot == 0 && !driver {
             (None, heading, Some(full_row(number)))
         } else {
             (Some(full_row(heading)), number, None)

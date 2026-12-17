@@ -131,6 +131,8 @@ fn live_reveal_is_bound_to_row_and_unavailable_in_replay() {
     let mut h = Harness::with_state(s);
     h.size = Size::new(1100., 700.);
     h.frame();
+    assert_eq!(h.label_text("drivers-loaded"), "10000");
+    assert_eq!(h.property("drivers-loaded", "font_size"), "18.0");
     assert_eq!(h.label_text("drivers-wired"), "—");
     assert_eq!(h.label_text("drivers-third"), "—");
     h.click("driver-reveal");
@@ -335,5 +337,44 @@ fn compact_driver_breakdown_keeps_all_labels_and_counts_visible() {
         }
         assert!(h.rect("driver-time").x + h.rect("driver-time").width <= 787.);
         assert!(h.visible("driver-icon"));
+    }
+}
+
+#[test]
+fn driver_summary_aligns_the_share_rings_with_the_readings() {
+    let _time = clock::scoped_virtual(None);
+    let mut h = drivers();
+    h.state.set_theme(ThemeChoice::Light);
+    for width in [1242., 800., 1100.] {
+        h.size = Size::new(width, 700.);
+        h.frame();
+        let y = h.rect("inventory-share-1").y;
+        for slot in [0, 1, 2] {
+            assert_eq!(h.rect(&format!("inventory-share-{slot}")).y, y);
+        }
+        for id in [
+            "inventory-count",
+            "drivers-loaded",
+            "drivers-third",
+            "drivers-wired",
+        ] {
+            assert_eq!(h.property(id, "ellipsis_active"), "false", "{width} {id}");
+            if width >= 1100. {
+                assert!(
+                    h.property(id, "font_size").parse::<f64>().unwrap() >= 17.,
+                    "{id}"
+                );
+            }
+        }
+        if let Some(dir) = std::env::var_os("TASKMANAGER_DRIVER_LAYOUT") {
+            let mut fb = agg_gui::Framebuffer::new(width as u32, 700);
+            h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+            std::fs::write(
+                std::path::PathBuf::from(dir).join(format!("drivers-{width}.png")),
+                agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), width as u32, 700)
+                    .unwrap(),
+            )
+            .unwrap();
+        }
     }
 }

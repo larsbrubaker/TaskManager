@@ -664,7 +664,7 @@ n applications". Right: big icon, name + version, Editor/Opened/Modified, **Unin
 support files outside the bundle.
 
 ### 5.13 Drivers — `app/13-drivers.png`
-Dark panel page. Drivers and Connections use rounded alternating rows and a sliding filter underline that reverses from its visible position and settles immediately with Motion Off. Inspect with the motion example using --drivers --animation or --connections --animation. Four stat cards (Drivers, Loaded, Third-party, Wired memory); segmented
+Dark panel page. Drivers and Connections use rounded alternating rows and a sliding filter underline that reverses from its visible position and settles immediately with Motion Off. Inspect with the motion example using --drivers --animation or --connections --animation. Four stat cards (Drivers, Loaded, Third-party, Wired memory) align share rings with totals and shorten long counts only when needed. The segmented
 filter (All / Loaded / Not loaded / Third-party / Extensions), "Updated <time>",
 refresh. Table Driver (name + bundle id), State, Version, Wired, Vendor; selected row is
 a solid accent pill. Right detail panel with key/value list, an info note (e.g. "System
