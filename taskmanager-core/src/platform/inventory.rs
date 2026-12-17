@@ -181,6 +181,10 @@ pub struct Report {
     /// triggers. Keys refer to the original report, before sort or filter.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub startup_triggers: std::collections::BTreeMap<usize, u32>,
+    /// Original row indices of Windows tasks triggered by any account's sign-in.
+    /// The account in the row still identifies who runs the task.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub startup_any_sign_in: std::collections::BTreeSet<usize>,
     /// Counts for these sources are lower bounds. Keep this separate from
     /// the transient status message, which refresh and replay can replace.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -350,6 +354,7 @@ pub(super) fn sample(request: Request) -> Report {
         startup_sources: None,
         startup_files: Default::default(),
         startup_triggers: Default::default(),
+        startup_any_sign_in: Default::default(),
         incomplete_startup_sources: Vec::new(),
         scan: None,
         file_sizes: vec![],

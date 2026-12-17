@@ -20,14 +20,16 @@ function Read-LogonTask($job, $who, [switch]$Inventory) {
     $action = $actions[0]
     if (0 -ne $action.Type -or !$action.Path) { return }
     $match = $false
+    $anySignIn = $false
     foreach ($trigger in $triggers) {
-        if (9 -eq $trigger.Type -and $true -eq $trigger.Enabled -and
-            $trigger.UserId -and $trigger.UserId -in $owners) {
-            $match = $true
-            break
-        }
+        if (9 -ne $trigger.Type -or $true -ne $trigger.Enabled) { continue }
+        if ($trigger.UserId -and $trigger.UserId -in $owners) { $match = $true }
+        # An explicitly empty LogonTrigger.UserId means any sign-in.
+        # Keep the current account principal above and never issue a switch.
+        if ($Inventory -and $trigger.PSObject.Properties['UserId'] -and
+            [string]::IsNullOrEmpty($trigger.UserId)) { $anySignIn = $true }
     }
-    if (!$match) { return }
+    if (!$match -and !$anySignIn) { return }
     $enabled = $job.Enabled
     $xml = $job.Xml
     if ($enabled -isnot [bool] -or !$xml) { return }
@@ -37,6 +39,9 @@ function Read-LogonTask($job, $who, [switch]$Inventory) {
     if ($fields -match '[\x00-\x1f]') { return }
     # Disabling a task affects every trigger. Give the inventory a count
     # instead of a review token and keep these entries out of the writer.
+    if ($anySignIn) {
+        return [pscustomobject]@{Line=(($fields + @("any-sign-in=$($triggers.Count)")) -join [char]9)}
+    }
     if ($triggers.Count -gt 1) {
         return [pscustomobject]@{Line=(($fields + @("triggers=$($triggers.Count)")) -join [char]9)}
     }

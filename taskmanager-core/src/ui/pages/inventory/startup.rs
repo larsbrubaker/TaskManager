@@ -1,8 +1,10 @@
 //! Startup changes use the selected definition, never a filtered row number.
 mod command;
+mod scope;
 use super::*;
 use crate::platform::inventory::StartupChange;
 use agg_gui::{CellInfo, DrawCtx};
+use scope::restriction;
 
 #[derive(Default)]
 pub(super) struct Control {
@@ -189,18 +191,11 @@ pub(super) fn name(report: &Report, i: usize) -> &str {
     }
 }
 
-fn triggers(report: &Report, i: usize) -> Option<u32> {
-    if source(report, i) != Some(StartupSource::LogonTask) {
-        return None;
-    }
-    report.startup_triggers.get(&i).copied().filter(|&n| n > 1)
-}
-
 pub(super) fn search(report: &Report, i: usize, language: Language, query: &str) -> bool {
     let matches = |label| language.text(label).to_lowercase().contains(query);
     matched_file(report, i).is_some_and(|path| path.to_lowercase().contains(query))
         || matches(status(report, i))
-        || (triggers(report, i).is_some() && (matches("triggers") || matches("Read only")))
+        || restriction(report, i).is_some_and(|r| r.badge(language).to_lowercase().contains(query))
         || source(report, i).is_some_and(|s| matches(s.label()))
         || match registration(report, i) {
             Some(Registration::Script(format)) => {
@@ -240,7 +235,7 @@ pub(super) fn editable(b: &Browser, d: &Listing) -> bool {
         && !b.state.replaying()
         && b.pending.borrow().is_none()
         && d.selected
-            .filter(|&i| has_state(&d.report, i) && triggers(&d.report, i).is_none())
+            .filter(|&i| has_state(&d.report, i) && restriction(&d.report, i).is_none())
             .and_then(|i| d.report.startup.get(&d.report.rows[i][3]))
             .is_some_and(|s| s.editable)
 }
@@ -320,7 +315,7 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
     let reviewing_task = b.startup.confirm.get()
         && d.selected
             .is_some_and(|i| source(&d.report, i) == Some(StartupSource::LogonTask));
-    let trigger_count = d.selected.and_then(|i| triggers(&d.report, i));
+    let scope = d.selected.and_then(|i| restriction(&d.report, i));
     let package = d
         .selected
         .is_some_and(|i| source(&d.report, i) == Some(StartupSource::PackagedApp));
@@ -329,7 +324,7 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
         "Changes future sign-in for this account. Running apps stay open."
     } else {
         host::notice(b).unwrap_or(
-            if (package || kind.is_some() || trigger_count.is_some())
+            if (package || kind.is_some() || scope.is_some())
                 && !d.stale
                 && !b.state.replaying()
                 && b.pending.borrow().is_none()
@@ -363,10 +358,10 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
                     }
                     Some(Registration::Once) => "Registered to run once at sign-in.",
                     Some(Registration::Policy) => "Windows policy lists this program for sign-in.",
-                    None if trigger_count.is_some() => {
-                        "Other triggers also use this task. Review it in Task Scheduler."
-                    }
-                    None => "Startup declared by this app. Check its status in Windows Settings.",
+                    None => scope.map_or(
+                        "Startup declared by this app. Check its status in Windows Settings.",
+                        scope::Scope::note,
+                    ),
                 }
             } else {
                 &d.report.note
@@ -453,12 +448,8 @@ pub(super) fn details(b: &Rc<Browser>, f: &Fonts) -> View {
         let status = if d.stale {
             label(f, f.tr("Last known state"), 13.)
                 .with_tooltip(f.tr("Refresh to check the current state."))
-        } else if let Some(n) = trigger_count {
-            label(
-                f,
-                format!("{}  ·  {n} {}", f.tr("Read only"), f.tr("triggers")),
-                13.,
-            )
+        } else if let Some(scope) = scope {
+            label(f, scope.badge(f.language), 13.)
         } else {
             label(f, f.tr("Read only"), 13.)
         };
@@ -696,7 +687,7 @@ pub(super) fn paint(
     let Some(item) = d.report.startup.get(path) else {
         return draw_text(ctx, rect, text, false, v.text_dim);
     };
-    if triggers(&d.report, i).is_some() {
+    if restriction(&d.report, i).is_some() {
         draw_text(
             ctx,
             rect,

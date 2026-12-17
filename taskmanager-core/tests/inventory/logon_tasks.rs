@@ -6,6 +6,10 @@ use taskmanager_core::{
 };
 
 fn listing(language: Language) -> Harness {
+    task_listing(language, false)
+}
+
+fn task_listing(language: Language, any: bool) -> Harness {
     let state = AppState::new();
     state.start_demo();
     state.edit_settings(|s| s.language = language);
@@ -48,10 +52,15 @@ fn listing(language: Language) -> Harness {
         .unwrap()
         .startup_triggers
         .is_empty());
-    report.startup_triggers.insert(1, 3);
+    if any {
+        report.startup_any_sign_in.insert(1);
+    } else {
+        report.startup_triggers.insert(1, 3);
+    }
     let saved = serde_json::to_vec(&report).unwrap();
     let decoded: Report = serde_json::from_slice(&saved).unwrap();
     assert_eq!(decoded.startup_triggers, report.startup_triggers);
+    assert_eq!(decoded.startup_any_sign_in, report.startup_any_sign_in);
     assert!(decoded
         .startup
         .values()
@@ -137,5 +146,51 @@ fn additional_triggers_are_searchable_and_read_only_after_filtering_and_replay()
             .label_text("startup-read-only")
             .contains(&format!("3 {query}")));
         assert!(!h.visible("startup-toggle") && !h.visible("startup-apply"));
+    }
+}
+
+#[test]
+fn any_sign_in_preserves_the_running_account_and_scope_in_replay() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    for (language, scope, notice) in [
+        (Language::English, "Any sign-in", "Any user"),
+        (Language::Spanish, "Cualquier inicio", "Cualquier usuario"),
+    ] {
+        let mut h = task_listing(language, true);
+        for replay in [false, true] {
+            if replay {
+                clock::advance(std::time::Duration::from_secs(1));
+                h.state.tick_demo();
+                h.frame();
+                h.click("status-stop");
+                assert!(h.state.replaying());
+            }
+            h.click("inventory-search");
+            h.app.on_text_input(&scope.to_lowercase());
+            h.frame();
+            assert!(h.label_text("inventory-count").starts_with("1 "));
+            service_click(&mut h, agg_gui::MouseButton::Left, 36.);
+            clock::advance(std::time::Duration::from_millis(300));
+            h.frame();
+            assert!(h.label_text("startup-read-only").contains(scope));
+            assert!(h.label_text("startup-selection").contains(r"PC\Morgan"));
+            assert_eq!(h.label_text("startup-detail"), r"\Studio\Sync");
+            assert!(!h.visible("startup-toggle") && !h.visible("startup-apply"));
+            if !replay {
+                assert!(h.label_text("inventory-note").contains(notice));
+                assert_eq!(h.property("inventory-note", "ellipsis_active"), "false");
+                if let Some(prefix) = std::env::var_os("TASKMANAGER_SIGN_IN_PREVIEW") {
+                    let mut fb = agg_gui::Framebuffer::new(800, 600);
+                    h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+                    std::fs::write(
+                        format!("{}-{language:?}.png", prefix.to_string_lossy()),
+                        agg_gui::screenshot::encode_png_rgba(&fb.pixels_flipped(), 800, 600)
+                            .unwrap(),
+                    )
+                    .unwrap();
+                }
+            }
+        }
     }
 }

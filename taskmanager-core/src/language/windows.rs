@@ -5,6 +5,8 @@ pub(super) fn spanish(original: &str) -> &str {
         "Duplicate Windows service name" => "Nombre de servicio de Windows duplicado",
         "Unrecognized Windows service listing" => "No se reconoce la lista de servicios de Windows",
         "Source / state" => "Origen / estado",
+        "Any sign-in" => "Cualquier inicio de sesión",
+        "Any user signing in can trigger this task. Review it in Task Scheduler." => "Cualquier usuario puede activarla al entrar. Revisa el Programador de tareas.",
         "triggers" => "desencadenadores",
         "Other triggers also use this task. Review it in Task Scheduler." => "Hay más desencadenadores. Revisa la tarea en el Programador de tareas.",
         "Tasks" => "Tareas",

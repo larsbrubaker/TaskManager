@@ -250,3 +250,91 @@ fn trigger_counts_follow_the_original_index_and_invalid_counts_fail_closed() {
     assert!(mixed.startup[PATH].editable);
     assert!(!mixed.startup[r"\Office\Cloud Sync"].editable);
 }
+
+#[test]
+fn any_sign_in_is_visible_but_never_editable_or_eligible_for_readback() {
+    let setup = include_str!("fixture.ps1")
+        .split_once("Read-Inventory")
+        .unwrap()
+        .0;
+    let fixture = format!(
+        r#"{setup}
+$trigger.UserId=$null
+$action | Add-Member NoteProperty Arguments "private arguments"
+Read-Inventory
+Assert-Excluded
+try {{ Set-LogonState $job $who $after.Path $after.Revision $true }} catch {{ $rejected=$true }}
+if (!$rejected -or $job.Enabled) {{throw 'Unscoped task changed'}}
+"#
+    );
+    let Some(report) = run_fixture(&fixture) else {
+        return;
+    };
+    assert_eq!(report.rows.len(), 1);
+    assert!(report.startup_any_sign_in.contains(&0));
+    assert_eq!(report.rows[0][1], r"PC\Morgan");
+    assert_eq!(report.rows[0][2], r"C:\Program Files\Sync.exe");
+    assert!(!report.startup[PATH].editable);
+    assert_eq!(report.startup[PATH].revision, [0; 32]);
+    assert!(!report.startup[PATH].enabled);
+    let mut request = change_request();
+    request.enabled = true;
+    request.revision = [0; 32];
+    assert!(apply(
+        request,
+        || Ok(report.clone()),
+        |_| panic!("unexpected write")
+    )
+    .is_err());
+    let mixed = fixture.replace(
+        "$trigger.UserId=$null",
+        r#"
+$trigger.UserId=''
+$personal = [pscustomobject]@{Type=9; UserId=$who.Name; Enabled=$true}
+$definition.Triggers=@($personal,$trigger)
+"#,
+    );
+    let both = run_fixture(&mixed).unwrap();
+    assert!(both.startup_any_sign_in.contains(&0));
+    assert_eq!(both.startup_triggers[&0], 2);
+    assert!(!both.startup[PATH].editable);
+    for invalid in [
+        "$trigger.PSObject.Properties.Remove('UserId')",
+        "$trigger.Enabled=$false",
+        r"$trigger.UserId='PC\Other'",
+        r"$principal.UserId='PC\Another'",
+        "$principal.RunLevel=1",
+        "$definition.Settings.Hidden=$true",
+        "$definition.Actions=@($action,$action)",
+    ] {
+        let script = fixture.replace("Read-Inventory", &format!("{invalid}\nRead-Inventory"));
+        assert!(run_fixture(&script).unwrap().rows.is_empty(), "{invalid}");
+    }
+}
+
+#[test]
+fn any_sign_in_preserves_indices_and_rejects_invalid_counts_and_readback() {
+    let input = |count| format!("{PATH}\tPC\\Morgan\tSync.exe\t1\tany-sign-in={count}\nTM-END");
+    for bad in ["", "0", "-1", "1.5", "4294967296", "3x"] {
+        assert!(merge(Report::default(), &input(bad)).is_err());
+    }
+    let mixed = merge(read(true), &input("1").replace(PATH, r"\Office\Cloud Sync")).unwrap();
+    assert_eq!(
+        mixed.startup_any_sign_in.into_iter().collect::<Vec<_>>(),
+        [2]
+    );
+    assert!(mixed.startup_triggers.is_empty());
+    assert!(mixed.startup[PATH].editable);
+    assert!(!mixed.startup[r"\Office\Cloud Sync"].editable);
+
+    let changed = input("1").replace("Sync.exe\t1", "C:\\Program Files\\Sync.exe\t0");
+    let after = merge(Report::default(), &changed).unwrap();
+    assert_eq!(after.rows[0], change_request().row);
+    let mut answers = [read(true), after].into_iter();
+    assert_eq!(
+        apply(change_request(), || Ok(answers.next().unwrap()), |_| Ok(()))
+            .err()
+            .as_deref(),
+        Some(UNCERTAIN)
+    );
+}

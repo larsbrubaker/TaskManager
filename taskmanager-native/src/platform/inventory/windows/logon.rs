@@ -40,13 +40,19 @@ fn merge(mut report: Report, text: &str) -> Result<Report, String> {
             return Err(UNAVAILABLE.into());
         }
         let mut revision = [0; 32];
-        let editable = if let Some(count) = token.strip_prefix("triggers=") {
+        let any = token.strip_prefix("any-sign-in=");
+        let editable = if let Some(count) = any.or_else(|| token.strip_prefix("triggers=")) {
             let count = count
                 .parse::<u32>()
                 .ok()
-                .filter(|&n| n > 1)
+                .filter(|&n| n > 1 || (n == 1 && any.is_some()))
                 .ok_or(UNAVAILABLE)?;
-            report.startup_triggers.insert(report.rows.len(), count);
+            if any.is_some() {
+                report.startup_any_sign_in.insert(report.rows.len());
+            }
+            if count > 1 {
+                report.startup_triggers.insert(report.rows.len(), count);
+            }
             false
         } else {
             if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
