@@ -13,7 +13,7 @@ members = ["taskmanager-core", "taskmanager-native", "taskmanager-wasm"]
 default-members = ["taskmanager-core", "taskmanager-native"]
 
 [workspace.package]
-version = "0.2.8"
+version = "0.2.9"
 edition = "2021"
 # Same as the sibling HDTreeMap: sysinfo 0.39 (the native telemetry base, from M1) requires
 # 1.95 (wgpu 29, under agg-gui-shell / agg-gui-web-shell, needs 1.87).
