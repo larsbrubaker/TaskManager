@@ -68,6 +68,15 @@ impl Worker {
         })
     }
 
+    /// A sampler wake invalidates layout. Consume its readings before widgets
+    /// rebuild, so the wake itself can show the fresh sample. A paint-only
+    /// frame must keep the values used for its existing layout.
+    pub fn before_frame(&mut self, state: &AppState, needs_layout: bool) {
+        if needs_layout {
+            self.drain(state);
+        }
+    }
+
     pub fn drain(&mut self, state: &AppState) {
         // Wake the sleeping worker immediately. Keep the producer, history and
         // previous provider counters intact when changing the next deadline.
@@ -106,6 +115,34 @@ impl Worker {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn queued_sample_reaches_the_first_layout_after_wake() {
+        let state = AppState::new();
+        let source = AppState::new();
+        source.start_demo();
+        let data = source.telemetry().unwrap();
+        state.start_native(data.machine().clone());
+        let (send, updates) = mpsc::sync_channel(1);
+        let (commands, _receive) = mpsc::channel();
+        let mut worker = Worker {
+            updates,
+            commands,
+            interval: state.settings().interval,
+        };
+        send.send(Update {
+            machine: None,
+            services: None,
+            snapshot: data.latest().unwrap().clone(),
+        })
+        .unwrap();
+        worker.before_frame(&state, false);
+        assert_eq!(state.telemetry().unwrap().generation(), 0);
+        worker.before_frame(&state, true);
+        assert_eq!(state.telemetry().unwrap().generation(), 1);
+        worker.drain(&state);
+        assert_eq!(state.telemetry().unwrap().history().samples_recorded(), 1);
+    }
 
     #[test]
     fn native_worker_delivers_machine_and_successive_samples() {

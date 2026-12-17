@@ -455,8 +455,9 @@ row; graphs break the line across non-`Value` samples.
   `Arc<MachineInfo>`, health) ingests them. `Sampler` composes both on one thread.
 - Natively the `SampleProducer` runs on a worker thread and hands `Arc<Snapshot>`s to
   the UI's `TelemetryState` through a bounded channel. The worker wakes agg-gui's UI
-  queue and the host drains the channel on idle. Both demo shells step the `Sampler` from
-  the frame clock.
+  queue. The host drains the channel before layout so the first frame can show the new
+  readings. Idle passes still drain it when painting is suspended or a sample arrives
+  during paint. Both demo shells step the `Sampler` from the frame clock.
 
 ### 4.3 Providers: the platform seam
 

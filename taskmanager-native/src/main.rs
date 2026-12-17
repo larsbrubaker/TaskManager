@@ -207,6 +207,12 @@ struct AppHost {
 }
 
 impl ShellHost for AppHost {
+    fn on_frame(&mut self, _app: &mut App, frame: &agg_gui_shell::Frame) {
+        if let Some(worker) = &mut self.worker {
+            worker.before_frame(&self.state, frame.needs_layout);
+        }
+    }
+
     fn on_idle(&mut self, _app: &mut App, control: &mut ShellControl<'_>) {
         if let Some(worker) = &mut self.worker {
             worker.drain(&self.state);
