@@ -59,11 +59,18 @@ impl Timeline {
 pub(crate) struct SampleTime {
     pub start: Instant,
     pub next: Option<Instant>,
+    /// Spacing of consecutive deliveries on the UI clock. Capture timestamps
+    /// stay independent so inspection and recording use the true sample times.
+    pub delivery_gap: Option<Duration>,
 }
 
 impl From<Instant> for SampleTime {
     fn from(start: Instant) -> Self {
-        Self { start, next: None }
+        Self {
+            start,
+            next: None,
+            delivery_gap: None,
+        }
     }
 }
 
@@ -138,7 +145,15 @@ impl TelemetryState {
         self.history.record(&snapshot);
         self.timeline
             .push(snapshot.taken_at, self.history.capacity());
-        self.sampled_at = Some(agg_gui::clock::now().into());
+        let start = agg_gui::clock::now();
+        self.sampled_at = Some(SampleTime {
+            start,
+            next: None,
+            delivery_gap: self
+                .sampled_at
+                .filter(|last| last.next.is_none())
+                .and_then(|last| start.checked_duration_since(last.start)),
+        });
         self.health = snapshot.health.clone();
         self.previous = self.latest.replace(snapshot);
         true

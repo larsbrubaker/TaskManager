@@ -390,6 +390,7 @@ impl AppState {
                     view.data.sampled_at = Some(crate::telemetry::state::SampleTime {
                         start,
                         next: Some(deadline),
+                        delivery_gap: None,
                     });
                 }
             }

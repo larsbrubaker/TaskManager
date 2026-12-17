@@ -72,7 +72,16 @@ impl Transition {
     ) -> Self {
         let mut slide = Self::at(0., 1., mode, time);
         if time.next.is_none() {
-            slide.duration = interval.as_secs_f64();
+            // The producer keeps its original cadence when a reading is
+            // late. Spread that small delay across the incoming slide so
+            // the next on-time sample doesn't skip its last few frames.
+            // Treat a longer stall as a fresh start and cap speed at 1.2×.
+            let late = time
+                .delivery_gap
+                .and_then(|gap| gap.checked_sub(interval))
+                .filter(|delay| *delay <= interval / 6)
+                .unwrap_or_default();
+            slide.duration = (interval - late).as_secs_f64();
             slide.curve = Curve::Linear;
         }
         slide
@@ -241,6 +250,63 @@ impl Transition {
 mod tests {
     use super::*;
     #[test]
+    fn late_live_reading_leaves_at_most_two_frames_at_the_next_sample() {
+        use crate::{AppState, Snapshot};
+        let _clock = clock::scoped_virtual(None);
+        for mode in [Motion::Fps30, Motion::Fps60, Motion::Fps120] {
+            let state = AppState::new();
+            state.start_native(Default::default());
+            let deliver = |generation, delay| {
+                let mut sample = Snapshot::new(clock::now());
+                sample.generation = generation;
+                clock::advance(Duration::from_millis(delay));
+                state.ingest(sample.into());
+                let at = state.telemetry().unwrap().sampled_at.unwrap();
+                Transition::history(mode, at, Duration::from_secs(1))
+            };
+            deliver(1, 0);
+            clock::advance(Duration::from_secs(1));
+            let mut graph = deliver(2, 80);
+            assert_eq!(graph.tick(), 0.);
+            let frame = Duration::from_secs_f64(1. / f64::from(mode.fps()));
+            clock::advance(Duration::from_millis(920) - frame);
+            let remaining = (1. - graph.tick()) * f64::from(mode.fps());
+            eprintln!("{mode:?} remaining frames {remaining:.2}");
+            assert!((0.5..=2.).contains(&remaining));
+            clock::advance(frame);
+            assert_eq!(deliver(3, 0).tick(), 0.);
+        }
+    }
+
+    #[test]
+    fn late_live_correction_excludes_pauses_replay_and_meter_easing() {
+        use crate::telemetry::state::SampleTime;
+        let _clock = clock::scoped_virtual(None);
+        let mode = Motion::Fps60;
+        let interval = Duration::from_secs(1);
+        let start = clock::now();
+        let timing = |ms| SampleTime {
+            start,
+            delivery_gap: Some(Duration::from_millis(ms)),
+            next: None,
+        };
+        for gap in [0, 920, 1000, 2000, 60000] {
+            assert_eq!(
+                Transition::history(mode, timing(gap), interval).duration,
+                1.
+            );
+        }
+        let late = timing(1080);
+        assert_eq!(Transition::at(0., 1., mode, late).duration, 0.36);
+        assert_eq!(Transition::history(Motion::Off, late, interval).tick(), 1.);
+        let replay = SampleTime {
+            next: Some(start + interval),
+            ..late
+        };
+        assert_eq!(Transition::history(mode, replay, interval).duration, 0.36);
+    }
+
+    #[test]
     fn playback_settles_before_the_deadline_at_each_rate() {
         use crate::telemetry::state::SampleTime;
         let _clock = clock::scoped_virtual(None);
@@ -249,6 +315,7 @@ mod tests {
             let window = |ms| SampleTime {
                 start,
                 next: Some(start + Duration::from_millis(ms)),
+                delivery_gap: None,
             };
             let mut slide = Transition::at(0., 1., mode, window(125));
             let mut gap = Transition::at(0., 1., mode, window(3000));

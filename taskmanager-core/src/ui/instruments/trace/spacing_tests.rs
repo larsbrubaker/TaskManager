@@ -77,3 +77,44 @@ fn shaded_area_breaks_at_a_missing_reading_even_in_motion() {
         ));
     }
 }
+
+#[test]
+fn late_live_sample_finishes_on_the_original_boundary_in_every_spacing() {
+    use super::motion::paint;
+    use crate::telemetry::state::SampleTime;
+    use agg_gui::clock;
+    use std::time::Duration;
+    let _time = clock::scoped_virtual(None);
+    let mut history = History::default();
+    for i in 0..245 {
+        history.push(Reading::Value((i * 17 % 100) as f32));
+    }
+    for (spacing, compress) in [
+        (Spacing::Fit, false),
+        (Spacing::Px8, false),
+        (Spacing::Fit, true),
+    ] {
+        let timing = SampleTime {
+            delivery_gap: Some(Duration::from_millis(1080)),
+            ..clock::now().into()
+        };
+        let build = || {
+            TraceGraph::new(Channel::Cpu)
+                .styled(Settings {
+                    spacing,
+                    compress,
+                    ..Settings::default()
+                })
+                .with_trace(Channel::Cpu, Some(&history), 100.)
+        };
+        let mut live = build().sampled(Some(timing));
+        let settled = paint(&mut build().still());
+        let start = paint(&mut live);
+        clock::advance(Duration::from_millis(900));
+        let penultimate = paint(&mut live);
+        assert!(penultimate != start && penultimate != settled);
+        clock::advance(Duration::from_millis(20));
+        assert!(paint(&mut live) == settled);
+        assert!(live.next_draw_deadline().is_none());
+    }
+}

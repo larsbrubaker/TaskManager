@@ -8,7 +8,7 @@ decompile or reuse TMOG code, and we ship under our own name, logo and copy.
 
 **Status · 2026-12-16** — All 14 sidebar destinations have initial working views.
 Native sampling runs on a worker with bounded delivery. The browser and native demo
-step a seeded sampler on the UI clock. Live traces scroll at constant speed for the full sample interval.
+step a seeded sampler on the UI clock. Live traces scroll linearly between readings. When delivery runs late by up to one sixth of an interval, the next slide recovers that time gradually so an on-time reading can follow without a jump. Longer stalls restart at normal speed. This adjustment leaves recorded times, replay and meter easing unchanged.
 Dashboard meters ease over 360 ms. Uncompressed live charts keep moving during inspection. A stationary pointer follows the nearest visible sample as the chart scrolls. Linked plots and CPU labels use the source chart’s spacing and sample clock. The default Recent detail time axis gradually expands the most recent intervals on the right. Even spacing and fixed pixel pitches are available in Graphs.
 Performance opens on Logical CPUs when available. Profiles remember the page, device and CPU view. Taller windows give the CPU plots more space. Fixed-scale grids with at least eight cores reuse the moving trace between endpoints. On the 2× offscreen GPU benchmark, mean Performance frame times fell from 10–19 ms to 5–6 ms across two runs in each theme. Missing samples break traces
 and their shading. In compressed mode, incoming samples merge into the first
