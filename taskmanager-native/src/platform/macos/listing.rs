@@ -139,7 +139,7 @@ pub(crate) fn rows(mut owner: impl FnMut(u32) -> Reading<String>) -> Option<Vec<
         .ok()?;
     let own_pid = std::process::id();
     let mut verified = false;
-    for record in bytes.chunks_exact(KINFO_PROC_SIZE) {
+    for record in bytes.as_chunks::<KINFO_PROC_SIZE>().0 {
         let number = |i| Some(i32::from_ne_bytes(record.get(i..i + 4)?.try_into().ok()?));
         let pid = number(PID)?;
         if pid == 0 {
