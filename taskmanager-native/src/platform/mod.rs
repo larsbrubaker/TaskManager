@@ -372,15 +372,19 @@ impl TelemetryProvider for NativeProvider {
         }
         timer.mark("networks");
         snapshot.sensors = self.components.sample(now);
-        #[cfg(target_os = "macos")]
-        self.residency.sample(&mut snapshot.sensors);
         timer.mark("sensors");
+        #[cfg(target_os = "macos")]
+        {
+            self.residency.sample(&mut snapshot.sensors);
+            timer.mark("residency");
+        }
         snapshot.power = power::sample();
+        timer.mark("power");
         #[cfg(target_os = "macos")]
         {
             self.smc.sample(now, &mut snapshot);
+            timer.mark("smc");
         }
-        timer.mark("power");
         snapshot.uptime = match System::uptime() {
             0 => Reading::Unavailable,
             secs => Reading::Value(Duration::from_secs(secs)),
