@@ -151,7 +151,7 @@ impl Device {
         style: Settings,
         fonts: &crate::Fonts,
     ) -> TraceGraph {
-        self.graph(data, style).on_dark_panel().count_axes(
+        self.graph(data, style).count_axes(
             fonts,
             self.prior_ceiling.unwrap_or(self.ceiling),
             self.ceiling,
@@ -164,7 +164,7 @@ impl Device {
         style: Settings,
         fonts: &crate::Fonts,
     ) -> TraceGraph {
-        self.graph(data, style).on_dark_panel().watt_axes(
+        self.graph(data, style).watt_axes(
             fonts,
             self.prior_ceiling.unwrap_or(self.ceiling),
             self.ceiling,

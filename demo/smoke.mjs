@@ -188,9 +188,9 @@ try {
       await hold(326, 526); // Performance → Energy across a live sample
       await waitForKey("energy", [255, 208, 60], {x: 505, y: 149, width: 13, height: 10});
       assert(!neural.equals(await heading()), "Energy did not open");
-      const metric = () => page.screenshot({clip: { x: 502, y: 411, width: 222, height: 22 }});
+      const metric = () => page.screenshot({clip: { x: 502, y: 524, width: 222, height: 22 }});
       const demand = await metric();
-      await hold(1168, 422);
+      await hold(1168, 535);
       await page.waitForTimeout(550);
       await page.mouse.move(1070, 236);
       await page.waitForTimeout(200);

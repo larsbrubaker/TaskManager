@@ -58,7 +58,7 @@ with `--cooling --animation`. On a fan-equipped Mac, check the live readings wit
 
 On Macs with AppleSMC PSTR, Energy plots measured system power with a
 moving watt scale. Average and peak use uncompressed readings in the selected
-history. Power & Freq links to Energy. Without watts, power source, charge,
+history. Power & Freq links to Energy. Energy, hotspot, temperature and fan histories grow with the window and follow the active theme. Set TASKMANAGER_SENSOR_LAYOUT to an existing directory when running the sensor_layout test to capture both themes at three window heights. Without watts, power source, charge,
 energy saver, thermal state and process rankings remain available when supported. macOS reports interrupt and CPU package idle wakeups/sec in Energy and Properties (`--wakeups --animation`). The native process test compares ri_pkg_idle_wkups against independent V2 readings and follows the top row into Properties. Power cards wrap into pairs when the localized readings need more space.
 The five busiest visible processes link to Processes. Bars track PID and start
 time. Demo, native, Properties and replay share the unitless score in the README.

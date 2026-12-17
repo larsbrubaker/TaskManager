@@ -69,7 +69,6 @@ pub(super) fn detail(
     } else {
         TraceGraph::new(Channel::Thermals)
             .styled(style)
-            .on_dark_panel()
             .sampled(data.sampled_at)
             .temperature(data.history().get(&device.id), Some(fonts), fit)
     };
@@ -86,14 +85,25 @@ pub(super) fn detail(
         })
         .with_name("thermal-plot");
     let accent = if style.colored {
-        ChannelPalette::for_look(true).color(device.channel)
+        ink(device.channel)
     } else {
-        crate::theme::visuals(true).text_color
+        current_visuals().text_color
     };
-    let plot = instrument_card(column().add_flex(Box::new(graph), 1.), accent);
-    body = body
-        .add(Box::new(legend))
-        .add(fixed(if overview { 176. } else { 262. }, plot));
+    let plot = instrument_card_on(
+        column().add_flex(Box::new(graph), 1.),
+        accent,
+        current_visuals().window_fill,
+    );
+    // On the overview share extra height with the sensor grid. A single
+    // sensor only needs the header, controls and one statistics row.
+    let height = agg_gui::widget::current_viewport().height.round();
+    let spare = (height - 700.).max(0.);
+    let plot_height = if overview {
+        176. + (spare * 0.5).floor()
+    } else {
+        (height - 330.).max(262.)
+    };
+    body = body.add(Box::new(legend)).add(fixed(plot_height, plot));
     let chip = |id: &str, title: &str, text: &str, color: Color| {
         let title = row()
             .with_gap(6.)
@@ -193,6 +203,7 @@ pub(super) fn detail(
         .iter()
         .filter(|d| matches!(d.id, Id::Sensor(_)) && !d.is_fan())
         .collect();
+    let card_height = 99. + (spare * 0.5 / sensors.len().div_ceil(2).max(1) as f64).floor();
     for pair in sensors.chunks(2) {
         let mut cards = row().with_v_anchor(VAnchor::STRETCH);
         for sensor in pair {
@@ -250,7 +261,7 @@ pub(super) fn detail(
         if pair.len() == 1 {
             cards = cards.add_flex(Box::new(agg_gui::Spacer::new()), 1.);
         }
-        body = body.add(fixed(99., Box::new(cards)));
+        body = body.add(fixed(card_height, Box::new(cards)));
     }
     Box::new(body)
 }

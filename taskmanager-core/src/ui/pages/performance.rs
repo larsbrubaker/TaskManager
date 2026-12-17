@@ -188,7 +188,10 @@ fn live_detail(state: &AppState, fonts: &Fonts, pane: Rc<Pane>) -> View {
                 let device = key.device();
                 let height = if matches!(
                     device,
-                    Id::DiskRead(_)
+                    Id::SystemPower
+                        | Id::Hotspot
+                        | Id::Sensor(_)
+                        | Id::DiskRead(_)
                         | Id::NetRx(_)
                         | Id::MemoryUsed
                         | Id::CpuTotal
@@ -202,7 +205,7 @@ fn live_detail(state: &AppState, fonts: &Fonts, pane: Rc<Pane>) -> View {
                 (
                     key.device_version(),
                     height > 0 && transfer::narrow(),
-                    matches!(device, Id::GpuUtil(_) | Id::NpuActive(_))
+                    matches!(device, Id::GpuUtil(_) | Id::NpuActive(_) | Id::SystemPower)
                         .then(|| accelerator::width(&key)),
                     pane.transfer.metric.get(),
                     key.settings_version(),

@@ -74,10 +74,11 @@ pub(super) fn detail(
 ) -> View {
     let style = state.settings();
 
+    let mut summary = super::super::power::summary(state, fonts, true);
     if !d.traces.is_empty() {
-        let v = crate::theme::visuals(true);
+        let v = current_visuals();
         let accent = if style.colored {
-            ChannelPalette::for_look(true).color(Channel::Energy)
+            ink(Channel::Energy)
         } else {
             v.text_color
         };
@@ -140,13 +141,21 @@ pub(super) fn detail(
             ),
             1.,
         );
-        body = body.add(fixed(178., instrument_card(chart, accent)));
+        // Keep the five ranking rows, caption, title and window chrome in
+        // view. The power cards may wrap or be absent on a desktop.
+        let width = accelerator::width(state) as f64;
+        let cards = summary.layout(agg_gui::Size::new(width, f64::MAX)).height;
+        let height = agg_gui::widget::current_viewport().height.round() - 430. - cards;
+        body = body.add(fixed(
+            height.max(178.),
+            instrument_card_on(chart, accent, v.window_fill),
+        ));
     } else {
         body = body.add(Box::new(
             label(fonts, fonts.tr("System power unavailable"), 13.).with_dim(true),
         ));
     }
-    Box::new(body.add(super::super::power::summary(state, fonts, true)))
+    Box::new(body.add(summary))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]

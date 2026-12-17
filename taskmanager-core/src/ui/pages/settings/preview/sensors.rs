@@ -86,7 +86,7 @@ pub(super) fn plot(
                 fan.channel,
                 "Fan speed",
                 "settings-fan",
-                fan.fan_graph(data, prefs, f),
+                fan.fan_graph(data, prefs, f).on_dark_panel(),
             )
         }
         _ => return None,
