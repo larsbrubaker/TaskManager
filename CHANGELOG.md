@@ -2,6 +2,13 @@
 
 All notable changes to TaskManager are documented here.
 
+## 0.2.7
+
+- Linked graphs and their readouts now use the same animation time, keeping the inspection markers aligned on slow frames.
+- Settings remembers the source for each graph across restarts. The Settings page and floating window keep separate choices.
+- On Windows, Startup Apps shows eligible scheduled tasks triggered by any sign-in. These entries are read-only.
+- On macOS, TaskManager reuses the process list buffer and retries the read if the list outgrows it.
+
 ## 0.2.6
 
 - Live readings appear on the first frame that lays out a new sample. This reduces extra redraws when animation is off.
