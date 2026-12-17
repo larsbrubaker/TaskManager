@@ -57,7 +57,9 @@ fn histories_grow_in_place_in_both_themes() {
                 let row = (height as f64 - r.y - r.height / 2.) as usize;
                 let start = (row * 1242 + r.x as usize) * 4;
                 let bright = pixels[start..start + r.width as usize * 4]
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .filter(|pixel| pixel[1] > 150)
                     .count();
                 assert_eq!(
