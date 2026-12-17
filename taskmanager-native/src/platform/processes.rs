@@ -37,7 +37,7 @@ use taskmanager_core::{ProcessKey, ProcessTable, Reading};
 
 use super::os;
 use super::os_api::{Identity, StampError, ThreadInfo};
-use super::rates::{per_second, CounterTracker};
+use super::rates::{delta_between, per_second, CounterTracker};
 
 /// A process key's start stamp when the OS stamp is unreadable: sysinfo's start time
 /// (whole seconds since the epoch) in microseconds. Good enough to key a table row; the
@@ -146,12 +146,18 @@ impl IdentityCache {
     }
 }
 
+/// A missing field breaks only that counter's baseline for the next tick.
+#[derive(Clone, Copy, Default)]
+struct Totals {
+    cpu_ms: Option<u64>,
+    read: Option<u64>,
+    written: Option<u64>,
+}
+
 pub struct ProcessSampler {
     identities: IdentityCache,
     names: NameLookup<Uid>,
-    cpu_ms: CounterTracker<ProcessKey>,
-    disk_read: CounterTracker<ProcessKey>,
-    disk_written: CounterTracker<ProcessKey>,
+    totals: CounterTracker<ProcessKey, Totals>,
     classifier: os::AppClassifier,
 }
 
@@ -160,9 +166,7 @@ impl ProcessSampler {
         Self {
             identities: IdentityCache::new(os::CACHE_IDENTITY),
             names: NameLookup::default(),
-            cpu_ms: CounterTracker::default(),
-            disk_read: CounterTracker::default(),
-            disk_written: CounterTracker::default(),
+            totals: CounterTracker::default(),
             classifier: os::AppClassifier::new(),
         }
     }
@@ -182,9 +186,7 @@ impl ProcessSampler {
             issues.push(format!("application detection unavailable: {why}"));
         }
         self.identities.begin_tick();
-        self.cpu_ms.begin_tick();
-        self.disk_read.begin_tick();
-        self.disk_written.begin_tick();
+        self.totals.begin_tick();
         self.names.begin_tick();
         #[cfg(target_os = "macos")]
         if let Some(rows) = os::listing::rows(|uid| {
@@ -309,13 +311,10 @@ impl ProcessSampler {
                 row.disk_total_read = Reading::Value(read);
                 row.disk_total_written = Reading::Value(written);
             }
-            self.disk_rates(row, elapsed);
-            if let Some(total) = row.cpu_split.and_then(|t| t.user.checked_add(t.kernel)) {
-                row.cpu_time = Reading::Value(total);
-                if let Ok(ms) = u64::try_from(total.as_millis()) {
-                    row.cpu_pct = cpu_share(self.cpu_ms.delta(row.key, ms), elapsed, logical_cpus);
-                }
-            }
+            let total = row.cpu_split.and_then(|t| t.user.checked_add(t.kernel));
+            row.cpu_time = total.into();
+            let ms = total.and_then(|time| u64::try_from(time.as_millis()).ok());
+            self.apply_rates(row, ms, elapsed, logical_cpus);
             thread_sum = thread_sum
                 .zip(row.threads.into_value())
                 .map(|(sum, n)| sum + u64::from(n));
@@ -343,8 +342,6 @@ impl ProcessSampler {
         if denied {
             return;
         }
-        let key = row.key;
-        row.cpu_pct = cpu_share(self.cpu_ms.delta(key, cpu_ms), elapsed, logical_cpus);
         row.cpu_time = Reading::Value(Duration::from_millis(cpu_ms));
         row.memory = Reading::Value(memory);
         #[cfg(any(target_os = "macos", windows))]
@@ -352,16 +349,34 @@ impl ProcessSampler {
             row.disk_total_read = Reading::Value(read);
             row.disk_total_written = Reading::Value(written);
         }
-        self.disk_rates(row, elapsed);
+        self.apply_rates(row, Some(cpu_ms), elapsed, logical_cpus);
     }
 
-    fn disk_rates(&mut self, row: &mut ProcessRow, elapsed: Option<Duration>) {
-        let key = row.key;
-        if let Reading::Value(read) = row.disk_total_read {
-            row.disk_read_bps = self.disk_read.rate(key, read, elapsed);
+    fn apply_rates(
+        &mut self,
+        row: &mut ProcessRow,
+        cpu_ms: Option<u64>,
+        elapsed: Option<Duration>,
+        cpus: usize,
+    ) {
+        let totals = Totals {
+            cpu_ms,
+            read: row.disk_total_read.into_value(),
+            written: row.disk_total_written.into_value(),
+        };
+        let previous = self
+            .totals
+            .record(row.key, totals)
+            .copied()
+            .unwrap_or_default();
+        if let Some(ms) = cpu_ms {
+            row.cpu_pct = cpu_share(delta_between(previous.cpu_ms, ms), elapsed, cpus);
         }
-        if let Reading::Value(written) = row.disk_total_written {
-            row.disk_write_bps = self.disk_written.rate(key, written, elapsed);
+        if let Some(read) = totals.read {
+            row.disk_read_bps = per_second(delta_between(previous.read, read), elapsed);
+        }
+        if let Some(written) = totals.written {
+            row.disk_write_bps = per_second(delta_between(previous.written, written), elapsed);
         }
     }
 }
@@ -445,6 +460,62 @@ impl<K: std::hash::Hash + Eq> NameLookup<K> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn process_rates_keep_separate_baselines_for_missing_counters_and_reused_pids() {
+        let mut sampler = ProcessSampler::new();
+        let mut tick = |stamp, cpu, reads: Option<u64>, writes: Option<u64>| {
+            sampler.totals.begin_tick();
+            let mut row = ProcessRow::new(ProcessKey::new(42, stamp), "example");
+            row.disk_total_read = reads.into();
+            row.disk_total_written = writes.into();
+            sampler.apply_rates(&mut row, cpu, Some(Duration::from_secs(1)), 2);
+            (row.cpu_pct, row.disk_read_bps, row.disk_write_bps)
+        };
+        use Reading::{Unavailable, Value};
+        let gap = (Unavailable, Unavailable, Unavailable);
+        assert_eq!(tick(1, Some(100), Some(1), Some(10)), gap);
+        assert_eq!(
+            tick(1, Some(200), None, Some(11)),
+            (Value(5.0), Unavailable, Value(1.0))
+        );
+        assert_eq!(tick(1, None, Some(2), Some(4)), gap);
+        assert_eq!(
+            tick(1, Some(300), Some(4), Some(4)),
+            (Unavailable, Value(2.0), Value(0.0))
+        );
+        assert_eq!(tick(2, Some(400), Some(6), Some(8)), gap);
+    }
+
+    #[test]
+    fn process_rates_for_a_full_table() {
+        let mut sampler = ProcessSampler::new();
+        let mut rows: Vec<_> = (1..=850)
+            .map(|pid| ProcessRow::new(ProcessKey::new(pid, 1), "example"))
+            .collect();
+        let measure = std::env::var_os("TASKMANAGER_STATS").is_some();
+        let ticks = if measure { 1000_u32 } else { 3 };
+        for _ in 0..if measure { 4 } else { 1 } {
+            let start = std::time::Instant::now();
+            for n in 0..u64::from(ticks) {
+                sampler.totals.begin_tick();
+                for row in &mut rows {
+                    row.disk_total_read = Reading::Value(n);
+                    row.disk_total_written = Reading::Value(2 * n);
+                    sampler.apply_rates(row, Some(n), Some(Duration::from_secs(1)), 10);
+                    std::hint::black_box(&*row);
+                }
+            }
+            if measure {
+                eprintln!("850 process rates per tick {:?}", start.elapsed() / ticks);
+            }
+            for row in &rows {
+                assert_eq!(row.disk_read_bps, Reading::Value(1.0));
+                assert_eq!(row.disk_write_bps, Reading::Value(2.0));
+                assert_eq!(row.cpu_pct, Reading::Value(0.01));
+            }
+        }
+    }
 
     #[test]
     fn cpu_share_is_of_the_whole_machine_and_clamped() {

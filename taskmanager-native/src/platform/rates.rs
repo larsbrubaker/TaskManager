@@ -15,12 +15,12 @@ use taskmanager_core::Reading;
 
 /// Previous totals per key, swapped each tick so keys that vanished are forgotten.
 #[derive(Debug)]
-pub struct CounterTracker<K> {
-    previous: HashMap<K, u64>,
-    current: HashMap<K, u64>,
+pub struct CounterTracker<K, V = u64> {
+    previous: HashMap<K, V>,
+    current: HashMap<K, V>,
 }
 
-impl<K> Default for CounterTracker<K> {
+impl<K, V> Default for CounterTracker<K, V> {
     fn default() -> Self {
         Self {
             previous: HashMap::new(),
@@ -29,17 +29,25 @@ impl<K> Default for CounterTracker<K> {
     }
 }
 
-impl<K: Hash + Eq> CounterTracker<K> {
+impl<K: Hash + Eq, V> CounterTracker<K, V> {
     /// Start a new sample: this tick's totals become the previous ones.
     pub fn begin_tick(&mut self) {
-        self.previous = std::mem::take(&mut self.current);
+        std::mem::swap(&mut self.previous, &mut self.current);
+        self.current.clear();
     }
 
+    /// Keep only adjacent samples, reusing both maps across ticks.
+    pub fn record(&mut self, key: K, total: V) -> Option<&V> {
+        let previous = self.previous.get(&key);
+        self.current.insert(key, total);
+        previous
+    }
+}
+
+impl<K: Hash + Eq> CounterTracker<K> {
     /// Record `total` for `key`; return the change since the previous tick.
     pub fn delta(&mut self, key: K, total: u64) -> Reading<u64> {
-        let previous = self.previous.get(&key).copied();
-        self.current.insert(key, total);
-        delta_between(previous, total)
+        delta_between(self.record(key, total).copied(), total)
     }
 
     /// Record `total` for `key`; return its change per second over `elapsed`.
@@ -68,6 +76,21 @@ pub fn per_second(delta: Reading<u64>, elapsed: Option<Duration>) -> Reading<f64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn process_rates_reuse_capacity_without_reviving_expired_keys() {
+        let mut tracker = CounterTracker::default();
+        for _ in 0..2 {
+            tracker.begin_tick();
+            for key in 0..850 {
+                tracker.delta(key, 1);
+            }
+        }
+        tracker.begin_tick();
+        assert!(tracker.current.capacity() >= 850);
+        tracker.begin_tick();
+        assert_eq!(tracker.delta(1, 9), Reading::Unavailable);
+    }
 
     #[test]
     fn first_sample_is_unavailable_then_rates_follow() {
