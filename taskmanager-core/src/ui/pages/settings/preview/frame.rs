@@ -105,6 +105,6 @@ impl Preview {
         )
         .with_h_anchor(HAnchor::STRETCH)
         .with_v_anchor(VAnchor::STRETCH);
-        fixed(navigation::PREVIEW, Box::new(graph))
+        Box::new(graph)
     }
 }

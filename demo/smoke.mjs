@@ -380,19 +380,19 @@ try {
   // Settings
   await page.waitForTimeout(450);
   await page.screenshot({ path: `${output}/web-settings.png` });
-  await page.mouse.click(1085, 570); // Smooth curves
+  await page.mouse.click(1085, 650); // Smooth curves
   await page.waitForFunction(key => JSON.parse(localStorage.getItem(key))?.smooth === false, saved);
   await page.mouse.click(590, 74); // Graphs
   await page.waitForTimeout(480);
   await waitForKey("cpu", [90, 220, 100]);
   // Compare the static picker caption, excluding the live values in the legend.
-  const previewName = () => page.screenshot({ clip: { x: 475, y: 256, width: 155, height: 14 } });
+  const previewName = () => page.screenshot({ clip: { x: 475, y: 336, width: 155, height: 14 } });
   // Every CPU source has the same green key. Check the static part of
   // the legend as well, so we cannot capture the previous plot mid-fade.
   const legendPrefix = () => page.screenshot({ clip: { x: 397, y: 120, width: 24, height: 19 } });
   const overallPrefix = await legendPrefix();
   async function selectCpu(steps, name) {
-    await page.mouse.click(620, 263);
+    await page.mouse.click(620, 343);
     for (let i = 0; i < Math.abs(steps); ++i) {
       await page.keyboard.press(steps > 0 ? "ArrowDown" : "ArrowUp");
     }
@@ -414,14 +414,14 @@ try {
   const cpuCore = await selectCpu(2, "core");
   assert(!overallCpu.equals(cpuClass), "CPU class selection stayed on Overall");
   assert(!cpuClass.equals(cpuCore) && !overallCpu.equals(cpuCore), "Logical CPU did not appear");
-  await page.mouse.click(620, 263);
+  await page.mouse.click(620, 343);
   for (let i = 0; i < 10; i++) await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await page.mouse.move(810, 172);
   await waitForKey("load-average", [76, 188, 240]);
   await page.screenshot({path: `${output}/web-settings-load.png`});
   const loadCaption = await previewName();
-  await page.mouse.click(620, 263);
+  await page.mouse.click(620, 343);
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await page.mouse.move(810, 172);
@@ -452,26 +452,26 @@ try {
   await page.mouse.move(1190, 35);
   await waitForSettingsTitle(290);
   await waitForKey("restored-cpu", [90, 220, 100]);
-  await page.mouse.click(738, 263); // GPU
+  await page.mouse.click(738, 343); // GPU
   await waitForKey("gpu", [79, 166, 255]);
   await page.mouse.move(1070, 182);
   await page.waitForTimeout(200);
   await page.screenshot({path: `${output}/web-settings-gpu.png`});
   // Check the engine key on the second graph. The GPU key stays
   // blue through every engine choice, including the memory overview.
-  await page.mouse.click(620, 263);
+  await page.mouse.click(620, 343);
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await page.mouse.move(1070, 182);
   await waitForKey("tiler", [255, 122, 69], {x: 746, y: 125, width: 13, height: 10});
   await page.screenshot({path: `${output}/web-settings-tiler.png`});
-  await page.mouse.click(787, 263); // NPU
+  await page.mouse.click(787, 343); // NPU
   await waitForKey("npu", [255, 122, 69]);
   await page.mouse.move(870, 185);
   await page.waitForTimeout(200);
   await page.screenshot({ path: `${output}/web-settings-npu.png` });
-  await page.mouse.click(844, 263); // Memory
+  await page.mouse.click(844, 343); // Memory
   await waitForKey("memory", [224, 106, 242]);
   await page.mouse.move(1065, 180);
   await page.waitForTimeout(250);
@@ -479,7 +479,7 @@ try {
   // Memory size and page backing use magenta. Check the static legend
   // prefix before continuing with the activity charts.
   const usageLegend = await legendPrefix();
-  await page.mouse.click(620, 263);
+  await page.mouse.click(620, 343);
   await page.keyboard.press("ArrowDown"); // Compressor
   await page.keyboard.press("ArrowDown"); // Page backing
   await page.keyboard.press("Enter");
@@ -494,7 +494,7 @@ try {
   await page.screenshot({ path: `${output}/web-preview-backing.png` });
   for (const name of ["page-lists", "cache", "free-pages"]) {
     const previous = await legendPrefix();
-    await page.mouse.click(620, 263);
+    await page.mouse.click(620, 343);
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
     await page.mouse.move(860, 180);
@@ -509,12 +509,12 @@ try {
   }
   // Composition has a two-row legend. Check both app memory and the
   // compressed RAM key on the lower row before moving on to page counts.
-  await page.mouse.click(620, 263);
+  await page.mouse.click(620, 343);
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await page.mouse.move(860, 180);
   await waitForKey("composition", [224, 106, 242], { x: 378, y: 118, width: 13, height: 10 });
-  await waitForKey("compressed", [255, 208, 60], { x: 378, y: 214, width: 13, height: 10 });
+  await waitForKey("compressed", [255, 208, 60], { x: 378, y: 294, width: 13, height: 10 });
   await page.screenshot({ path: `${output}/web-preview-composition.png` });
   // Page counts have their own scales and legend colors.
   for (const [name, color] of [
@@ -524,18 +524,18 @@ try {
     ["faults", [90, 220, 100]],
     ["reuse", [76, 188, 240]],
   ]) {
-    await page.mouse.click(620, 263);
+    await page.mouse.click(620, 343);
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
     await page.mouse.move(860, 180);
     await waitForKey(name, color);
     await page.screenshot({ path: `${output}/web-preview-${name}.png` });
   }
-  await page.mouse.click(903, 263); // Disk
+  await page.mouse.click(903, 343); // Disk
   await waitForKey("disk", [60, 207, 174]);
   // The timing view splits the preview into three equal plots. Check
   // all three keys so a missing counter cannot pass as a layout change.
-  await page.mouse.click(620, 263);
+  await page.mouse.click(620, 343);
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await page.mouse.move(920, 180);
@@ -544,7 +544,7 @@ try {
   await waitForKey("disk-activity", [60, 207, 174], {x: 378, y: 118, width: 13, height: 10});
   await page.screenshot({ path: `${output}/web-settings-disk.png` });
   // Read and write latency share a scale. Queue depth has its own scale.
-  await page.mouse.click(620, 263);
+  await page.mouse.click(620, 343);
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await page.mouse.move(920, 180);
@@ -552,14 +552,14 @@ try {
   await waitForKey("disk-read-latency", [60, 207, 174], {x: 378, y: 118, width: 13, height: 10});
   await waitForKey("disk-queue", [224, 106, 242], {x: 869, y: 118, width: 13, height: 10});
   await page.screenshot({ path: `${output}/web-settings-latency.png` });
-  await page.mouse.click(1021, 263); // Energy
+  await page.mouse.click(1021, 343); // Energy
   await waitForKey("energy", [255, 208, 60]);
-  await page.mouse.click(1083, 263); // Thermals
+  await page.mouse.click(1083, 343); // Thermals
   await waitForKey("thermals", [255, 160, 76]);
   await page.mouse.move(820, 180);
   await page.waitForTimeout(200);
   await page.screenshot({ path: `${output}/web-settings-thermals.png` });
-  await page.mouse.click(967, 263); // Network
+  await page.mouse.click(967, 343); // Network
   await waitForKey("network", [76, 188, 240]);
   await page.mouse.move(1080, 183);
   await page.waitForTimeout(200);
@@ -568,7 +568,7 @@ try {
   await page.mouse.move(310, 225);
   await page.waitForTimeout(300);
   const primary = await previewName();
-  await page.mouse.click(620, 263);
+  await page.mouse.click(620, 343);
   await page.waitForTimeout(1150);
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
@@ -576,7 +576,7 @@ try {
   await page.waitForTimeout(400);
   assert(!primary.equals(await previewName()), "Adapter selection lost during live sampling");
   await page.screenshot({ path: `${output}/web-adapter.png` });
-  await page.mouse.click(620, 263);
+  await page.mouse.click(620, 343);
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("Enter");
   await page.mouse.move(310, 225);
@@ -589,7 +589,7 @@ try {
   await page.screenshot({ path: `${output}/web-graphs.png` });
   await waitForKey("network", [76, 188, 240]);
   const changeInterval = async (arrow, expected) => {
-    await page.mouse.click(1030, 590);
+    await page.mouse.click(1030, 670);
     await page.keyboard.press(arrow);
     await page.keyboard.press("Enter");
     await page.waitForFunction(([key, value]) =>
@@ -597,7 +597,7 @@ try {
   };
   await changeInterval("ArrowUp", "Half");
   await page.screenshot({ path: `${output}/web-sampling.png` });
-  await page.mouse.click(1085, 452); // Dashed secondary lines
+  await page.mouse.click(1085, 532); // Dashed secondary lines
   await page.waitForFunction(key => JSON.parse(localStorage.getItem(key))?.dashed === true, saved);
   await page.reload();
   await ready();
@@ -608,12 +608,12 @@ try {
   // Reload goes straight to Graphs. Return to Appearance to toggle curves.
   await page.mouse.click(440, 74);
   await page.waitForTimeout(450);
-  await page.mouse.click(1085, 570);
+  await page.mouse.click(1085, 650);
   await page.waitForFunction(key => JSON.parse(localStorage.getItem(key))?.smooth === true, saved);
   await page.mouse.click(590, 74);
   await page.waitForTimeout(480);
   await changeInterval("ArrowDown", "One");
-  await page.mouse.click(1085, 452);
+  await page.mouse.click(1085, 532);
   await page.waitForFunction(key => JSON.parse(localStorage.getItem(key))?.dashed === false, saved);
   await page.mouse.click(175, 773);
   await page.waitForFunction(key => JSON.parse(localStorage.getItem(key))?.theme === "dark", saved);
@@ -724,7 +724,7 @@ try {
   assert.equal(await reduced.evaluate(key => localStorage.getItem(key), saved), null);
   await openAppearance();
   const changeCurves = async (smooth, motion) => {
-    await reduced.mouse.click(1085, 570);
+    await reduced.mouse.click(1085, 650);
     await reduced.waitForFunction(([key, value]) =>
       JSON.parse(localStorage.getItem(key))?.smooth === value, [saved, smooth]);
     assert.equal(await reduced.evaluate(key => JSON.parse(localStorage.getItem(key)).motion, saved), motion);

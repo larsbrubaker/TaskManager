@@ -141,3 +141,49 @@ fn dragging_floating_settings_during_a_jump_preserves_the_painted_content() {
     h.frame();
     assert_eq!(h.rect("pref-smooth").y, end);
 }
+
+#[test]
+fn graph_preview_uses_spare_height_without_displacing_the_last_control() {
+    let _clock = clock::scoped_virtual(None);
+    let mut h = settings();
+    h.state
+        .edit_settings(|p| p.motion = taskmanager_core::settings::Motion::Off);
+    h.frame();
+    h.click("jump-graphs");
+    h.mark("pref-smooth");
+    let compact = h.rect("settings-preview-graph");
+    for height in [790., 980., 790.] {
+        h.size.height = height;
+        h.frame();
+        let graph = h.rect("settings-preview-graph");
+        assert!(
+            graph.height >= compact.height + 70.,
+            "{compact:?} -> {graph:?}"
+        );
+        assert!(
+            (graph.y + graph.height - compact.y - compact.height - (height - 700.)).abs() <= 1.
+        );
+        assert!(h.rect("pref-interval").y > 36.);
+        assert!(h.is_marked("pref-smooth"));
+    }
+    h.size.height = 700.;
+    h.frame();
+    assert_eq!(h.rect("settings-preview-graph"), compact);
+}
+
+#[test]
+fn pinned_about_stays_at_the_bottom_while_preview_height_changes() {
+    let _clock = clock::scoped_virtual(None);
+    let mut h = settings();
+    h.state
+        .edit_settings(|p| p.motion = taskmanager_core::settings::Motion::Off);
+    h.size.height = 770.;
+    h.frame();
+    h.click("jump-about");
+    let bottom = h.rect("pref-smooth").y;
+    for height in [740., 755., 730.] {
+        h.size.height = height;
+        h.frame();
+        assert!((h.rect("pref-smooth").y - bottom).abs() <= 1.);
+    }
+}

@@ -14,7 +14,8 @@ pub(super) const WIDTH: f64 = 780.;
 const HEIGHT: f64 = 40.;
 const TAB_FONT: f64 = 13.;
 const TAB_GAP: f64 = 4.;
-pub(super) const PREVIEW: f64 = 126.;
+const PREVIEW: f64 = 126.;
+const FRAME: &str = "settings-preview-frame";
 pub(super) struct Section {
     pub name: &'static str,
     pub icon: char,
@@ -81,6 +82,7 @@ pub(super) fn build(
         .with_h_anchor(HAnchor::STRETCH)
         .with_padding(PAD)
         .with_gap(GAP);
+    let extra = navigation.0.borrow().extra;
     let mut top = 0.;
     for (i, group) in groups.into_iter().enumerate() {
         stops.push(Stop {
@@ -89,8 +91,13 @@ pub(super) fn build(
             top,
         });
         if group.name == "Graphs" {
-            body = body.add(navigation.preview().chart(&controls.state, f));
-            top += PREVIEW + GAP;
+            let mut frame = fixed(
+                PREVIEW + extra,
+                navigation.preview().chart(&controls.state, f),
+            );
+            frame.set_name(Some(FRAME.into()));
+            body = body.add(frame);
+            top += PREVIEW + extra + GAP;
         }
         let card = navigation.card(i, group.body);
         let section = column().with_gap(6.).add(group.heading).add_flex(card, 1.);
@@ -214,6 +221,7 @@ struct Position {
     meters: meter::Previews,
     offset: Rc<Cell<f64>>,
     expected: f64,
+    extra: f64,
     limit: f64,
     pinned: bool,
     highlights: Vec<Highlight>,
@@ -287,7 +295,6 @@ impl Position {
         }
         let current = self.offset.get();
         let previous_limit = self.limit;
-        let resized = previous_limit != limit;
         self.limit = limit;
         if self.active >= stops.len() {
             self.select(0, 0., mode, agg_gui::clock::now());
@@ -319,8 +326,8 @@ impl Position {
             if index != self.active {
                 self.select(index, 0., mode, agg_gui::clock::now());
             }
-        } else if resized && self.pinned && self.slide.is_none() {
-            // A running slide already follows the new limit on each tick.
+        } else if self.pinned && self.slide.is_none() {
+            // A taller plot can move a stop even if the scroll limit is unchanged.
             self.offset.set(stops[self.active].top.round().min(limit));
         }
         if let Some(slide) = &mut self.slide {
@@ -357,6 +364,47 @@ impl Position {
     }
 }
 impl Panel {
+    // Reserve the compact Graphs card and margins first. Grow only the plot,
+    // leaving the device selector, cursor and live transition mounted.
+    fn size_preview(&mut self, height: f64) {
+        let extra = (height - 575.).clamp(0., 80.).floor();
+        let mut p = self.navigation.0.borrow_mut();
+        let delta = extra - p.extra;
+        if delta == 0. {
+            return;
+        }
+        let Some(index) = self.stops.iter().position(|s| s.name == "Graphs") else {
+            return;
+        };
+        let Some(frame) = agg_gui::widget::find_widget_by_id_mut(self.children[0].as_mut(), FRAME)
+            .and_then(|w| w.as_any_mut())
+            .and_then(|w| w.downcast_mut::<agg_gui::SizedBox>())
+        else {
+            return;
+        };
+        frame.height = Some(PREVIEW + extra);
+        self.content_height += delta;
+        for stop in &mut self.stops[index + 1..] {
+            stop.top += delta;
+        }
+        // Anchor the controls below the preview as their origin moves.
+        // Resume the remaining ease from the same painted row.
+        let current = p.offset.get();
+        if (p.pinned && p.slide.is_some() && p.active > index)
+            || (!p.pinned && current >= self.stops[index].top + PREVIEW + p.extra)
+        {
+            let offset = (current + delta).max(0.);
+            p.offset.set(offset);
+            p.expected += offset - current;
+            if let Some(jump) = &mut p.pending {
+                jump.offset += offset - current;
+            }
+            p.scroll_start = offset;
+            p.rebased_at = p.progress;
+        }
+        p.extra = extra;
+    }
+
     fn motion_deadline(&self) -> Option<web_time::Instant> {
         // A device change fades the preview without moving the section
         // or resource tabs. Keep the panel live even between samples.
@@ -446,6 +494,7 @@ impl Widget for Panel {
     }
     fn layout(&mut self, size: Size) -> Size {
         let height = (size.height - HEIGHT).max(0.);
+        self.size_preview(height);
         let limit = (self.content_height - height).max(0.);
         self.controls.sync();
         self.navigation
