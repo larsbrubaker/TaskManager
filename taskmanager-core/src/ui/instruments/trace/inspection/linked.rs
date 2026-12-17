@@ -118,6 +118,22 @@ impl Link {
 impl LinkedCursor {
     /// Index from the newest column, shared across differently sized charts.
     pub(in crate::ui) fn selection(&self) -> Option<(usize, usize)> {
+        self.selected_hit().map(|(hit, slot)| (hit.panel, slot))
+    }
+
+    // A fixed pitch preserves distance from the right edge. The fitted
+    // axes (including recent detail) preserve the fraction of the plot.
+    pub(super) fn probe(&self, width: f64) -> Option<(usize, usize, f64)> {
+        let (hit, slot) = self.selected_hit()?;
+        let pointer = if hit.style.spacing.pixels().is_some() {
+            width - (hit.width - hit.x)
+        } else {
+            width * (hit.x / hit.width)
+        };
+        Some((hit.panel, slot, pointer))
+    }
+
+    fn selected_hit(&self) -> Option<(Hit, usize)> {
         let hit = self.hit()?;
         // Resolve the source coordinate on every frame, even while the
         // pointer rests. Titles and plots can paint in either order.
@@ -125,7 +141,7 @@ impl LinkedCursor {
             Transition::history(hit.style.motion, at, hit.style.interval.duration())
                 .tick_for_widget(hit.style.motion)
         });
-        column(hit.style, hit.width, hit.x, hit.count, progress).map(|(slot, _)| (hit.panel, slot))
+        column(hit.style, hit.width, hit.x, hit.count, progress).map(|(slot, _)| (hit, slot))
     }
 }
 

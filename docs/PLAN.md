@@ -26,7 +26,7 @@ multiple core classes enable a chart per class alongside the overall and logical
 CPU views. Each chart averages its members at each sample, leaving gaps for
 incomplete readings and keeping compressed history aligned. The NUMA option
 appears for complete mappings with multiple nodes. Charts use the OS node IDs.
-Hover over a heading to see its logical processor indices. Per-core, class and NUMA plots share a cursor and update their captions together (`--cores --animation`). The CPU mode survives
+Hover over a heading to see its logical processor indices. Graph readouts stay on the roomier side of the pointer while the marker follows the closest sample. Linked plots map the pointer by time scale and reserve space for the widest interval. Per-core, class and NUMA plots share a cursor and update their captions together (`--cores --animation`). The CPU mode survives
 theme changes and playback when the topology supports it. Older recordings
 open without a NUMA mapping. Device labels and backgrounds change together as the marker crosses them. Thumbnails stay live. Performance, System Info and Benchmarks start the row marker and detail fade at selection time. Rapid switches share the running fade. After a delayed first frame the marker, automatic scroll and details catch up together. Long device jumps ease in and out while the
 detail pane fades in. Automatic scrolling follows the marker, clears the edge fades and yields to wheel input.

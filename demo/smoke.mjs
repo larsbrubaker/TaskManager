@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { chromium, firefox, webkit } from "playwright";
+import { checkMemoryCursor } from "./memory-cursor.mjs";
 import { preview } from "vite";
 
 const engine = process.env.BROWSER_ENGINE ?? "chromium";
@@ -128,25 +129,7 @@ try {
       await page.mouse.click(326, 187); // Performance → Memory
       await page.waitForTimeout(400);
       assert(!cpu.equals(await heading()), "Memory did not open");
-      // The tooltip extends into the empty history left of the newest sample.
-      const readout = () => page.screenshot({clip: {x: 1080, y: 427, width: 105, height: 52}});
-      const faultReadout = () => page.screenshot({clip: {x: 1080, y: 560, width: 105, height: 52}});
-      const faults = await faultReadout();
-      const plain = await readout();
-      // Probe a complete sample inside the plot, away from the moving right edge.
-      await page.mouse.move(1198, 450);
-      const deadline = Date.now() + 2000;
-      // Both linked readouts must appear. An animated graph alone can
-      // change the first crop before Firefox presents the cursor frame.
-      for (;;) {
-        const [compressor, counts] = await Promise.all([readout(), faultReadout()]);
-        if (!plain.equals(compressor) && !faults.equals(counts)) break;
-        assert(Date.now() < deadline, "Compressor and fault counts did not follow the same cursor");
-        await page.waitForTimeout(50);
-      }
-      await page.screenshot({path: `${output}/web-paging.png`});
-      assert(!plain.equals(await readout()), "Missing compressor history readout");
-      assert(!faults.equals(await faultReadout()), "Fault counts did not follow the compressor cursor");
+      await checkMemoryCursor(page, output, status);
 
       const memory = await heading();
       await page.mouse.click(326, 436); // Performance → physical drive

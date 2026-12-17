@@ -288,18 +288,39 @@ fn value(plot: Channel, trace: &Trace, slot: usize) -> Option<(&'static str, Str
     Some((name, text))
 }
 
+// Choose the roomier side from the continuous pointer position. Neither
+// the snapped sample nor a changing digit count should flip the card.
+// Leave the marker clear when a wide sample interval takes it past the gap.
+fn readout_left(w: f64, width: f64, pitch: f64, pointer: f64) -> f64 {
+    let gap = (pitch * 0.5 + 5.).max(10.);
+    if pointer <= w / 2. {
+        (pointer + gap).min((w - width).max(0.))
+    } else {
+        (pointer - gap - width).max(0.)
+    }
+}
+
 pub(super) enum Target {
     Local(Point),
-    Linked { slot: usize, source: bool },
+    Linked {
+        slot: usize,
+        source: bool,
+        pointer: f64,
+    },
 }
 
 impl Inspection {
     pub fn pointer(&self, graph: &TraceGraph, ctx: &dyn DrawCtx) -> Option<Target> {
         match &self.link {
-            Some(link) => link.cursor.selection().map(|(panel, slot)| Target::Linked {
-                slot,
-                source: panel == link.panel,
-            }),
+            Some(link) => {
+                link.cursor
+                    .probe(graph.plot_area().width)
+                    .map(|(panel, slot, pointer)| Target::Linked {
+                        pointer,
+                        slot,
+                        source: panel == link.panel,
+                    })
+            }
             None => pointer(graph, ctx).map(Target::Local),
         }
     }
@@ -327,13 +348,17 @@ impl Inspection {
     ) {
         let (w, h) = (rect.width, rect.height);
         let Some(target) = pointer else { return };
-        let (slot, x, source) = match target {
-            Target::Linked { slot, source } => {
+        let (slot, x, source, pointer) = match target {
+            Target::Linked {
+                slot,
+                source,
+                pointer,
+            } => {
                 let x = TimeAxis::new(graph.style, w).position(slot, progress);
                 if slot >= self.ages.len() || x < -1e-6 || h < 22. {
                     return;
                 }
-                (slot, x, source)
+                (slot, x, source, pointer)
             }
             Target::Local(pos) => {
                 if !(0.0..=h).contains(&(pos.y - rect.y)) || w < 190. || h < 42. {
@@ -344,7 +369,7 @@ impl Inspection {
                 else {
                     return;
                 };
-                (slot, x, true)
+                (slot, x, true, pos.x - rect.x)
             }
         };
         let v = if graph.dark_panel {
@@ -466,11 +491,9 @@ impl Inspection {
             .fold(0., f64::max)
             + 18.;
         let height = step * lines.len() as f64 + 6.;
-        let left = if x + width + 10. <= w + 3. {
-            x + 10.
-        } else {
-            (x - width - 10.).max(3.)
-        };
+        // Reserve half the widest interval, even during its reveal.
+        let pitch = w - TimeAxis::new(graph.style, w).x(1.);
+        let left = 3. + readout_left(w, width, pitch, pointer);
         let bottom = 3. + (h - height) / 2.;
         ctx.begin_path();
         ctx.rounded_rect(left, bottom, width, height, 5.);
@@ -491,6 +514,21 @@ impl Inspection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resting_pointer_keeps_the_readout_on_one_side_while_samples_slide() {
+        for pitch in [2., 8., 10.] {
+            for width in [105., 115., 130.] {
+                let left = readout_left(294., width, pitch, 170.);
+                assert_eq!(left + width, 160.);
+                assert_eq!(readout_left(294., width, pitch, 124.), 134.);
+            }
+        }
+        assert_eq!(readout_left(800., 120., 30., 600.), 460.);
+        // Wide labels in a compact plot stay inside its clip.
+        assert_eq!(readout_left(170., 140., 8., 90.), 0.);
+        assert_eq!(readout_left(170., 140., 8., 80.), 30.);
+    }
 
     #[test]
     fn time_ranges_survive_ring_wrap_and_keep_the_inspected_snapshot() {
