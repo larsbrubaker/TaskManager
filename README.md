@@ -6,7 +6,7 @@ in the background. Missing readings appear as unavailable or a dash. The WebAsse
 [demo](https://larsbrubaker.github.io/TaskManager/) and native `--demo` mode open with a minute of simulated
 activity and continue sampling once per second by default.
 
-![TaskManager in dark mode showing CPU, process, memory and device activity on the simulated machine](docs/summary.png)
+[![TaskManager in dark mode showing CPU, process, memory and device activity on the simulated machine](docs/summary.png)](https://larsbrubaker.github.io/TaskManager/)
 
 TaskManager is a clean-room implementation of the design of
 [TMOG](https://tmog.org) (Task Manager OG); it contains no TMOG code. See
