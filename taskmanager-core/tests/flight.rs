@@ -619,3 +619,51 @@ fn resource_colors_apply_to_live_and_replayed_meter_strips() {
         }
     }
 }
+
+#[test]
+fn replay_hover_keeps_scrolling_and_click_uses_the_last_visible_frame() {
+    let _clock = clock::scoped_virtual(None);
+    let mut h = recorded(30);
+    h.click("flight-play");
+    plot(&mut h, 10_000);
+    let plain = plot(&mut h, 1_040);
+    let hit = point(&h, 5, 3);
+    h.app.on_mouse_move(hit.0, hit.1);
+    let linked = plot(&mut h, 0);
+    assert!(plain != linked, "CPU plot should show the linked marker");
+    h.app.on_mouse_leave();
+    assert!(
+        plain == plot(&mut h, 0),
+        "hover jumped to the end of the slide"
+    );
+    h.app.on_mouse_move(hit.0, hit.1);
+    assert!(linked == plot(&mut h, 0));
+    // The fourth sample back still occupies the third tick. Input can arrive
+    // after the transition duration while the screen shows this early frame.
+    clock::advance(Duration::from_millis(400));
+    press_plot(&mut h, hit);
+    assert_eq!(h.label_text("status-time"), "00:00:07.00");
+    assert_eq!(h.property("flight-play", "label"), "Play");
+}
+
+#[test]
+fn hovering_a_compressed_replay_preserves_motion_and_stationary_bucket_targets() {
+    let _clock = clock::scoped_virtual(None);
+    let mut h = recorded(90);
+    h.state.edit_settings(|p| p.compress = true);
+    h.frame();
+    h.click("flight-play");
+    plot(&mut h, 77_000);
+    let plain = plot(&mut h, 1_040);
+    // The first 15 columns slide. The next bucket absorbs the incoming
+    // sample, so the third pair (samples 58 and 59) stays at column 17.
+    let hit = point(&h, 5, 17);
+    h.app.on_mouse_move(hit.0, hit.1);
+    let linked = plot(&mut h, 0);
+    h.app.on_mouse_leave();
+    assert!(plain == plot(&mut h, 0), "compressed plots jumped");
+    h.app.on_mouse_move(hit.0, hit.1);
+    assert!(linked != plot(&mut h, 50), "compressed plots stopped");
+    press_plot(&mut h, hit);
+    assert_eq!(h.label_text("status-time"), "00:00:59.00");
+}

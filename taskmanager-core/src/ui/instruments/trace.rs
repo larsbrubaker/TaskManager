@@ -435,11 +435,7 @@ impl Widget for TraceGraph {
             .inspection
             .as_ref()
             .and_then(|probe| probe.pointer(self, ctx));
-        // A merged bucket has no single source position. Replay also
-        // needs settled columns for exact seek targets.
-        if pointer.is_some()
-            && (self.style.compress || self.sampled_at.is_none_or(|t| t.next.is_some()))
-        {
+        if pointer.is_some() && self.sampled_at.is_none() {
             self.still = true;
             self.slide = None;
         }

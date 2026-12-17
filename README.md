@@ -547,7 +547,7 @@ All 14 sidebar pages have working views. Coverage varies with the OS and the cou
   of the recording. Compressed columns show an average and the time range
   it covers. The horizontal axis follows sample age. Changing the sampling
   interval can change how much time separates adjacent points.
-  Live graphs keep moving under the pointer. Compressed and replay charts settle for inspection.
+  Live and replay graphs keep moving under the pointer, including with compressed history. In Flight Recorder, click a replay chart to seek to the highlighted sample.
   The same readout is available on Summary’s CPU and memory charts and the
   CPU, GPU, NPU, memory, disk, network, energy, temperature and fan graphs in Performance.
   Choose the theme, temperature unit, display font (Noto Sans or

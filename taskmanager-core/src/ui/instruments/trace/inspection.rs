@@ -168,11 +168,20 @@ pub(super) fn pointer(graph: &TraceGraph, ctx: &dyn DrawCtx) -> Option<Point> {
     Some(pos)
 }
 
+impl TraceGraph {
+    fn moving_columns(&self) -> usize {
+        self.traces
+            .first()
+            .map_or(self.style.columns(), |trace| trace.moving)
+    }
+}
+
 fn column(
     style: Settings,
     width: f64,
     x: f64,
     count: usize,
+    moving: usize,
     progress: f64,
 ) -> Option<(usize, f64)> {
     if !(0.0..=width).contains(&x) || width <= 0. {
@@ -180,11 +189,22 @@ fn column(
     }
     let axis = TimeAxis::new(style, width);
     let mut slot = axis.nearest(x, progress);
+    // The first partial bucket stays put while its newer neighbour merges
+    // into it. Snap across that wider interval at its visible midpoint.
+    if moving < count && slot >= moving {
+        let boundary =
+            (axis.position(moving, 1.) + axis.position(moving.saturating_sub(1), progress)) * 0.5;
+        slot = if moving > 0 && x > boundary {
+            moving - 1
+        } else {
+            axis.nearest(x, 1.).max(moving)
+        };
+    }
     // The outgoing point is no longer available to the legend.
     if count == style.columns() && style.spacing.pixels().is_none() {
         slot = slot.min(count - 1);
     }
-    let at = axis.position(slot, progress);
+    let at = axis.position(slot, if slot < moving { progress } else { 1. });
     (slot < count && at >= -1e-6).then_some((slot, at.max(0.)))
 }
 
@@ -354,7 +374,14 @@ impl Inspection {
                 source,
                 pointer,
             } => {
-                let x = TimeAxis::new(graph.style, w).position(slot, progress);
+                let x = TimeAxis::new(graph.style, w).position(
+                    slot,
+                    if slot < graph.moving_columns() {
+                        progress
+                    } else {
+                        1.
+                    },
+                );
                 if slot >= self.ages.len() || x < -1e-6 || h < 22. {
                     return;
                 }
@@ -364,9 +391,14 @@ impl Inspection {
                 if !(0.0..=h).contains(&(pos.y - rect.y)) || w < 190. || h < 42. {
                     return;
                 }
-                let Some((slot, x)) =
-                    column(graph.style, w, pos.x - rect.x, self.ages.len(), progress)
-                else {
+                let Some((slot, x)) = column(
+                    graph.style,
+                    w,
+                    pos.x - rect.x,
+                    self.ages.len(),
+                    graph.moving_columns(),
+                    progress,
+                ) else {
                     return;
                 };
                 (slot, x, true, pos.x - rect.x)
@@ -404,7 +436,11 @@ impl Inspection {
                     .as_deref()
                     .unwrap_or_else(|| trace.points.get(1..).unwrap_or_default());
                 let start = before
-                    .get(slot.saturating_sub(1))
+                    .get(if slot < trace.moving {
+                        slot.saturating_sub(1)
+                    } else {
+                        slot
+                    })
                     .copied()
                     .flatten()
                     .unwrap_or(*level);
@@ -516,6 +552,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn compressed_cursor_uses_the_gap_between_moving_and_fixed_columns() {
+        let style = Settings {
+            compress: true,
+            ..Settings::default()
+        };
+        let hit = |x| column(style, 590., x, 60, 15, 0.5);
+        // Column 14 is halfway from 460 to 450. Column 15 stays at 440.
+        assert_eq!(hit(448.), Some((14, 455.)));
+        assert_eq!(hit(447.), Some((15, 440.)));
+        assert_eq!(hit(430.), Some((16, 430.)));
+    }
+
+    #[test]
     fn slow_paint_keeps_linked_graphs_on_the_same_sample_and_pixel() {
         use agg_gui::clock;
         use std::time::Duration;
@@ -526,7 +575,7 @@ mod tests {
             let progress = Transition::history(style.motion, time, style.interval.duration())
                 .tick_for_widget(style.motion);
             // Just beside the midpoint between the two newest distinct positions.
-            column(style, 330., 323.9, 60, progress)
+            column(style, 330., 323.9, 60, 60, progress)
         };
         let mut first = None;
         crate::paint_frame(|| {
@@ -609,7 +658,7 @@ mod tests {
 
     #[test]
     fn columns_match_the_chart_even_with_unused_space_or_clipped_history() {
-        let column = |s, w, x, n| column(s, w, x, n, 1.);
+        let column = |s, w, x, n| column(s, w, x, n, n, 1.);
         let mut s = Settings::default();
         assert_eq!(column(s, 590., 590., 60), Some((0, 590.)));
         assert_eq!(column(s, 590., 0., 60), Some((59, 0.)));
