@@ -2,6 +2,12 @@
 
 All notable changes to TaskManager are documented here.
 
+## 0.2.10
+
+- Performance and Processor draw solid per-core graphs faster on the GPU, especially when opening a large CPU grid.
+- Settings → Graphs keeps the preview and all seven controls visible together at 800 × 600.
+- macOS uses less CPU time to collect hardware readings at the same sampling frequency.
+
 ## 0.2.9
 
 - Flight Recorder and sensor ranges open with the same minute of simulated activity as the other demo pages. New recordings begin when you press Record.
