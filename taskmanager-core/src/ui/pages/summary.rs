@@ -461,11 +461,11 @@ fn meter(
     Box::new(
         stack
             .add_flex(
-                Box::new(Display::meter(channel, level, true).with_sample_transition(
-                    prior,
-                    style.motion,
-                    data.sampled_at,
-                )),
+                Box::new(
+                    Display::meter(channel, level, true)
+                        .with_resource_colors(style.colored)
+                        .with_sample_transition(prior, style.motion, data.sampled_at),
+                ),
                 1.,
             )
             .add(Box::new(centered(

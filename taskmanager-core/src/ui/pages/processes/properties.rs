@@ -591,18 +591,16 @@ pub(super) fn append(
             if let Some((channel, value, previous)) = level.filter(|(_, v, _)| v.is_value()) {
                 // A high user share is normal. Reserve the load ramp for utilization.
                 let mut bar = Display::meter(channel, value, false);
-                if matches!(*id, "user-time" | "kernel-time") {
-                    bar = bar.with_meter_color(if style.colored {
-                        super::super::ink(channel)
-                    } else {
-                        ink
-                    });
+                if style.colored && matches!(*id, "user-time" | "kernel-time") {
+                    bar = bar.with_meter_color(super::super::ink(channel));
                 }
-                let bar = bar.with_sample_transition(
-                    previous.unwrap_or_default(),
-                    style.motion,
-                    data.as_ref().and_then(|d| d.sampled_at),
-                );
+                let bar = bar
+                    .with_resource_colors(style.colored)
+                    .with_sample_transition(
+                        previous.unwrap_or_default(),
+                        style.motion,
+                        data.as_ref().and_then(|d| d.sampled_at),
+                    );
                 heading = heading.add_flex(Box::new(bar), 1.);
             }
             let cell: View = Box::new(

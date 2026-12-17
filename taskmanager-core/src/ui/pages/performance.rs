@@ -317,6 +317,7 @@ fn heading(
     if d.link.is_none() && d.inventory_cores.is_none() {
         body = body.add(Box::new(
             Display::meter(d.channel, d.level, false)
+                .with_resource_colors(state.settings().colored)
                 .with_sample_transition(
                     d.previous_level(data),
                     state.settings().motion,
@@ -627,11 +628,13 @@ fn charts(
                         .with_color(ink(channel))
                         .with_name(id),
                 ));
-            let bar = Display::meter(channel, direction.level, false).with_sample_transition(
-                direction.previous,
-                state.settings().motion,
-                data.sampled_at,
-            );
+            let bar = Display::meter(channel, direction.level, false)
+                .with_resource_colors(state.settings().colored)
+                .with_sample_transition(
+                    direction.previous,
+                    state.settings().motion,
+                    data.sampled_at,
+                );
             meters.push(
                 card(
                     column()

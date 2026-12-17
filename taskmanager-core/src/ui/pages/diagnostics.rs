@@ -489,6 +489,8 @@ fn charts(s: &AppState, f: &Fonts, cursor: &LinkedCursor) -> View {
                 Box::new(
                     Display::meter(ch, value.map(|v| v * 100. / limit), false)
                         .on_dark_panel()
+                        .with_resource_colors(style.colored)
+                        .with_name(format!("flight-meter-{slot}"))
                         .with_sample_transition(
                             previous.map(|v| v * 100. / prior),
                             style.motion,
@@ -591,6 +593,7 @@ fn unit_strip(
         let prev = h.iter().rev().nth(1).unwrap_or_default();
         let meter = Display::meter(channel, value, false)
             .on_dark_panel()
+            .with_resource_colors(style.colored)
             .with_sample_transition(prev, style.motion, data.sampled_at)
             .with_name(format!("flight-{id}"))
             .with_tooltip(format!("{title} · {}", f.tr(&percent(value))));

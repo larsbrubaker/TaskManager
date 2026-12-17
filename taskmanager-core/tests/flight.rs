@@ -558,3 +558,64 @@ fn performance_tracks_device_selection_and_a_backward_seek_in_the_same_frame() {
     h.frame();
     assert_eq!(center("device-marker", &h), center("device-memory", &h));
 }
+
+#[test]
+fn resource_colors_apply_to_live_and_replayed_meter_strips() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_demo();
+    state.set_page(Page::Recorder);
+    state.edit_settings(|prefs| prefs.motion = taskmanager_core::settings::Motion::Off);
+    let mut h = Harness::with_state(state.clone());
+    h.size = Size::new(1100., 700.);
+    h.frame();
+    h.click("flight-record");
+    clock::advance(Duration::from_secs(1));
+    state.tick_demo();
+    for (page, replay) in [
+        (Page::Recorder, false),
+        (Page::Recorder, true),
+        (Page::Performance, true),
+    ] {
+        if page == Page::Performance {
+            state.set_page(page);
+        } else if replay {
+            h.click("flight-record");
+        }
+        use taskmanager_core::ThemeChoice::{Dark, Light};
+        for (theme, colored) in [(Light, false), (Light, true), (Dark, false), (Dark, true)] {
+            state.set_theme(theme);
+            state.edit_settings(|prefs| prefs.colored = colored);
+            h.frame();
+            let mut fb = agg_gui::Framebuffer::new(1100, 700);
+            h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+            let pixels = fb.pixels_flipped();
+            let names: &[&str] = if page == Page::Performance {
+                &["performance-meter"]
+            } else {
+                &[
+                    "flight-core-0",
+                    "flight-gpu-tiler",
+                    "flight-gpu-Decode",
+                    "flight-meter-5",
+                ]
+            };
+            for name in names {
+                let r = h.rect(name);
+                let y = (700. - r.y - r.height / 2.) as usize;
+                let start = (y * 1100 + r.x as usize) * 4;
+                let row = &pixels[start..start + r.width as usize * 4];
+                // Even a zero reading should have visible unlit segments.
+                assert!(
+                    row.chunks_exact(4).any(|p| p[1].abs_diff(row[1]) > 10),
+                    "{name} is blank"
+                );
+                let tinted = row
+                    .chunks_exact(4)
+                    .any(|p| p[0].max(p[1]).max(p[2]) - p[0].min(p[1]).min(p[2]) > 14);
+                assert_eq!(tinted, colored, "{name} replay={replay}");
+            }
+        }
+    }
+}

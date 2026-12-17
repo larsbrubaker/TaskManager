@@ -68,7 +68,7 @@ impl Tile {
         } else {
             body = body.add(Box::new(sub(&self.detail)));
         }
-        let body = body.add(Box::new(bar));
+        let body = body.add(Box::new(bar.with_resource_colors(state.settings().colored)));
         let tile = Container::new()
             .with_h_anchor(HAnchor::STRETCH)
             .with_v_anchor(VAnchor::STRETCH)

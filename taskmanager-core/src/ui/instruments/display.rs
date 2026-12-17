@@ -166,6 +166,19 @@ impl Display {
         }
         self
     }
+    /// Keep the default load ramp in color mode. Recorder panels stay dark in both themes.
+    pub(crate) fn with_resource_colors(self, enabled: bool) -> Self {
+        if enabled {
+            return self;
+        }
+        let ink = if self.dark_panel {
+            crate::theme::visuals(true).text_color
+        } else {
+            agg_gui::current_visuals().text_color
+        };
+        self.with_meter_color(ink)
+    }
+
     /// Match a meter to its plot, including the monochrome graph setting.
     pub(crate) fn with_meter_color(mut self, color: Color) -> Self {
         if let Face::Meter { tint, ramp, .. } = &mut self.face {

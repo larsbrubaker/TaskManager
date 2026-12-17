@@ -403,6 +403,7 @@ fn ranking_rows(
             .map(|n| Reading::Value(level(n, old_peak)))
             .unwrap_or_default();
         let bar = Display::meter(channel, Reading::Value(level(*score, peak)), false)
+            .with_resource_colors(style.colored)
             .with_sample_transition(from, style.motion, data.sampled_at);
         let line = row()
             .with_padding(4.)

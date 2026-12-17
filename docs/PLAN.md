@@ -635,7 +635,7 @@ engines (3D, Copy, Video) on Windows. Title "Apple Silicon" on Apple silicon Mac
 ### 5.10 Flight Recorder — `app/10-flight-recorder.png`
 Machine name and core summary; a transport strip (● LIVE, **Record**, **Replay…**); six
 panel cards in a 2x3 grid: Performance cores, GPU cores, Neural Engine, Media Engine,
-Thermals, Memory — each a TraceGraph with a small per-unit SegmentBar strip. Recording
+Thermals, Memory — each a TraceGraph with a small per-unit SegmentBar strip. Color by resource applies to the strips and total meters during live sampling and replay. Recording
 writes our own `.tmtrace` format (versioned, chunked, zstd-compressed snapshots);
 replay scrubs with the status-bar transport and drives every page from the trace
 instead of the live sampler. Use `--replay --animation` in the motion example to preview 2× playback. Use `--replay-end --animation` to check the final slide after the transport stops. Compact layouts wrap the recording actions below the scrubber. Use `--fast-replay --animation` for a 500 ms capture at 4×. Transitions follow the scheduled sample time, reserving one frame before the next reading and snapping across seeks and missed samples.
