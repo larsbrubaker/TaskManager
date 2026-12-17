@@ -140,6 +140,15 @@ pub fn main() -> Result<(), JsValue> {
 struct DemoHost(AppState);
 
 impl WebShellHost for DemoHost {
+    fn paint(
+        &mut self,
+        app: &mut App,
+        ctx: &mut agg_gui_web_shell::WgpuGfxCtx,
+        frame: &agg_gui_web_shell::Frame,
+    ) {
+        taskmanager_core::paint_frame(|| agg_gui_web_shell::default_paint(app, ctx, frame));
+    }
+
     fn on_tick(&mut self, _app: &mut App) {
         self.0.tick_demo();
     }

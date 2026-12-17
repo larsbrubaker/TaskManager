@@ -77,3 +77,11 @@ pub fn build_app_with(
     }
     App::new(root)
 }
+
+/// Give layout, plots and linked readouts one UI timestamp per frame.
+/// Restore the host clock before it checks deadlines, so a slow paint
+/// can go straight to the next due frame without delaying input or sampling.
+pub fn paint_frame(draw: impl FnOnce()) {
+    let _frame = agg_gui::clock::scoped_virtual(None);
+    draw();
+}

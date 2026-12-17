@@ -207,6 +207,15 @@ struct AppHost {
 }
 
 impl ShellHost for AppHost {
+    fn paint(
+        &mut self,
+        app: &mut App,
+        ctx: &mut agg_gui_shell::WgpuGfxCtx,
+        frame: &agg_gui_shell::Frame,
+    ) {
+        taskmanager_core::paint_frame(|| agg_gui_shell::default_paint(app, ctx, frame));
+    }
+
     fn on_frame(&mut self, _app: &mut App, frame: &agg_gui_shell::Frame) {
         if let Some(worker) = &mut self.worker {
             worker.before_frame(&self.state, frame.needs_layout);

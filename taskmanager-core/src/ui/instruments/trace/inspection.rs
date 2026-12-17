@@ -516,6 +516,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn slow_paint_keeps_linked_graphs_on_the_same_sample_and_pixel() {
+        use agg_gui::clock;
+        use std::time::Duration;
+
+        let style = Settings::default();
+        let mut start = clock::now();
+        let marker = |time| {
+            let progress = Transition::history(style.motion, time, style.interval.duration())
+                .tick_for_widget(style.motion);
+            // Just beside the midpoint between the two newest distinct positions.
+            column(style, 330., 323.9, 60, progress)
+        };
+        let mut first = None;
+        crate::paint_frame(|| {
+            start = clock::now();
+            first = marker(start.into());
+            assert!(first.is_some());
+            // A slow renderer crosses a 60 Hz deadline between the two plots.
+            std::thread::sleep(Duration::from_millis(35));
+            assert_eq!(marker(start.into()), first);
+        });
+        assert!(!clock::is_virtual());
+        crate::paint_frame(|| assert_ne!(marker(start.into()), first));
+    }
+
+    #[test]
     fn resting_pointer_keeps_the_readout_on_one_side_while_samples_slide() {
         for pitch in [2., 8., 10.] {
             for width in [105., 115., 130.] {

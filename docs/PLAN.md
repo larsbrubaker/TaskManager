@@ -458,6 +458,9 @@ row; graphs break the line across non-`Value` samples.
   queue. The host drains the channel before layout so the first frame can show the new
   readings. Idle passes still drain it when painting is suspended or a sample arrives
   during paint. Both demo shells step the `Sampler` from the frame clock.
+- Native and browser layout and paint share one UI timestamp per frame. A slow
+  frame cannot split linked cursors across adjacent samples. The host clock
+  resumes before the event loop checks the next animation deadline.
 
 ### 4.3 Providers: the platform seam
 
