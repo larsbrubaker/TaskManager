@@ -605,14 +605,14 @@ fn resource_colors_apply_to_live_and_replayed_meter_strips() {
                 let r = h.rect(name);
                 let y = (700. - r.y - r.height / 2.) as usize;
                 let start = (y * 1100 + r.x as usize) * 4;
-                let row = &pixels[start..start + r.width as usize * 4];
+                let (row, _) = pixels[start..start + r.width as usize * 4].as_chunks::<4>();
                 // Even a zero reading should have visible unlit segments.
                 assert!(
-                    row.chunks_exact(4).any(|p| p[1].abs_diff(row[1]) > 10),
+                    row.iter().any(|p| p[1].abs_diff(row[0][1]) > 10),
                     "{name} is blank"
                 );
                 let tinted = row
-                    .chunks_exact(4)
+                    .iter()
                     .any(|p| p[0].max(p[1]).max(p[2]) - p[0].min(p[1]).min(p[2]) > 14);
                 assert_eq!(tinted, colored, "{name} replay={replay}");
             }
