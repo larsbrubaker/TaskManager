@@ -4097,7 +4097,7 @@ dependencies = [
 
 [[package]]
 name = "taskmanager-core"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "agg-gui",
  "png 0.17.16",
@@ -4110,7 +4110,7 @@ dependencies = [
 
 [[package]]
 name = "taskmanager-native"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "agg-gui",
  "agg-gui-shell",
@@ -4155,7 +4155,7 @@ dependencies = [
 
 [[package]]
 name = "taskmanager-wasm"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "agg-gui-web-shell",
  "taskmanager-core",

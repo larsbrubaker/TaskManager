@@ -2,6 +2,14 @@
 
 All notable changes to TaskManager are documented here.
 
+## 0.2.8
+
+- Live graphs move smoothly into the next sample after a late reading.
+- Energy and Thermals use the available window height. Power, temperature and fan charts follow the active theme.
+- Settings previews match the colors of Performance graphs and keep the selected reading in place when switching themes.
+- On Windows, Startup Apps lists the executable paths for sign-in tasks that run several programs. These tasks are read-only.
+- The optional TASKMANAGER_STATS report separates elapsed time and CPU time for each sampling step.
+
 ## 0.2.7
 
 - Linked graphs and their readouts now use the same animation time, keeping the inspection markers aligned on slow frames.
