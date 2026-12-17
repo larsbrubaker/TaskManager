@@ -97,6 +97,8 @@ pub(crate) fn sample_task(row: &mut ProcessRow) -> Option<(u64, u64)> {
     row.fault_detail = u64::try_from(task.pti_cow_faults)
         .ok()
         .map(|n| FaultDetail::new(FaultKind::CopyOnWrite, n));
+    // Keep resident bytes if the more precise footprint is unavailable.
+    row.memory = Reading::Value(task.pti_resident_size);
     let usage = usage?;
     // Pair the peak with its matching current footprint. sysinfo supplies
     // resident bytes, which can be larger due to shared mappings.

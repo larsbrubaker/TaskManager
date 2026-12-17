@@ -505,6 +505,9 @@ Implementations:
 
 ### 4.4 Process identity
 
+macOS reads the process list, parents, real owners and creation times in one `KERN_PROC_ALL` snapshot. The sampler checks its own identity against libproc and falls back to sysinfo on a failed or invalid snapshot. It reads current executable paths with `proc_pidpath` and accepts task counters only when the task PID and creation time match. Reveal reads the path again between two identity checks.
+On M5 with about 815 processes, two alternating release comparisons using `TASKMANAGER_STATS=1` and `--dump-snapshot 9` averaged 11.5–11.6 ms for process collection after warm-up, down from 23.1–23.7 ms. Overall sampler CPU time averaged 21.2–21.3 ms per sample and remains above the idle target.
+
 `ProcessKey { pid, start_time }`, where `start_time` is the OS's fine-grained creation
 stamp, monotonic within a boot (Linux `/proc/<pid>/stat` starttime ticks; macOS
 `proc_pidinfo` start `tv_sec`+`tv_usec`; Windows `GetProcessTimes` creation FILETIME).

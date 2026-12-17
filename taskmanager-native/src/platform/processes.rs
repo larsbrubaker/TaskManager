@@ -1,6 +1,8 @@
-//! The process table: sysinfo's process list, keyed by the OS's fine-grained start stamp.
+//! The process table, keyed by the OS's fine-grained start stamp.
 //!
-//! Each tick refreshes sysinfo's processes (CPU time, memory, executable, owner),
+//! Darwin uses one kinfo_proc snapshot and the existing verified task counters.
+//! On other systems, or if the Darwin snapshot fails validation, each tick refreshes
+//! sysinfo's processes (CPU time, memory, executable, owner),
 //! then for every process reads its start stamp through the OS module
 //! (`os::read_identity`) to build its [`ProcessKey`] (PLAN §4.4). If the stamp cannot be
 //! read (permission: Windows protected processes) the key falls back to sysinfo's
@@ -176,6 +178,22 @@ impl ProcessSampler {
         elapsed: Option<Duration>,
         issues: &mut Vec<String>,
     ) -> Result<ProcessListing, String> {
+        if let Err(why) = self.classifier.begin_tick() {
+            issues.push(format!("application detection unavailable: {why}"));
+        }
+        self.identities.begin_tick();
+        self.cpu_ms.begin_tick();
+        self.disk_read.begin_tick();
+        self.disk_written.begin_tick();
+        self.names.begin_tick();
+        #[cfg(target_os = "macos")]
+        if let Some(rows) = os::listing::rows(|uid| {
+            os::sysinfo_uid(uid).map_or(Reading::Unavailable, |uid| {
+                resolve_name(uid, users, &mut self.names)
+            })
+        }) {
+            return Ok(self.darwin_table(rows, elapsed, sys.cpus().len()));
+        }
         let refresh = ProcessRefreshKind::nothing()
             .with_cpu()
             .with_memory()
@@ -187,20 +205,13 @@ impl ProcessSampler {
         if sys.processes().is_empty() {
             return Err("process listing failed".into());
         }
-        if let Err(why) = self.classifier.begin_tick() {
-            issues.push(format!("application detection unavailable: {why}"));
-        }
-        self.identities.begin_tick();
-        self.cpu_ms.begin_tick();
-        self.disk_read.begin_tick();
-        self.disk_written.begin_tick();
-
         #[cfg(windows)]
         let logical_cpus = super::topology::windows_total().unwrap_or_else(|| sys.cpus().len());
         #[cfg(not(windows))]
         let logical_cpus = sys.cpus().len();
+        #[cfg(target_os = "macos")]
+        let mut path_buffer = [0; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
         let per_pid_threads = threads.and_then(|t| t.per_pid.as_ref());
-        self.names.begin_tick();
         let mut fallback_keys = HashSet::new();
         let mut thread_sum = Some(0u64);
         let mut rows = Vec::with_capacity(sys.processes().len());
@@ -239,21 +250,18 @@ impl ProcessSampler {
             let threads = stamp_threads.or_else(|| details.map(|d| d.count));
             let mut row = ProcessRow::new(key, process.name().to_string_lossy());
             row.parent = process.parent().map(|p| Pid(p.as_u32()));
-            row.exe = process.exe().map(|p| p.to_string_lossy().into_owned());
+            #[cfg(target_os = "macos")]
+            let path = os::listing::executable(pid, &mut path_buffer);
+            #[cfg(not(target_os = "macos"))]
+            let path = process.exe();
+            row.exe = path.map(|p| p.to_string_lossy().into_owned());
             row.user = user_name(process, stamp_uid, users, &mut self.names);
             row.status = status(process.status());
             row.threads = threads.into();
             row.priority = details.map(|d| d.priority).into();
             #[cfg(target_os = "linux")]
             counters.apply(&mut row);
-            row.kind = if self
-                .classifier
-                .is_application(pid, row.exe.as_deref(), &row.name)
-            {
-                ProcessKind::Application
-            } else {
-                ProcessKind::Background
-            };
+            row.kind = self.kind(&row);
             if process.start_time() > 0 {
                 row.uptime_secs = Reading::Value(process.run_time());
                 row.started_unix_ms = Reading::Value(process.start_time().saturating_mul(1000));
@@ -274,6 +282,49 @@ impl ProcessSampler {
             fallback_keys,
             thread_sum,
         })
+    }
+
+    fn kind(&self, row: &ProcessRow) -> ProcessKind {
+        if self
+            .classifier
+            .is_application(row.key.pid.0, row.exe.as_deref(), &row.name)
+        {
+            ProcessKind::Application
+        } else {
+            ProcessKind::Background
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn darwin_table(
+        &mut self,
+        mut rows: Vec<ProcessRow>,
+        elapsed: Option<Duration>,
+        logical_cpus: usize,
+    ) -> ProcessListing {
+        let mut thread_sum = Some(0u64);
+        for row in &mut rows {
+            row.kind = self.kind(row);
+            if let Some((read, written)) = os::sample_task(row) {
+                row.disk_total_read = Reading::Value(read);
+                row.disk_total_written = Reading::Value(written);
+            }
+            self.disk_rates(row, elapsed);
+            if let Some(total) = row.cpu_split.and_then(|t| t.user.checked_add(t.kernel)) {
+                row.cpu_time = Reading::Value(total);
+                if let Ok(ms) = u64::try_from(total.as_millis()) {
+                    row.cpu_pct = cpu_share(self.cpu_ms.delta(row.key, ms), elapsed, logical_cpus);
+                }
+            }
+            thread_sum = thread_sum
+                .zip(row.threads.into_value())
+                .map(|(sum, n)| sum + u64::from(n));
+        }
+        ProcessListing {
+            table: ProcessTable::new(rows),
+            fallback_keys: HashSet::new(),
+            thread_sum,
+        }
     }
 
     /// Linux reads byte totals alongside the process start stamp. Other
@@ -301,6 +352,11 @@ impl ProcessSampler {
             row.disk_total_read = Reading::Value(read);
             row.disk_total_written = Reading::Value(written);
         }
+        self.disk_rates(row, elapsed);
+    }
+
+    fn disk_rates(&mut self, row: &mut ProcessRow, elapsed: Option<Duration>) {
+        let key = row.key;
         if let Reading::Value(read) = row.disk_total_read {
             row.disk_read_bps = self.disk_read.rate(key, read, elapsed);
         }
@@ -325,6 +381,10 @@ fn user_name(
             None => return Reading::Unavailable,
         },
     };
+    resolve_name(uid, users, names)
+}
+
+fn resolve_name(uid: Uid, users: &mut Users, names: &mut NameLookup<Uid>) -> Reading<String> {
     let mut lookup_users = |uid: &Uid, refresh: bool| {
         if refresh {
             users.refresh();
@@ -545,4 +605,32 @@ mod tests {
             ProcessStatus::Unknown
         );
     }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn darwin_process_table_avoids_refreshing_the_generic_process_list() {
+    let mut sampler = ProcessSampler::new();
+    let mut system = System::new();
+    let mut users = Users::new_with_refreshed_list();
+    let mut issues = vec![];
+    let pid = std::process::id();
+    let key = ProcessKey::new(pid, os::read_identity(pid).unwrap().stamp);
+    let mut sample = |elapsed| {
+        sampler
+            .sample(&mut system, &mut users, None, elapsed, &mut issues)
+            .unwrap()
+    };
+    let first = sample(None);
+    let me = first.table.get(&key).unwrap();
+    assert!(me.cpu_pct.is_unavailable());
+    assert!(me.memory.is_value() && me.user.is_value());
+    assert_eq!(me.started_unix_ms, Reading::Value(key.start_time / 1000));
+    let second = sample(Some(Duration::from_secs(1)));
+    assert!(second.table.get(&key).unwrap().cpu_pct.is_value());
+    assert!(second.fallback_keys.is_empty());
+    assert!(
+        system.processes().is_empty(),
+        "refreshed sysinfo per process"
+    );
 }

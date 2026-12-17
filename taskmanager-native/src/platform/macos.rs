@@ -155,66 +155,10 @@ fn bsd_info_identity(pid: c_int) -> Result<Identity, StampError> {
     })
 }
 
-/// `struct kinfo_proc` (<sys/sysctl.h>), which libc does not define: its size and the
-/// offsets we read. Identical on arm64 and x86_64 macOS (checked against the SDK headers
-/// with `offsetof`); `kinfo_layout_matches_proc_pidinfo` re-checks it at test time.
-const KINFO_PROC_SIZE: usize = 648;
-/// `kp_proc.p_un.__p_starttime.tv_sec` (`time_t`, 8 bytes).
-const KINFO_START_SEC: usize = 0;
-/// `kp_proc.p_un.__p_starttime.tv_usec` (`suseconds_t`, 4 bytes).
-const KINFO_START_USEC: usize = 8;
-/// `kp_eproc.e_pcred.p_ruid` (`uid_t`, 4 bytes).
-const KINFO_RUID: usize = 392;
-
-/// Identity from `sysctl(CTL_KERN, KERN_PROC, KERN_PROC_PID, pid)`.
-fn kinfo_identity(pid: c_int) -> Result<Identity, StampError> {
-    let mut mib = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_PID, pid];
-    // u64 storage keeps the record 8-byte aligned, as the kernel's struct is.
-    let mut storage = [0u64; KINFO_PROC_SIZE / 8];
-    let mut len = KINFO_PROC_SIZE;
-    // SAFETY: `mib` is a valid 4-element name; `storage`/`len` describe a writable buffer
-    // of `KINFO_PROC_SIZE` bytes, and the kernel writes at most `len` bytes and stores how
-    // many it wrote (0 when no such process exists).
-    let rc = unsafe {
-        libc::sysctl(
-            mib.as_mut_ptr(),
-            mib.len() as libc::c_uint,
-            storage.as_mut_ptr().cast::<c_void>(),
-            &mut len,
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-    if rc != 0 {
-        let e = unix::errno();
-        return Err(StampError::Failed(
-            std::io::Error::from_raw_os_error(e).to_string(),
-        ));
-    }
-    if len == 0 {
-        return Err(StampError::NotFound);
-    }
-    let bytes: Vec<u8> = storage.iter().flat_map(|w| w.to_ne_bytes()).collect();
-    parse_kinfo_proc(&bytes[..len.min(bytes.len())])
-        .ok_or_else(|| StampError::Failed("kinfo_proc record too short".into()))
-}
-
-/// Start stamp and real uid from a raw `kinfo_proc`.
-fn parse_kinfo_proc(bytes: &[u8]) -> Option<Identity> {
-    let field = |at: usize, n: usize| bytes.get(at..at + n);
-    let sec = i64::from_ne_bytes(field(KINFO_START_SEC, 8)?.try_into().ok()?);
-    let usec = i32::from_ne_bytes(field(KINFO_START_USEC, 4)?.try_into().ok()?);
-    let uid = u32::from_ne_bytes(field(KINFO_RUID, 4)?.try_into().ok()?);
-    let stamp = u64::try_from(sec)
-        .ok()?
-        .saturating_mul(1_000_000)
-        .saturating_add(u64::try_from(usec).ok()?);
-    Some(Identity {
-        stamp,
-        threads: None,
-        uid: Some(uid),
-    })
-}
+pub(super) mod listing;
+use listing::kinfo_identity;
+#[cfg(test)]
+use listing::parse_kinfo_proc;
 
 /// Re-read `key`'s start stamp and, if it still matches, signal it.
 pub fn end_verified(key: ProcessKey, force: bool) -> Result<(), ActionError> {

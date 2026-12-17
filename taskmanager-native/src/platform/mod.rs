@@ -408,7 +408,6 @@ pub struct NativeServices {
 /// Re-read both identity and path on the worker. A process can replace its
 /// executable without changing PID or creation stamp on Unix.
 fn verified_executable(key: ProcessKey, expected: &str) -> Result<std::path::PathBuf, ActionError> {
-    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
     let check = || {
         let id = os::read_identity(key.pid.0).map_err(os_api::StampError::into_action_error)?;
         if id.stamp == key.start_time {
@@ -418,19 +417,30 @@ fn verified_executable(key: ProcessKey, expected: &str) -> Result<std::path::Pat
         }
     };
     check()?;
+    // Darwin reports the resolved executable even if argv used a symlink.
+    // Compare a fresh read from the same source as the table.
+    #[cfg(target_os = "macos")]
+    let mut buffer = [0; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    #[cfg(target_os = "macos")]
+    let path = os::listing::executable(key.pid.0, &mut buffer).ok_or(ActionError::NotFound)?;
+    #[cfg(not(target_os = "macos"))]
     let mut system = System::new();
-    let pid = sysinfo::Pid::from_u32(key.pid.0);
-    system.refresh_processes_specifics(
-        ProcessesToUpdate::Some(&[pid]),
-        true,
-        ProcessRefreshKind::nothing()
-            .without_tasks()
-            .with_exe(UpdateKind::Always),
-    );
-    let path = system
-        .process(pid)
-        .and_then(|p| p.exe())
-        .ok_or(ActionError::NotFound)?;
+    #[cfg(not(target_os = "macos"))]
+    let path = {
+        use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
+        let pid = sysinfo::Pid::from_u32(key.pid.0);
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[pid]),
+            true,
+            ProcessRefreshKind::nothing()
+                .without_tasks()
+                .with_exe(UpdateKind::Always),
+        );
+        system
+            .process(pid)
+            .and_then(|p| p.exe())
+            .ok_or(ActionError::NotFound)?
+    };
     if !path.is_absolute() || path.to_string_lossy() != expected {
         return Err(ActionError::Failed("executable path changed".into()));
     }
