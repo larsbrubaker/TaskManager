@@ -52,3 +52,18 @@ pub(super) fn neural(state: &AppState, device: &Device) -> f64 {
     // The activity legend sits below the subtitle on a separate line.
     room(device, width(state), 290.)
 }
+
+/// Inventory only has a subtitle and a note. Reserve the power chart's
+/// minimum height first, then split spare space with that chart when present.
+pub(super) fn inventory(state: &AppState, device: &Device, cores: u32, power: bool) -> (f64, f64) {
+    let width = width(state);
+    let stats = rows(device.stats.len(), width, 121., 7.);
+    let height = agg_gui::widget::current_viewport().height.round() - 260. - 70. * stats as f64;
+    let count = f64::from(cores.div_ceil(4).max(1));
+    let spare = (height - 16. - 50. * count - if power { 158. } else { 0. }).max(0.);
+    // Keep the four columns legible in a narrow window and avoid very tall cells.
+    let limit = (width as f64 * 0.19).clamp(50., 138.);
+    let extra = if power { spare * 0.5 } else { spare };
+    let pitch = (50. + extra / count).floor().min(limit);
+    (pitch, 148. + spare - (pitch - 50.) * count)
+}

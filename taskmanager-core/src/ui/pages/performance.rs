@@ -470,11 +470,13 @@ fn charts(
     let views = &pane.views;
     let cpu = d.id == Id::CpuTotal;
     if let Some(cores) = d.inventory_cores {
-        if let Some(grid) = neural::core_grid(fonts, state.settings(), cores) {
+        let power = neural::power_plot(data, fonts, state.settings(), cursor);
+        let (pitch, height) = accelerator::inventory(state, d, cores, power.is_some());
+        if let Some(grid) = neural::core_grid(fonts, state.settings(), cores, pitch) {
             body = body.add(grid);
         }
-        if let Some(power) = neural::power(data, fonts, state.settings(), cursor) {
-            body = body.add(power);
+        if let Some(plot) = power {
+            body = body.add(neural::power_chart(fonts, state.settings(), plot, height));
         }
         body = body.add(Box::new(
             label(fonts, fonts.tr("Activity data unavailable"), 14.)

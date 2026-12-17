@@ -228,6 +228,21 @@ fn neural_inventory_keeps_physical_cores_separate_from_activity_and_power_blocks
     assert_eq!(h.label_text("performance-value"), "16 cores");
     assert_eq!(h.label_text("npu-core-16"), "16");
     assert!(!h.visible("npu-core-17"));
+    let span = |h: &Harness| h.rect("npu-core-1").y - h.rect("npu-core-16").y;
+    h.size = agg_gui::Size::new(1100., 700.);
+    h.frame();
+    let standard = span(&h);
+    assert!(standard > 210., "standard grid span {standard}");
+    // Center the digits over the tile's full inner height, including spare space.
+    assert!(h.rect("npu-core-1").height >= standard / 3. - 28.);
+    assert!(h.visible("npu-inventory-note"));
+    h.size = agg_gui::Size::new(1440., 950.);
+    h.frame();
+    assert!(span(&h) > standard + 45.);
+    assert!(h.visible("npu-inventory-note"));
+    h.size = agg_gui::Size::new(1100., 700.);
+    h.frame();
+    assert_eq!(span(&h), standard);
     h.size = agg_gui::Size::new(800., 600.);
     state.edit_settings(|p| p.language = taskmanager_core::language::Language::Spanish);
     h.frame();
@@ -308,5 +323,57 @@ fn device_headings_distinguish_records_and_sensor_types_follow_language() {
         assert!(!h.visible("fact-group-1"));
         assert_eq!(h.rect("fact-0").x, h.rect("fact-1").x);
         assert!(h.rect("fact-group-0").x + h.rect("fact-group-0").width <= h.size.width);
+    }
+}
+
+#[test]
+fn neural_inventory_grows_with_the_power_chart_without_hiding_the_note() {
+    use taskmanager_core::{
+        telemetry::{NpuInfo, SensorInfo, SensorKind, SensorSample},
+        MachineInfo,
+        Reading::Value,
+        SeriesId, Snapshot,
+    };
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.edit_settings(|p| p.motion = Motion::Off);
+    state.start_native(Arc::new(MachineInfo {
+        npus: vec![NpuInfo {
+            id: "ane0".into(),
+            name: "Neural Engine".into(),
+            cores: Value(16),
+            blocks: Value(2),
+        }],
+        sensors: vec![SensorInfo {
+            id: "ane/power".into(),
+            name: "Neural Engine".into(),
+            kind: SensorKind::Power,
+        }],
+        ..Default::default()
+    }));
+    let mut sample = Snapshot::new(clock::now());
+    sample.generation = 1;
+    sample.sensors.push(SensorSample {
+        id: "ane/power".into(),
+        kind: SensorKind::Power,
+        value: Value(1.25),
+    });
+    state.ingest(Arc::new(sample));
+    state.show_performance(SeriesId::NpuActive("ane0".into()));
+    let mut h = Harness::with_state(state);
+    let mut previous = (0., 0.);
+    for height in [700., 950.] {
+        h.size = Size::new(1100., height);
+        h.frame();
+        assert_eq!(h.label_text("npu-watts"), "1.25 W");
+        assert!(h.visible("stat-Hardware blocks"));
+        assert!(!h.visible("npu-active-plot"));
+        let plot = h.rect("npu-power-plot");
+        let note = h.rect("npu-inventory-note");
+        let span = h.rect("npu-core-1").y - h.rect("npu-core-16").y;
+        assert!(plot.y >= note.y + note.height);
+        assert!(plot.height > previous.0 && span > previous.1);
+        previous = (plot.height, span);
     }
 }
