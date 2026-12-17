@@ -116,6 +116,12 @@ fn settings_opens_at_the_saved_graph_and_adapter_without_a_scroll_or_fade() {
         settle(&mut h);
         h.click("jump-graphs");
         settle(&mut h);
+        h.click("preview-device");
+        h.app.on_key_down(Key::ArrowDown, Modifiers::default());
+        h.app.on_key_down(Key::Enter, Modifiers::default());
+        settle(&mut h);
+        let cpu = h.label_text("settings-cpu");
+        assert_eq!(h.property("preview-device", "selected"), "1");
         h.click("preview-network");
         settle(&mut h);
         h.click("preview-device");
@@ -140,6 +146,13 @@ fn settings_opens_at_the_saved_graph_and_adapter_without_a_scroll_or_fade() {
         settle(&mut h);
         assert_eq!(h.rect("pref-smooth").y, top);
         assert_eq!(saved, profile.load().unwrap());
+        h.click("preview-cpu");
+        settle(&mut h);
+        assert_eq!(h.property("preview-device", "selected"), "1");
+        assert_eq!(h.label_text("settings-cpu"), cpu);
+        h.click("preview-network");
+        settle(&mut h);
+        assert_eq!(h.tooltip("settings-receive").as_ref(), Some(&adapter));
         h.app.on_key_down(Key::Escape, Modifiers::default());
         h.frame();
         assert_eq!(h.state.page(), Page::Performance);
@@ -200,9 +213,11 @@ fn saved_processor_waits_for_the_first_cpu_delta_without_replacing_a_new_choice(
         h.frame();
         if override_choice {
             assert!(h.visible("settings-memory"));
-        } else {
-            assert!(h.label_text("settings-cpu").starts_with("CPU 1 "));
+            // The explicit tab switch wins while the first delta is pending.
+            // Returning later should still find the original saved source.
+            h.click("preview-cpu");
         }
+        assert!(h.label_text("settings-cpu").starts_with("CPU 1 "));
     }
 }
 

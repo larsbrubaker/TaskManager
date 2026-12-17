@@ -567,6 +567,15 @@ try {
   await page.waitForTimeout(400);
   assert(!primary.equals(await previewName()), "Adapter selection lost during live sampling");
   await page.screenshot({ path: `${output}/web-adapter.png` });
+  const secondary = await previewName();
+  await page.mouse.click(1083, 343);
+  await waitForKey("thermals", [255, 160, 76]);
+  await page.reload();
+  await ready();
+  await waitForKey("restored-thermals", [255, 160, 76]);
+  await page.mouse.click(967, 343);
+  await waitForKey("restored-adapter", [76, 188, 240]);
+  assert(secondary.equals(await previewName()), "Inactive network adapter lost after reload");
   await page.mouse.click(620, 343);
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("Enter");

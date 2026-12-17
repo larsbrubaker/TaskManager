@@ -228,24 +228,56 @@ impl Mix {
         }
         self.selected = plot;
         self.shown = plot;
-        self.selected_ids[plot as usize] = saved.source.and_then(|key| {
-            if entries.iter().any(|(id, _)| id == &key) {
-                return Some(key);
-            }
-            let (_, adapter) = key.split_once(':')?;
-            entries
-                .iter()
-                .find(|(id, _)| id.strip_prefix("overview:") == Some(adapter))
-                .map(|(id, _)| id.clone())
-        });
+        self.selected_ids[plot as usize] = saved
+            .source
+            .as_deref()
+            .and_then(|key| self.resolve_source(plot, key));
         self.pin_device();
         self.shown_id = self.selected_id().map(str::to_owned);
         self.revision = self.revision.wrapping_add(1);
     }
+
+    fn resolve_source(&self, plot: Plot, key: &str) -> Option<String> {
+        let entries = self.inventory.entries(plot);
+        if entries.iter().any(|(id, _)| id == key) {
+            return Some(key.to_owned());
+        }
+        let (_, adapter) = key.split_once(':')?;
+        entries
+            .iter()
+            .find(|(id, _)| id.strip_prefix("overview:") == Some(adapter))
+            .map(|(id, _)| id.clone())
+    }
+
+    fn select_tab(&mut self, state: &AppState, plot: Plot) {
+        // Resolve inactive previews on demand. Their counters may not have
+        // existed when the initial graph was restored on the first sample.
+        if self.selected != plot {
+            let saved = state.settings_location(self.floating);
+            let key = CHOICES[plot as usize].2;
+            if let Some(source) = saved
+                .other_sources
+                .get(key)
+                .and_then(|source| self.resolve_source(plot, source))
+            {
+                self.selected_ids[plot as usize] = Some(source);
+            }
+        }
+        self.choose(plot, state.settings().motion);
+        self.remember(state);
+    }
+
     fn remember(&mut self, state: &AppState) {
         self.restore = None;
         state.remember_settings(self.floating, |loc| {
-            loc.preview = CHOICES[self.selected as usize].2.into();
+            let next = CHOICES[self.selected as usize].2;
+            if loc.preview != next {
+                if let Some(previous) = loc.source.take() {
+                    loc.other_sources.insert(loc.preview.clone(), previous);
+                }
+                loc.other_sources.remove(next);
+                loc.preview = next.into();
+            }
             loc.source = self.selected_id().map(str::to_owned);
         });
     }
@@ -442,8 +474,7 @@ impl Preview {
                             .with_name(id)
                             .on_click(move || {
                                 let mut mix = click.0.borrow_mut();
-                                mix.choose(plot, s.settings().motion);
-                                mix.remember(&s);
+                                mix.select_tab(&s, plot);
                                 agg_gui::animation::request_draw();
                             }),
                     ));

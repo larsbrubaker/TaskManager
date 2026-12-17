@@ -33,6 +33,9 @@ pub(crate) struct SettingsLocation {
     pub section: String,
     pub preview: String,
     pub source: Option<String>,
+    /// Keep the active source in the original profile field for older builds.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub other_sources: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]

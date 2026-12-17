@@ -684,7 +684,7 @@ the title row. Our own benchmark kernels (integer/float mix, memory bandwidth, d
 sequential/random, an HTTP download test against a URL the user configures).
 
 ### 5.16 Settings — `app/16-settings-*.png`
-Settings restores the section, preview graph and source by name or device ID, independently for the page and dialog. The first frame opens at the selected section. Escape from a restored Settings page returns to its previous destination. Floating Settings fits the resized host and restores the previous bounds when space returns unless the user has adjusted it. Both layouts use grouped cards: **Appearance**
+Settings restores the section, preview graph and each graph’s source by name or device ID, independently for the page and dialog. Switching graphs preserves earlier choices across restarts. Inactive sources resolve against the live inventory when opened. The first frame opens at the selected section. Escape from a restored Settings page returns to its previous destination. Floating Settings fits the resized host and restores the previous bounds when space returns unless the user has adjusted it. Both layouts use grouped cards: **Appearance**
 (Language, Temperature unit, Display font, Live dock/taskbar icon, menu bar/tray item
 and its contents, Animation rate with Match System, Off or 30/60/120 fps, Show Settings as a dialog);
 **Graphs** (Color keyed graphs, Dashed lines on summary graph, Smooth graph curves,
