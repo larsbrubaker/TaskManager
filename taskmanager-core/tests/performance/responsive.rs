@@ -445,3 +445,103 @@ fn accelerator_charts_share_extra_height_and_shrink_without_a_sample() {
         }
     }
 }
+
+#[test]
+fn processor_scales_the_core_and_engine_plots_without_a_new_sample() {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_interactive_demo();
+    state.edit_settings(|s| s.motion = taskmanager_core::settings::Motion::Off);
+    state.set_page(Page::Processor);
+    let mut h = Harness::with_state(state);
+    let mut measure = |width, height| {
+        h.size = Size::new(width, height);
+        h.frame();
+        let cpu = h.rect("processor-class-0");
+        let engine = h.rect("processor-gpu-0");
+        let first = h.rect("core-0");
+        let next = h.rect("core-2");
+        let meter = h.rect("cluster-active-0");
+        let tiler = h.rect("processor-0-gpu-tiler-plot");
+        assert_eq!(first.y, h.rect("core-4").y);
+        assert_eq!(engine.y, h.rect("processor-video-0").y);
+        assert!((46. ..=56.).contains(&engine.y), "{height} {engine:?}");
+        assert!(tiler.y > engine.y && tiler.height > 40.);
+        h.app.on_mouse_wheel(550., 360., -500.);
+        clock::advance(Duration::from_millis(500));
+        h.frame();
+        assert_eq!(
+            engine,
+            h.rect("processor-gpu-0"),
+            "unexpected scroll at {height}"
+        );
+        if let Some(dir) = std::env::var_os("TASKMANAGER_PROCESSOR_LAYOUT") {
+            let mut fb = agg_gui::Framebuffer::new(width as u32, height as u32);
+            h.app.paint(&mut agg_gui::GfxCtx::new(&mut fb));
+            std::fs::write(
+                std::path::PathBuf::from(dir).join(format!("processor-{height}.png")),
+                agg_gui::screenshot::encode_png_rgba(
+                    &fb.pixels_flipped(),
+                    width as u32,
+                    height as u32,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        }
+        [
+            cpu.height,
+            tiler.height,
+            first.y - next.y,
+            cpu.y + cpu.height - meter.y,
+        ]
+    };
+    let initial = measure(1242., 791.);
+    let tall = measure(1242., 1050.);
+    for (large, small) in tall.into_iter().zip(initial) {
+        assert!(large > small + 40., "{initial:?} -> {tall:?}");
+    }
+    measure(800., 600.);
+    assert_eq!(initial, measure(1242., 791.));
+}
+
+#[test]
+fn processor_scales_captions_at_minimum_width() {
+    use taskmanager_core::{
+        language::Language,
+        settings::{DisplayFont, Motion},
+    };
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let _clock = clock::scoped_virtual(None);
+    let state = AppState::new();
+    state.start_interactive_demo();
+    state.set_page(Page::Processor);
+    let mut h = Harness::with_state(state.clone());
+    for language in [Language::English, Language::Spanish] {
+        for font in [DisplayFont::NotoSans, DisplayFont::CascadiaCode] {
+            state.edit_settings(|s| {
+                s.language = language;
+                s.display_font = font;
+                s.motion = Motion::Off;
+            });
+            h.size = Size::new(800., 600.);
+            h.frame();
+            for id in [
+                "core-4",
+                "core-9",
+                "processor-0-gpu-Decode-name",
+                "processor-0-gpu-Encode-name",
+                "processor-0-gpu-tiler-name",
+                "processor-0-gpu-renderer-name",
+            ] {
+                full_label(&h, id);
+            }
+            assert!(h.label_text("core-4").starts_with("#4 "));
+            assert!(h.tooltip("core-4").unwrap().starts_with("CPU 4"));
+            h.size.width = 1242.;
+            h.frame();
+            assert!(h.label_text("core-4").starts_with("CPU 4"));
+        }
+    }
+}

@@ -625,7 +625,7 @@ icons coloured per kind (thermometer orange, bolt yellow, gauge green, clock red
 and Max are tracked since launch (Reset in the title row).
 
 ### 5.9 Processor (TMOG: "Apple Silicon") — `app/09-apple-silicon.png`
-Dark panel page. Chip name, large, (`Apple M5`), subtitle with core counts. One card
+CPU class, core and engine graphs share the window height. Dense grids scroll, and compact labels retain their full tooltips. Set TASKMANAGER_PROCESSOR_LAYOUT to an existing directory when running the processor_scales tests to capture three window sizes. Dark panel page. Chip name, large, (`Apple M5`), subtitle with core counts. One card
 per core class (Performance / Efficiency, or a single class on x86) with % headline, a
 class TraceGraph and a grid of per-core MiniGraphs; a **Media Engine** card with
 residency graphs per block (Video encode/decode, ProRes) on Apple silicon, or GPU

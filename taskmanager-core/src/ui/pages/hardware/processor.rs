@@ -13,10 +13,26 @@ use crate::{
     History, TelemetryState,
 };
 
+// Two class cards with three CPU plots each need room for full labels.
+fn compact(state: &AppState) -> bool {
+    let sidebar = if state.sidebar_visible() {
+        crate::ui::chrome::SIDEBAR_WIDTH
+    } else {
+        0.
+    };
+    agg_gui::widget::current_viewport().width - sidebar < 800.
+}
+
 pub fn processor(state: &AppState, fonts: &Fonts) -> View {
     let (key, state, fonts) = (state.clone(), state.clone(), fonts.clone());
     let live = Rebuilder::new(
-        move || key.telemetry().map_or(0, |d| d.generation()),
+        revision_of(move || {
+            (
+                compact(&key),
+                key.telemetry().map(|d| d.generation()),
+                agg_gui::widget::current_viewport().height.round() as u64,
+            )
+        }),
         move || {
             let Some(data) = state.telemetry() else {
                 return Box::new(
@@ -29,6 +45,7 @@ pub fn processor(state: &AppState, fonts: &Fonts) -> View {
                 state: &state,
                 f: &fonts,
                 style: state.settings(),
+                compact: compact(&state),
             }
             .build()
         },
@@ -39,7 +56,10 @@ pub fn processor(state: &AppState, fonts: &Fonts) -> View {
             .with_background(visuals(true).bg_color)
             .with_h_anchor(HAnchor::STRETCH)
             .with_v_anchor(VAnchor::STRETCH)
-            .add(scroll(Box::new(live))),
+            .add(Box::new(
+                performance::vertical_scroll(Box::new(live))
+                    .with_fade_color(visuals(true).bg_color),
+            )),
     )
 }
 
@@ -48,6 +68,7 @@ struct Panel<'a> {
     state: &'a AppState,
     f: &'a Fonts,
     style: Settings,
+    compact: bool,
 }
 
 impl Panel<'_> {
@@ -103,10 +124,11 @@ impl Panel<'_> {
             }
         }
         facts.push(self.style.history_label());
+        const GAP: f64 = 12.;
         let mut body = FlexColumn::new()
             .with_h_anchor(HAnchor::STRETCH)
             .with_padding(14.)
-            .with_gap(12.)
+            .with_gap(GAP)
             .add(Box::new(
                 FlexColumn::new()
                     .with_h_anchor(HAnchor::STRETCH)
@@ -126,6 +148,7 @@ impl Panel<'_> {
         } else {
             &cpu.core_classes
         };
+        let mut bands = Vec::new();
         for (pair, groups) in classes.chunks(2).enumerate() {
             let mut cards = row().with_v_anchor(VAnchor::STRETCH);
             let mut rows = 0;
@@ -141,12 +164,33 @@ impl Panel<'_> {
                 rows = rows.max(count.div_ceil(columns));
                 cards = cards.add_flex(self.class(pair * 2 + side, class, columns), 1.);
             }
-            body = body.add(fixed(168. + rows as f64 * 83., Box::new(cards)));
+            bands.push((168. + rows as f64 * 83., Box::new(cards) as View));
         }
-        self.engines(body)
+        self.engines(&mut bands);
+        // The scroll view offers unbounded height. Fit the charts to the
+        // window when possible, keeping each row readable on dense systems.
+        let viewport = agg_gui::widget::current_viewport();
+        let header = body
+            .layout(agg_gui::Size::new(viewport.width, f64::MAX))
+            .height;
+        let available = viewport.height.round()
+            - crate::ui::chrome::TITLE_ROW_HEIGHT
+            - crate::ui::chrome::BAR_HEIGHT
+            - 2. * crate::ui::chrome::LINE
+            - header
+            - GAP * bands.len() as f64;
+        let preferred = bands.iter().map(|(height, _)| height).sum::<f64>();
+        // A short window can recover up to 100 points from the plots. Cap
+        // the reduction at one quarter so labels still leave room for traces.
+        let fitted = available.max(preferred - 100.).max(preferred * 0.75);
+        for (height, card) in bands {
+            let share = height * fitted / preferred;
+            body = body.add(fixed(share.floor(), card));
+        }
+        Box::new(body)
     }
 
-    fn engines(&self, mut body: FlexColumn) -> View {
+    fn engines(&self, bands: &mut Vec<(f64, View)>) {
         let v = visuals(true);
         let mut cards = Vec::new();
         for (index, gpu) in self.data.machine().gpus.iter().enumerate() {
@@ -157,7 +201,7 @@ impl Panel<'_> {
                     .filter(|p| p.media == media)
                     .map(|p| {
                         let id = format!("processor-{index}-{}", p.widget);
-                        self.engine_cell(self.f.tr(p.title), &id, p.history, p.channel)
+                        self.engine_cell(p.title, &id, p.history, p.channel)
                     })
                     .collect();
                 if cells.is_empty() {
@@ -222,22 +266,31 @@ impl Panel<'_> {
             for (_, card) in cards {
                 pair = pair.add_flex(card, 1.);
             }
-            body = body.add(fixed(height(1), Box::new(pair)));
+            bands.push((height(1), Box::new(pair)));
         } else {
             for (rows, card) in cards {
-                body = body.add(fixed(height(rows), card));
+                bands.push((height(rows), card));
             }
         }
-        Box::new(body)
     }
 
     fn engine_cell(&self, title: &str, id: &str, history: &History, ch: Channel) -> View {
         Box::new(
             column()
                 .with_gap(4.)
-                .add(self.title(title, Some(history), ch, id, 13.))
+                .add(self.title(
+                    title,
+                    Some(history),
+                    ch,
+                    id,
+                    if self.compact { 12. } else { 13. },
+                ))
                 .add_flex(
-                    Box::new(self.plot(ch, Some(history)).percent_axes(self.f, false)),
+                    Box::new(
+                        self.plot(ch, Some(history))
+                            .percent_axes(self.f, false)
+                            .with_name(format!("{id}-plot")),
+                    ),
                     1.,
                 ),
         )
@@ -270,7 +323,7 @@ impl Panel<'_> {
             for cell in cells.by_ref().take(2) {
                 charts = charts.add_flex(cell, 1.);
             }
-            group = group.add(fixed(96., Box::new(charts)));
+            group = group.add_flex(Box::new(charts), 1.);
         }
         (count, instrument_card(group, self.color(channel)))
     }
@@ -284,15 +337,28 @@ impl Panel<'_> {
         size: f64,
     ) -> View {
         let value = percent(history.and_then(History::latest).unwrap_or_default());
+        let caption = if self.compact {
+            match name {
+                "Video decode" => "Decode",
+                "Video encode" => "Encode",
+                "Video processing" => "Video",
+                "Renderer" => "Render",
+                "Tiler" => "Tiles",
+                _ => name,
+            }
+        } else {
+            name
+        };
         Box::new(
             row()
+                .with_gap(if self.compact { 4. } else { 10. })
                 .add_flex(
                     Box::new(
-                        label(self.f, name, size)
+                        label(self.f, self.f.tr(caption), size)
                             .with_h_anchor(HAnchor::STRETCH)
                             .with_color(visuals(true).text_color)
                             .with_ellipsis_if_clipped(true)
-                            .with_tooltip(name)
+                            .with_tooltip(self.f.tr(name))
                             .with_name(format!("{id}-name")),
                     ),
                     1.,
@@ -379,9 +445,9 @@ impl Panel<'_> {
             17.,
         ));
         if let Some(activity) = self.residency(index, class, channel) {
-            group = group.add(fixed(76., Box::new(graph))).add(activity);
+            group = group.add_flex(Box::new(graph), 1.).add(activity);
         } else {
-            group = group.add(fixed(102., Box::new(graph)));
+            group = group.add_flex(Box::new(graph), 102. / 76.);
         }
         for chunk in indices.chunks(columns) {
             let mut cells = row().with_v_anchor(VAnchor::STRETCH).with_gap(6.);
@@ -389,7 +455,13 @@ impl Panel<'_> {
                 let history = self.data.history().get(&SeriesId::CpuCore(i));
                 let kernel = self.data.history().get(&SeriesId::CpuCoreKernel(i));
                 let value = percent(history.and_then(History::latest).unwrap_or_default());
-                let text = format!("CPU {i}   {}", self.f.tr(&value));
+                let value = self.f.tr(&value);
+                let text = format!("CPU {i}   {value}");
+                let caption = if self.compact {
+                    format!("#{i}  {value}")
+                } else {
+                    text.clone()
+                };
                 let graph = self
                     .plot(channel, history)
                     .with_trace(Channel::Kernel, kernel, 100.)
@@ -401,17 +473,17 @@ impl Panel<'_> {
                 let cell = column()
                     .with_gap(2.)
                     .add(when_visible(Box::new(
-                        readout(self.f, self.style, &text, 12.)
+                        readout(self.f, self.style, caption, 12.)
                             .with_color(visuals(true).text_color)
                             .with_name(format!("core-{i}"))
                             .with_h_anchor(HAnchor::STRETCH)
-                            .with_tooltip(&text)
+                            .with_tooltip(text)
                             .with_ellipsis_if_clipped(true),
                     )))
                     .add_flex(Box::new(graph), 1.);
                 cells = cells.add_flex(Box::new(cell), 1.);
             }
-            group = group.add(fixed(76., Box::new(cells)));
+            group = group.add_flex(Box::new(cells), 1.);
         }
         let state = self.state.clone();
         Box::new(
