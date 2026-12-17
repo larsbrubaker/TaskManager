@@ -10,6 +10,7 @@ use agg_gui::{
 };
 
 mod axes;
+mod ribbon;
 mod time_axis;
 use time_axis::TimeAxis;
 mod inspection;
@@ -123,24 +124,19 @@ impl Trace {
         };
 
         let range = part.range(count);
-        let layers = [
-            (0., color.with_alpha(0.095)),
-            (5.0, color.with_alpha(0.13)),
-            (1.8, color),
-        ];
-        for &(weight, ink) in &layers[usize::from(!area)..] {
-            let fill = weight == 0.;
-            if fill {
-                ctx.set_fill_color(ink);
-            } else {
+        if area {
+            ctx.set_fill_color(color.with_alpha(0.095));
+            path::append(ctx, range.clone().map(position), self.style.smooth, true);
+            ctx.fill();
+        }
+        if !matches!(part, sliding::Part::All) && ribbon::supported(ctx) {
+            ribbon::paint(ctx, range.clone().map(position), self.style.smooth, color);
+        } else {
+            for (weight, ink) in [(5.0, color.with_alpha(0.13)), (1.8, color)] {
                 ctx.set_stroke_color(ink);
                 ctx.set_line_width(weight);
-            }
-            path::append(ctx, range.clone().map(position), self.style.smooth, fill);
-            if fill {
-                ctx.fill()
-            } else {
-                ctx.stroke()
+                path::append(ctx, range.clone().map(position), self.style.smooth, false);
+                ctx.stroke();
             }
         }
         ctx.set_fill_color(color);

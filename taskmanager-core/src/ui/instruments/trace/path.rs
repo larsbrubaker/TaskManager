@@ -52,7 +52,7 @@ pub(super) fn append(
 // Tiny segments in dense charts have at most 0.29 physical pixels
 // of vertical error with a two-pixel rise. Keep the tighter bound on
 // widely spaced samples where horizontal tangents are more visible.
-fn needs_curve(run: f64, rise: f64) -> bool {
+pub(super) fn needs_curve(run: f64, rise: f64) -> bool {
     rise > if run <= 6. { 2. } else { 1. }
 }
 

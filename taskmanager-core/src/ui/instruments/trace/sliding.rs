@@ -47,13 +47,14 @@ impl TraceGraph {
 #[derive(Clone, Copy)]
 pub(super) enum Part {
     All,
+    Grid,
     Old(usize),
     New(usize),
 }
 impl Part {
     pub(super) fn range(self, count: usize) -> Range<usize> {
         match self {
-            Self::All => 0..count,
+            Self::All | Self::Grid => 0..count,
             Self::Old(n) => count.saturating_sub(n)..count,
             Self::New(n) => 0..n.min(count),
         }
@@ -190,10 +191,10 @@ impl Strip {
             || width * height * scale * scale > 131072.
             || w < 60.
         {
-            return draw(ctx, Part::All);
+            return draw(ctx, Part::Grid);
         }
         let Some(key) = self.lease(progress) else {
-            return draw(ctx, Part::All);
+            return draw(ctx, Part::Grid);
         };
         // Retained layers are local to a drawing context. A different
         // target can have a previous frame under the same recycled key.
@@ -243,7 +244,7 @@ impl Strip {
             }
         }
         ctx.push_retained_layer_with_alpha(key, width, height, 1.);
-        draw(ctx, Part::All);
+        draw(ctx, Part::Grid);
         ctx.pop_layer();
         self.raster = Some((surface, progress));
     }

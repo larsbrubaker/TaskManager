@@ -214,6 +214,13 @@ fn many_cores(fonts: &taskmanager_core::Fonts, target: &mut HeadlessFrame) -> Re
                 clock::advance(Duration::from_nanos(16_666_667));
             }
         }
+        let first = &samples[0];
+        println!(
+            "{page:?} first sample: layout {:.2}, paint {:.2}, submit + pacing {:.2} ms",
+            first.layout,
+            first.paint,
+            first.total - first.layout - first.paint - first.sample
+        );
         report_phases(page, &samples);
         if full_slide {
             let mut warm: Vec<_> = samples.iter().skip(1).map(|s| s.total).collect();
