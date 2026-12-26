@@ -24,6 +24,9 @@ impl Panel {
             Transition::drawer_fraction(self.height.get() / EXTRA, f64::from(open), mode)
         }));
     }
+    pub(super) fn opening(&self) -> bool {
+        self.expanded.get() && self.slide.borrow().is_some()
+    }
     fn tick(&self, mode: Motion) {
         let mut slide = self.slide.borrow_mut();
         if mode == Motion::Off {

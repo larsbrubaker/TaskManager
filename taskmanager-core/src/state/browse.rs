@@ -1,5 +1,6 @@
 //! Presentation choices for one page visit. Keep them across Settings and
 //! appearance changes, never the reports, selected rows or pending actions.
+//! The one exception is the group header the process list's keys are on.
 use super::*;
 
 #[derive(Default)]
@@ -12,6 +13,8 @@ pub(crate) struct Browse {
     pub process_motion: std::cell::OnceCell<Rc<crate::ui::pages::processes::Presentation>>,
     pub process_mode: Cell<usize>,
     pub process_scroll: Rc<Cell<f64>>,
+    /// The group that is the process list's current row, by name.
+    pub process_group: Rc<RefCell<Option<String>>>,
     // The same startup menu index can mean a status or a source.
     pub category: Cell<(usize, bool)>,
 }

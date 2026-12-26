@@ -107,6 +107,7 @@ pub(super) fn host(b: &Rc<Browser>, f: &Fonts, offset: Rc<Cell<f64>>, table: Vie
         offset,
         children: vec![table],
         bounds: Rect::default(),
+        seen: Default::default(),
         open: None,
     })
 }
@@ -117,6 +118,7 @@ struct Host {
     offset: Rc<Cell<f64>>,
     children: Vec<View>,
     bounds: Rect,
+    seen: keyboard::Seen,
     open: Option<(ProcessKey, PopupMenu)>,
 }
 impl Host {
@@ -202,7 +204,11 @@ impl Widget for Host {
             .icons
             .borrow_mut()
             .poll(self.browser.state.settings().motion);
+        let height = size.height - HEADER;
+        self.browser
+            .keep_in_view(&self.seen, self.offset.get(), height);
         let size = self.children[0].layout(size);
+        self.seen = self.browser.seen(self.offset.get(), height);
         self.children[0].set_bounds(Rect::new(0., 0., size.width, size.height));
         if let Some((key, _)) = &self.open {
             let b = &self.browser;
@@ -218,11 +224,9 @@ impl Widget for Host {
         }
         size
     }
-    fn is_focusable(&self) -> bool {
-        true
-    }
-    fn focus_id(&self) -> Option<agg_gui::focus::FocusId> {
-        Some(FOCUS)
+    // The table has the focus. A click in the popup must leave it there.
+    fn keeps_focus_on_press(&self) -> bool {
+        self.has_active_modal()
     }
     fn has_active_modal(&self) -> bool {
         self.open.is_some()
@@ -295,6 +299,13 @@ impl Widget for Host {
         if let Event::KeyDown { key, modifiers } = event {
             if *modifiers != Default::default() {
                 return EventResult::Ignored;
+            }
+            if matches!(key, Key::ArrowLeft | Key::ArrowRight) {
+                return if b.disclose(*key == Key::ArrowRight) {
+                    EventResult::Consumed
+                } else {
+                    EventResult::Ignored
+                };
             }
             if let Some(target) = b.state.selected_process() {
                 match key {

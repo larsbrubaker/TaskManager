@@ -28,6 +28,10 @@ Use these shortcuts while the desktop window is active.
 | Show or hide the sidebar | Cmd+B | Ctrl+B |
 | Select the current page’s search text | Cmd+F | Ctrl+F |
 
+In Processes and Users, press Tab or click a row to focus the list. Up, Down,
+Page Up, Page Down, Home and End move through it. Right opens a group or tree
+branch and Left closes it. Enter opens Properties for a process or toggles a group.
+
 Settings remembers your section and graph source separately for the page and the floating window. Section names fit at 800 × 600 in English and Spanish.
 The highlight slides and changes width to fit the destination. When the
 names no longer fit, hover over a section icon to see its name.

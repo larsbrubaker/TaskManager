@@ -165,7 +165,7 @@ or I/O totals for the exact byte count. At compact widths, UTC moves into the st
 in the motion example to preview the panel with Cascadia Code.
 
 Processes and Users share a row menu keyed by PID and start time. Delete in the
-table requests a normal exit with confirmation. Replay offers inspection and path
+table requests a normal exit with confirmation. The arrows, Page Up/Down, Home and End move the table's current row, held by identity. Left and Right close and open groups and branches, and Enter opens Properties or toggles a group. Replay offers inspection and path
 copying. Use `--groups --animation` to preview disclosure arrows. Windows Close window
 requests WM_CLOSE on one visible, unowned, titled application window. Only Force quit
 requests termination rights. Windows CI checks WM_CLOSE on a real test window. Live module verification remains open.

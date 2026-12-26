@@ -62,6 +62,9 @@ impl Entry {
             _ => None,
         }
     }
+    pub fn is_group(&self, name: &str) -> bool {
+        matches!(self, Self::Group(group, _) if group == name)
+    }
 }
 
 pub(super) struct Query {

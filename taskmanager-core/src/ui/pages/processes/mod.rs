@@ -5,6 +5,7 @@ mod actions;
 mod details;
 mod faults;
 pub(super) mod icons;
+mod keyboard;
 mod order;
 mod properties;
 mod rankings;
@@ -41,7 +42,7 @@ struct Turn {
 impl Branch {
     fn matches(&self, row: &Entry) -> bool {
         match (self, row) {
-            (Self::Group(a), Entry::Group(b, _)) => a == b,
+            (Self::Group(a), _) => row.is_group(a),
             (Self::Tree(a), Entry::Tree { key, .. }) => a == key,
             _ => false,
         }
@@ -94,6 +95,11 @@ struct Browser {
     revision: Cell<Option<u64>>,
     scroll: Rc<Cell<Option<usize>>>,
     selected: Cell<Option<ProcessKey>>,
+    /// The group header that is the current row, if it is not a process.
+    /// Then no process is selected.
+    group: Rc<RefCell<Option<String>>>,
+    /// Asks the table to scroll to the current row in its next layout.
+    reveal_row: Rc<Cell<bool>>,
     reveal: RefCell<Option<std::sync::mpsc::Receiver<Result<(), crate::ActionError>>>>,
     confirm: Cell<Option<(ProcessKey, bool)>>,
     message: RefCell<String>,
@@ -103,6 +109,7 @@ impl Browser {
     fn version(&self) -> u64 {
         let selected = self.state.selected_process();
         if self.selected.replace(selected) != selected {
+            self.group.take();
             self.reset_actions();
             self.version.set(self.version.get().wrapping_add(1));
         }
@@ -125,6 +132,7 @@ impl Browser {
     fn select(&self, key: Option<ProcessKey>) {
         self.state.select_process(key);
         self.selected.set(key);
+        self.group.take();
         self.reset_actions();
         self.change();
     }
@@ -176,6 +184,9 @@ impl Browser {
                 .borrow_mut()
                 .update(&rows, self.query.borrow().scale, total, motion);
         }
+        self.group
+            .borrow_mut()
+            .take_if(|name| !rows.iter().any(|e| e.is_group(name)));
         *self.rows.borrow_mut() = rows;
         *self.latest.borrow_mut() = snapshot;
         self.revision.set(Some(current));
@@ -231,11 +242,8 @@ impl Browser {
                 }
                 self.rotate(Branch::Group(name.clone()), !q.is_collapsed(name));
                 drop(q);
-                if self.sessions.is_some() {
-                    self.select(None);
-                } else {
-                    self.change();
-                }
+                self.select(None);
+                self.group.replace(Some(name.clone()));
             }
             Some(Entry::Tree {
                 key, branch: true, ..
@@ -268,6 +276,10 @@ pub fn build(state: &AppState, fonts: &Fonts) -> View {
         query.sort = column;
         query.desc = descending;
     }
+    // Another page may have chosen a process since the group was current.
+    if state.selected_process().is_some() {
+        view.process_group.take();
+    }
     let browser = Rc::new(Browser {
         icons: icons::shared(state),
         turn: RefCell::default(),
@@ -292,6 +304,8 @@ pub fn build(state: &AppState, fonts: &Fonts) -> View {
         revision: Cell::new(None),
         scroll: Rc::new(Cell::new(None)),
         selected: Cell::new(state.selected_process()),
+        group: view.process_group.clone(),
+        reveal_row: Rc::default(),
         reveal: RefCell::default(),
         confirm: Cell::new(None),
         message: RefCell::new(String::new()),
@@ -473,12 +487,8 @@ fn table(browser: &Rc<Browser>, fonts: &Fonts) -> View {
                 .selected_process()
                 .is_some_and(|k| selection.rows.borrow().get(i).and_then(Entry::key) == Some(k))
         }))
-        .on_row_click(Box::new(move |row, col| {
-            if click.rows.borrow().get(row).and_then(Entry::key).is_some() {
-                agg_gui::focus::request_focus(actions::FOCUS);
-            }
-            click.toggle(row, col)
-        }))
+        .on_row_click(Box::new(move |row, col| click.toggle(row, col)))
+        .keyboard(keyboard::control(browser))
         .header_click(Box::new(move |col, _, _| {
             let mut query = sort.query.borrow_mut();
             query.sort_by(fields[col]);

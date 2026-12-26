@@ -2,6 +2,13 @@
 
 All notable changes to TaskManager are documented here.
 
+## Unreleased
+
+- Processes and Users work from the keyboard. Arrow keys, Page Up, Page Down, Home and End move through the list, Left and Right close and open groups and tree branches, and Enter opens a process's Properties.
+- Tab stops at the process list once.
+- The current row stays in view when Properties opens or the window gets smaller.
+- Clicking a group header in Processes deselects the process, as it already did in Users.
+
 ## 0.2.10
 
 - Performance and Processor draw solid per-core graphs faster on the GPU, especially when opening a large CPU grid.
