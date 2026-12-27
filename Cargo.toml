@@ -27,11 +27,11 @@ keywords = ["task-manager", "system-monitor", "process", "gui", "agg-gui"]
 categories = ["os", "visualization", "gui"]
 
 [workspace.dependencies]
-agg-gui = "0.9.0"
+agg-gui = "0.10.0"
 # Published native shell (winit event loop + wgpu present + input plumbing).
-agg-gui-shell = "0.11.0"
+agg-gui-shell = "0.12.0"
 # Turn-key browser shell.
-agg-gui-web-shell = "0.10.0"
+agg-gui-web-shell = "0.11.0"
 # `Instant` that works on wasm32 (std's panics there); a re-export of std on native.
 web-time = "1.1"
 
