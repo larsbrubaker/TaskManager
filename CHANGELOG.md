@@ -8,6 +8,7 @@ All notable changes to TaskManager are documented here.
 - Tab stops at the process list once.
 - The current row stays in view when Properties opens or the window gets smaller.
 - Clicking a group header in Processes deselects the process, as it already did in Users.
+- Screen readers can read the Installed Apps list. Each app is read with its size mark, name, package and size, and can be marked and selected from the screen reader. The Name and Size headers sort the list, and the size mark header clears the marks.
 
 ## 0.2.10
 

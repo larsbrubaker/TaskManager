@@ -37,7 +37,9 @@ impl AppIcon {
 
 /// Package names are unique within their manager and installation scope.
 /// Old traces with a package field came exclusively from dpkg.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub enum PackageSource {
     #[default]
     Debian,
