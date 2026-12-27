@@ -332,7 +332,7 @@ impl KernelCpu {
             let total = kernel + user;
             KernelSplit {
                 total: (total > 0)
-                    .then(|| (kernel.saturating_sub(idle) as f64 / total as f64 * 100.0) as f32),
+                    .then_some((kernel.saturating_sub(idle) as f64 / total as f64 * 100.0) as f32),
                 per_cpu,
             }
         });

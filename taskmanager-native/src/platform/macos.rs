@@ -238,7 +238,7 @@ fn split_between(prev: &[[u32; 4]], now: &[[u32; 4]]) -> KernelSplit {
         per_cpu.push((total > 0).then(|| (d(system) as f64 / total as f64 * 100.0) as f32));
     }
     KernelSplit {
-        total: (all_total > 0).then(|| (all_system as f64 / all_total as f64 * 100.0) as f32),
+        total: (all_total > 0).then_some((all_system as f64 / all_total as f64 * 100.0) as f32),
         per_cpu,
     }
 }

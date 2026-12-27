@@ -75,7 +75,7 @@ impl Counters {
 
     fn latency(self, previous: Self, i: usize) -> Option<f32> {
         let (count, ns) = self.interval(previous, i)?;
-        (count > 0).then(|| (ns as f64 / count as f64 / 1_000_000.) as f32)
+        (count > 0).then_some((ns as f64 / count as f64 / 1_000_000.) as f32)
     }
 
     fn response(self, previous: Self) -> Option<f32> {
@@ -87,7 +87,7 @@ impl Counters {
             ns = ns.checked_add(duration)?;
         }
         // Concurrent requests overlap. Summed request times are not wall-clock busy time.
-        (count > 0 && ns > 0).then(|| (ns as f64 / count as f64 / 1_000_000.) as f32)
+        (count > 0 && ns > 0).then_some((ns as f64 / count as f64 / 1_000_000.) as f32)
     }
 }
 

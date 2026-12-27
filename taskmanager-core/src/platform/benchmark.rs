@@ -74,25 +74,6 @@ impl Chain {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn float_workers_stay_finite_and_keep_advancing() {
-        for id in 0..64 {
-            let mut chain = CpuKernel::Float.seed(id);
-            let mut last = 0.;
-            for _ in 0..8 {
-                chain.step();
-                let Chain::Float(x) = chain else { panic!() };
-                assert!(x > 0. && x < 1.);
-                assert_ne!(x, last);
-                last = x;
-            }
-        }
-    }
-}
-
 /// A download has no fixed batch count. A stream without a Content-Length
 /// reports progress against the byte limit until the worker confirms EOF.
 pub const DOWNLOAD_LIMIT: usize = 32 * 1024 * 1024;
@@ -116,5 +97,24 @@ impl Drop for DownloadJob {
     fn drop(&mut self) {
         self.cancel
             .store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn float_workers_stay_finite_and_keep_advancing() {
+        for id in 0..64 {
+            let mut chain = CpuKernel::Float.seed(id);
+            let mut last = 0.;
+            for _ in 0..8 {
+                chain.step();
+                let Chain::Float(x) = chain else { panic!() };
+                assert!(x > 0. && x < 1.);
+                assert_ne!(x, last);
+                last = x;
+            }
+        }
     }
 }
