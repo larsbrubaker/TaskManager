@@ -2,6 +2,7 @@
 //! readings change. Row positions belong only to the displayed snapshot.
 
 mod actions;
+mod cells;
 mod details;
 mod faults;
 pub(super) mod icons;
@@ -13,8 +14,8 @@ mod usage;
 use super::*;
 use crate::{format::format_bytes, process::ProcessRow, ProcessKey, Snapshot};
 use agg_gui::{
-    Button, CellInfo, ComboBox, DrawCtx, EventResult, Rebuilder, Rect, SizedBox, TableColumn,
-    TableRows,
+    AccessExt, Button, CellInfo, ComboBox, DrawCtx, EventResult, Rebuilder, Rect, SizedBox,
+    TableColumn, TableRows,
 };
 use order::{Entry, Query};
 use std::{
@@ -439,8 +440,6 @@ fn reactive_count(
     )
 }
 
-const USER_TITLES: [&str; 6] = ["User", "PID", "Status", "Processes", "CPU", "Memory"];
-const TITLES: [&str; 6] = ["Name", "PID", "Status", "User", "CPU", "Memory"];
 fn table(browser: &Rc<Browser>, fonts: &Fonts) -> View {
     let (rows, selection, click, sort, head, paint) = (
         browser.clone(),
@@ -450,6 +449,7 @@ fn table(browser: &Rc<Browser>, fonts: &Fonts) -> View {
         browser.clone(),
         browser.clone(),
     );
+    let (names, text, ids) = (browser.clone(), browser.clone(), browser.clone());
     // Keep the shared process sort keys stable while placing PID after
     // the group-level measurements on Users.
     let users = browser.sessions.is_some();
@@ -489,6 +489,9 @@ fn table(browser: &Rc<Browser>, fonts: &Fonts) -> View {
         }))
         .on_row_click(Box::new(move |row, col| click.toggle(row, col)))
         .keyboard(keyboard::control(browser))
+        .header_text(move |col| names.title(fields[col]).into())
+        .cell_text(move |row, col| text.spoken(row, fields[col]))
+        .row_id(move |row| ids.identity(row))
         .header_click(Box::new(move |col, _, _| {
             let mut query = sort.query.borrow_mut();
             query.sort_by(fields[col]);
@@ -520,17 +523,7 @@ fn table(browser: &Rc<Browser>, fonts: &Fonts) -> View {
             draw_text(
                 ctx,
                 rect,
-                head.state.settings().language.text(
-                    if field == 4 && head.state.settings().per_core {
-                        "CPU / core"
-                    } else {
-                        if q.users {
-                            USER_TITLES[field]
-                        } else {
-                            TITLES[field]
-                        }
-                    },
-                ),
+                head.title(field),
                 field >= 4,
                 if active {
                     cell.visuals.accent
@@ -552,12 +545,13 @@ fn table(browser: &Rc<Browser>, fonts: &Fonts) -> View {
                 ctx.set_global_alpha(alpha);
                 ctx.translate(0., 4. * (1. - progress));
             }
-            paint_cell(&paint, fields[cell.col], cell, ctx, alpha);
+            cells::paint(&paint, fields[cell.col], cell, ctx, alpha);
             if progress < 1. {
                 ctx.restore();
             }
         }))
-        .build(fonts.ui.clone());
+        .build(fonts.ui.clone())
+        .with_access_name(fonts.tr(if users { "Users" } else { "Processes" }));
     let v = current_visuals();
     Box::new(
         Container::new()
@@ -580,165 +574,4 @@ pub(super) fn draw_text(ctx: &mut dyn DrawCtx, r: Rect, text: &str, right: bool,
         let x = if right { r.width - m.width - 9. } else { 9. };
         ctx.fill_text(&text, r.x + x, r.y + m.centered_baseline_y(r.height));
     }
-}
-
-fn paint_cell(b: &Browser, field: usize, cell: &CellInfo<'_>, ctx: &mut dyn DrawCtx, alpha: f64) {
-    let rows = b.rows.borrow();
-    let Some(entry) = rows.get(cell.row) else {
-        return;
-    };
-    let r = cell.rect;
-    let v = cell.visuals;
-    ctx.set_font(cell.font.clone());
-    let fill = |ctx: &mut dyn DrawCtx, color: Color, fraction: f64| {
-        ctx.set_fill_color(color);
-        ctx.begin_path();
-        ctx.rect(
-            r.x,
-            r.y + 1.,
-            r.width * fraction.clamp(0., 1.),
-            r.height - 2.,
-        );
-        ctx.fill();
-    };
-    if let Entry::Group(name, totals) = entry {
-        // Extend through internal cell clips so the group tint follows
-        // the row corners without rounding each column separately.
-        let left = if cell.col == 0 { 0. } else { 8. };
-        let right = if cell.col == 5 { 0. } else { 8. };
-        ctx.set_fill_color(v.accent.with_alpha(0.12));
-        ctx.begin_path();
-        ctx.rounded_rect(r.x - left, r.y, r.width + left + right, r.height, 8.);
-        ctx.fill();
-        let users = b.sessions.is_some();
-        if users {
-            match field {
-                2 => {
-                    let q = b.query.borrow();
-                    let status = q.logins.get(name);
-                    draw_text(
-                        ctx,
-                        r,
-                        status.map_or("—", |s| b.state.settings().language.text(s)),
-                        false,
-                        inventory::Sessions::status_color(status.map(String::as_str)),
-                    );
-                }
-                3 => draw_text(ctx, r, &totals.count.to_string(), false, v.text_color),
-                _ => {}
-            }
-        }
-        if field == 0 {
-            let q = b.query.borrow();
-            b.disclosure(ctx, r, v.accent, entry, !q.is_collapsed(name));
-            let label = if q.mode == 1 {
-                b.state.settings().language.text(name)
-            } else {
-                name.as_str()
-            };
-            let mut rect = r;
-            rect.x += 17.;
-            rect.width -= 17.;
-            let text = if users {
-                label.to_owned()
-            } else {
-                format!("{label} ({})", totals.count)
-            };
-            draw_text(ctx, rect, &text, false, v.text_color);
-        }
-        if field >= 4 {
-            let fraction = b.usage.borrow_mut().fraction(name, field - 4);
-            if let Some(f) = fraction {
-                let ch = if field == 5 && f >= 0.5 {
-                    Channel::Thermals
-                } else {
-                    Channel::Cpu
-                };
-                fill(ctx, ink(ch).with_alpha(0.32), f);
-            }
-
-            draw_text(
-                ctx,
-                r,
-                b.state.settings().language.text(&totals.value(field)),
-                true,
-                v.text_color,
-            );
-        }
-        return;
-    }
-    let latest = b.latest.borrow();
-    let Some(s) = latest.as_ref() else { return };
-    let Some(p) = entry.key().and_then(|key| s.processes.value()?.get(&key)) else {
-        return;
-    };
-    let color = if p.is_exited() {
-        fill(ctx, ink(Channel::Kernel).with_alpha(0.12), 1.);
-        ink(Channel::Kernel)
-    } else {
-        if matches!(field, 4 | 5) {
-            let fraction = b.state.telemetry().and_then(|data| {
-                usage::process_fraction(p, s, field, &data, b.state.settings().motion)
-            });
-            if let Some(f) = fraction {
-                fill(ctx, ink(Channel::Cpu).with_alpha(0.22), f);
-            }
-        }
-        v.text_color
-    };
-    let text = match field {
-        0 => p.name.clone(),
-        1 => p.key.pid.to_string(),
-        2 => b
-            .state
-            .settings()
-            .language
-            .text(&format!("{:?}", p.status))
-            .to_owned(),
-        3 if b.sessions.is_some() => String::new(),
-        3 => display(p.user.as_ref(), Clone::clone),
-        4 => percent(p.cpu_pct.map(|v| v * b.state.process_scale())),
-        _ => display(p.memory, format_bytes),
-    };
-    let mut rect = r;
-    if field == 0 {
-        if b.sessions.is_some() {
-            rect.x += 20.;
-            rect.width -= 20.;
-        }
-        if let Entry::Tree { depth, branch, key } = entry {
-            let offset = (*depth as f64 * 14.).min(r.width * 0.6);
-            rect.x += offset;
-            rect.width -= offset;
-            if *branch {
-                b.disclosure(
-                    ctx,
-                    rect,
-                    v.accent,
-                    entry,
-                    !b.query.borrow().folded.contains(key),
-                );
-            }
-            rect.x += 17.;
-            rect.width -= 17.;
-        }
-        b.icons.borrow_mut().paint(
-            ctx,
-            Rect::new(rect.x + 6., rect.y + (rect.height - 22.) / 2., 22., 22.),
-            p,
-            b.state.replaying(),
-            b.state.settings().motion,
-            alpha,
-        );
-        rect.x += 23.;
-        rect.width -= 23.;
-    }
-    // Names supplied by the OS must be kept verbatim, even for an account
-    // whose name coincides with a translatable status or placeholder.
-    let text = if field >= 4 || (field == 3 && !p.user.is_value()) {
-        b.state.settings().language.text(&text)
-    } else {
-        &text
-    };
-    draw_text(ctx, rect, text, field >= 4, color);
 }

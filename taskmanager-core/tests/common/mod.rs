@@ -5,6 +5,8 @@
 
 #![allow(dead_code)]
 
+pub mod reader;
+
 use agg_gui::widget::{find_widget_by_id, find_widget_by_id_mut, find_widget_screen_rect};
 use agg_gui::{App, Framebuffer, GfxCtx, Label, Modifiers, MouseButton, Rect, Size};
 use taskmanager_core::{build_app, install_theme_and_fonts, AppState};

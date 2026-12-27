@@ -2,10 +2,8 @@
 //! that apps can be marked, selected and sorted from there. Goes through the
 //! same `AccessTree` as the native shell.
 mod common;
-use agg_gui::{
-    clock, ui_thread, AccessAction, AccessNodeId, AccessRole, AccessSnapshotNode, AccessTree, Size,
-};
-use common::Harness;
+use agg_gui::{clock, ui_thread, AccessRole, AccessSnapshotNode, Size};
+use common::{reader::Reader, Harness};
 use std::sync::Arc;
 use taskmanager_core::{
     language::Language,
@@ -71,78 +69,25 @@ impl PlatformServices for Apps {
     }
 }
 
-struct Reader {
-    h: Harness,
-    tree: AccessTree,
+fn open(language: Language) -> Reader {
+    open_with_twins(language, 0)
 }
 
-impl Reader {
-    fn new(language: Language) -> Self {
-        Self::with_twins(language, 0)
-    }
-
-    fn with_twins(language: Language, twins: usize) -> Self {
-        ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
-        let state = AppState::new();
-        state.edit_settings(|s| s.language = language);
-        state.set_services(Arc::new(Apps(twins)));
-        state.set_page(Page::InstalledApps);
-        let mut h = Harness::with_state(state);
-        h.size = Size::new(1100., 700.);
-        let mut reader = Self {
-            h,
-            tree: AccessTree::new(),
-        };
-        reader.frame();
-        reader
-    }
-
-    fn frame(&mut self) {
-        self.h.frame();
-        self.tree.update(&self.h.app, "TaskManager");
-    }
-
-    fn of_role(&self, role: AccessRole) -> Vec<AccessSnapshotNode> {
-        let mut nodes = self.tree.full().expect("updated").nodes;
-        nodes.retain(|n| n.node.role == role);
-        nodes
-    }
-
-    /// The names of the parts of this kind, from the top.
-    fn names(&self, role: AccessRole) -> Vec<String> {
-        let mut nodes = self.of_role(role);
-        nodes.sort_by(|a, b| {
-            (a.bounds.y, a.bounds.x)
-                .partial_cmp(&(b.bounds.y, b.bounds.x))
-                .unwrap()
-        });
-        nodes.into_iter().filter_map(|n| n.node.name).collect()
-    }
-
-    /// The row of the app called `name`.
-    fn row(&self, name: &str) -> AccessSnapshotNode {
-        let mut rows = self.of_role(AccessRole::Row);
-        rows.retain(|n| n.node.name.as_deref().is_some_and(|n| n.contains(name)));
-        assert_eq!(rows.len(), 1, "rows of {name}");
-        rows.remove(0)
-    }
-
-    fn press(&mut self, id: AccessNodeId) {
-        assert!(self.tree.perform(&mut self.h.app, id, &AccessAction::Click));
-        self.frame();
-    }
-
-    fn press_header(&mut self, name: &str) {
-        let mut headers = self.of_role(AccessRole::ColumnHeader);
-        headers.retain(|n| n.node.name.as_deref() == Some(name));
-        self.press(headers[0].id);
-    }
+fn open_with_twins(language: Language, twins: usize) -> Reader {
+    ui_thread::mark_current_thread_as_ui_thread_with_own_queue();
+    let state = AppState::new();
+    state.edit_settings(|s| s.language = language);
+    state.set_services(Arc::new(Apps(twins)));
+    state.set_page(Page::InstalledApps);
+    let mut h = Harness::with_state(state);
+    h.size = Size::new(1100., 700.);
+    Reader::new(h)
 }
 
 #[test]
 fn the_list_reads_marks_names_packages_and_sizes() {
     let _time = clock::scoped_virtual(None);
-    let reader = Reader::new(Language::English);
+    let reader = open(Language::English);
     let tables = reader.of_role(AccessRole::Table);
     assert_eq!(tables.len(), 1);
     assert_eq!(tables[0].node.name.as_deref(), Some("Installed Apps"));
@@ -164,7 +109,7 @@ fn the_list_reads_marks_names_packages_and_sizes() {
 #[test]
 fn the_list_reads_in_spanish() {
     let _time = clock::scoped_virtual(None);
-    let reader = Reader::new(Language::Spanish);
+    let reader = open(Language::Spanish);
     let rows = reader.names(AccessRole::Row);
     assert_eq!(rows[0], "Marca de tamaño, Nombre, Tamaño");
     assert_eq!(rows[2], "Sin marcar, Beacon, Tamaño no disponible");
@@ -173,7 +118,7 @@ fn the_list_reads_in_spanish() {
 #[test]
 fn pressing_a_mark_marks_and_pressing_a_row_selects() {
     let _time = clock::scoped_virtual(None);
-    let mut reader = Reader::new(Language::English);
+    let mut reader = open(Language::English);
     let mark = reader.row("Compass").children[0];
     reader.press(mark);
     assert_eq!(
@@ -197,7 +142,7 @@ fn pressing_a_mark_marks_and_pressing_a_row_selects() {
 #[test]
 fn an_app_stays_the_same_row_when_sorted_filtered_and_read_again() {
     let _time = clock::scoped_virtual(None);
-    let mut reader = Reader::new(Language::English);
+    let mut reader = open(Language::English);
     let row = reader.row("Compass").id;
     let place = |r: &Reader| r.row("Compass").node.position.map(|p| p.index);
     assert_eq!(place(&reader), Some(2));
@@ -219,7 +164,7 @@ fn an_app_stays_the_same_row_when_sorted_filtered_and_read_again() {
 #[test]
 fn two_registrations_that_read_alike_are_told_apart() {
     let _time = clock::scoped_virtual(None);
-    let mut reader = Reader::with_twins(Language::English, 2);
+    let mut reader = open_with_twins(Language::English, 2);
     let twins = |r: &Reader| {
         let mut rows = r.of_role(AccessRole::Row);
         rows.retain(|n| n.node.name.as_deref().is_some_and(|n| n.contains("Twin")));
