@@ -44,7 +44,7 @@ impl BlockStats {
     fn latency(self, old: Self, i: usize) -> Option<f32> {
         let count = self.completed[i].checked_sub(old.completed[i])?;
         let wait = self.wait_ms[i].checked_sub(old.wait_ms[i])?;
-        (count > 0).then(|| (wait as f64 / count as f64) as f32)
+        (count > 0).then_some((wait as f64 / count as f64) as f32)
     }
 
     fn response(self, old: Self) -> Option<f32> {
@@ -56,7 +56,7 @@ impl BlockStats {
         }
         // Idle intervals have no mean. A timed interval with completions
         // can legitimately have a zero delta at millisecond precision.
-        (count > 0).then(|| (wait as f64 / count as f64) as f32)
+        (count > 0).then_some((wait as f64 / count as f64) as f32)
     }
 
     pub fn sample(

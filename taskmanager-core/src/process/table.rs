@@ -63,7 +63,8 @@ impl CpuSplit {
     /// No split percentage exists until the task has accumulated CPU time.
     pub fn kernel_pct(self) -> Option<f32> {
         let total = self.user.checked_add(self.kernel)?;
-        (!total.is_zero()).then(|| (100. * self.kernel.as_secs_f64() / total.as_secs_f64()) as f32)
+        (!total.is_zero())
+            .then_some((100. * self.kernel.as_secs_f64() / total.as_secs_f64()) as f32)
     }
 }
 

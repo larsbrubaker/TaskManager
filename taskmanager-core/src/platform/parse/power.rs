@@ -36,7 +36,7 @@ fn percentage(packs: &[String]) -> Option<f32> {
         remaining = remaining.checked_add(now)?;
         total = total.checked_add(full)?;
     }
-    (total > 0).then(|| 100. * remaining as f32 / total as f32)
+    (total > 0).then_some(100. * remaining as f32 / total as f32)
 }
 
 /// Each entry is one power supply's uevent, or None when the read failed.
