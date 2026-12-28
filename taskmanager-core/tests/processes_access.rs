@@ -309,3 +309,37 @@ fn moving_to_a_row_or_pressing_it_selects_its_process() {
     assert_eq!(selected(&r), Some(22));
     assert_eq!(r.row("Compass").node.selected, Some(false));
 }
+
+#[test]
+fn the_header_says_which_column_is_sorted_and_how() {
+    let _time = clock::scoped_virtual(None);
+    for page in [Page::Processes, Page::Users] {
+        let mut r = open(page, Language::English, 0);
+        let sorted = |r: &Reader| {
+            let mut names = r.names(AccessRole::ColumnHeader);
+            names.retain(|name| name.contains("Sorted"));
+            names
+        };
+        assert_eq!(sorted(&r), ["CPU, Sorted descending"]);
+        r.press_header("CPU, Sorted descending");
+        assert_eq!(sorted(&r), ["CPU, Sorted ascending"]);
+        r.press_header("Memory");
+        assert_eq!(sorted(&r), ["Memory, Sorted descending"]);
+        r.press_header("Status");
+        assert_eq!(sorted(&r), ["Status, Sorted ascending"]);
+    }
+}
+
+/// A cell is read with the name of its column, which need not say each time
+/// how that is sorted.
+#[test]
+fn cells_do_not_repeat_how_their_column_is_sorted() {
+    let _time = clock::scoped_virtual(None);
+    let r = processes(0);
+    let cells = r.of_role(AccessRole::Cell);
+    let columns: Vec<_> = cells[..6]
+        .iter()
+        .map(|n| n.node.description.as_deref().unwrap_or("-"))
+        .collect();
+    assert_eq!(columns, ["Name", "PID", "Status", "User", "CPU", "Memory"]);
+}

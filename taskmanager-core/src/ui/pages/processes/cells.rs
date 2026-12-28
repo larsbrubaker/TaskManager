@@ -11,7 +11,7 @@ const USER_TITLES: [&str; 6] = ["User", "PID", "Status", "Processes", "CPU", "Me
 const TITLES: [&str; 6] = ["Name", "PID", "Status", "User", "CPU", "Memory"];
 
 impl Browser {
-    fn language(&self) -> Language {
+    pub(super) fn language(&self) -> Language {
         self.state.settings().language
     }
 

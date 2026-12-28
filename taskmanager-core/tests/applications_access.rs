@@ -93,7 +93,7 @@ fn the_list_reads_marks_names_packages_and_sizes() {
     assert_eq!(tables[0].node.name.as_deref(), Some("Installed Apps"));
     assert_eq!(
         reader.names(AccessRole::ColumnHeader),
-        ["Size mark", "Name", "Size"]
+        ["Size mark", "Name, Sorted ascending", "Size"]
     );
     assert_eq!(
         reader.names(AccessRole::Row),
@@ -112,6 +112,10 @@ fn the_list_reads_in_spanish() {
     let reader = open(Language::Spanish);
     let rows = reader.names(AccessRole::Row);
     assert_eq!(rows[0], "Marca de tamaño, Nombre, Tamaño");
+    assert_eq!(
+        reader.names(AccessRole::ColumnHeader),
+        ["Marca de tamaño", "Nombre, Orden ascendente", "Tamaño"]
+    );
     assert_eq!(rows[2], "Sin marcar, Beacon, Tamaño no disponible");
 }
 
@@ -147,7 +151,7 @@ fn an_app_stays_the_same_row_when_sorted_filtered_and_read_again() {
     let place = |r: &Reader| r.row("Compass").node.position.map(|p| p.index);
     assert_eq!(place(&reader), Some(2));
 
-    reader.press_header("Name");
+    reader.press_header("Name, Sorted ascending");
     assert_eq!((place(&reader), reader.row("Compass").id), (Some(0), row));
 
     reader.h.click("inventory-search");
@@ -187,4 +191,22 @@ fn two_registrations_that_read_alike_are_told_apart() {
     reader.frame();
     let ids = |rows: Vec<AccessSnapshotNode>| rows.into_iter().map(|n| n.id).collect::<Vec<_>>();
     assert_eq!(ids(twins(&reader)), ids(before));
+}
+
+/// The list opens sorted by name.
+#[test]
+fn the_header_says_which_column_is_sorted_and_how() {
+    let _time = clock::scoped_virtual(None);
+    let mut reader = open(Language::English);
+    let headers = |r: &Reader| r.names(AccessRole::ColumnHeader);
+    reader.press_header("Name, Sorted ascending");
+    assert_eq!(
+        headers(&reader),
+        ["Size mark", "Name, Sorted descending", "Size"]
+    );
+    reader.press_header("Size");
+    assert_eq!(
+        headers(&reader),
+        ["Size mark", "Name", "Size, Sorted ascending"]
+    );
 }

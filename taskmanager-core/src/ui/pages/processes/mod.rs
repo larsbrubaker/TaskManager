@@ -449,7 +449,12 @@ fn table(browser: &Rc<Browser>, fonts: &Fonts) -> View {
         browser.clone(),
         browser.clone(),
     );
-    let (names, text, ids) = (browser.clone(), browser.clone(), browser.clone());
+    let (names, order, text, ids) = (
+        browser.clone(),
+        browser.clone(),
+        browser.clone(),
+        browser.clone(),
+    );
     // Keep the shared process sort keys stable while placing PID after
     // the group-level measurements on Users.
     let users = browser.sessions.is_some();
@@ -490,6 +495,11 @@ fn table(browser: &Rc<Browser>, fonts: &Fonts) -> View {
         .on_row_click(Box::new(move |row, col| click.toggle(row, col)))
         .keyboard(keyboard::control(browser))
         .header_text(move |col| names.title(fields[col]).into())
+        .header_state(move |col| {
+            let query = order.query.borrow();
+            let sorted = (fields[col] == query.sort).then_some(query.desc);
+            order.language().sorted(sorted).into()
+        })
         .cell_text(move |row, col| text.spoken(row, fields[col]))
         .row_id(move |row| ids.identity(row))
         .header_click(Box::new(move |col, _, _| {

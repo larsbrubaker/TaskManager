@@ -53,7 +53,7 @@ fn identity(report: &Report, i: usize) -> u64 {
 pub(super) fn build(b: &Rc<Browser>, f: &Fonts) -> View {
     let (rows, click, sort, header, paint) =
         (b.clone(), b.clone(), b.clone(), b.clone(), b.clone());
-    let (text, ids) = (b.clone(), b.clone());
+    let (order, text, ids) = (b.clone(), b.clone(), b.clone());
     let lang = f.language;
     let table = agg_gui::Table::builder()
         .columns(vec![
@@ -83,6 +83,11 @@ pub(super) fn build(b: &Rc<Browser>, f: &Fonts) -> View {
         .header_text(move |col| {
             lang.text(["Size mark", "Name", "Size"].get(col).unwrap_or(&""))
                 .into()
+        })
+        .header_state(move |col| {
+            let d = order.data.borrow();
+            let sorted = d.sort.is_some_and(|sort| sort + 1 == col);
+            lang.sorted(sorted.then_some(d.descending)).into()
         })
         .cell_text(move |row, col| {
             let d = text.data.borrow();

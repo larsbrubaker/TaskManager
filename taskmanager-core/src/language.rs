@@ -14,6 +14,16 @@ pub enum Language {
 }
 
 impl Language {
+    /// What the header of a list's column says of its arrow to a screen reader,
+    /// given whether the arrow means descending; `None` for a column without.
+    pub fn sorted(self, descending: Option<bool>) -> &'static str {
+        match descending {
+            Some(true) => self.text("Sorted descending"),
+            Some(false) => self.text("Sorted ascending"),
+            None => "",
+        }
+    }
+
     pub fn text(self, original: &str) -> &str {
         if self == Self::English {
             return original;
@@ -683,6 +693,8 @@ impl Language {
             "Collapsed" => "Contraído",
             "Level" => "Nivel",
             "At least" => "Al menos",
+            "Sorted ascending" => "Orden ascendente",
+            "Sorted descending" => "Orden descendente",
             "No known login" => "Sin sesión conocida",
             "1 process" => "1 proceso",
             "processes" => "procesos",
