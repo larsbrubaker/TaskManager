@@ -193,7 +193,7 @@ impl Query {
         }
         if self.users {
             // Complete measurements first, lower bounds next and unknowns last.
-            groups.sort_by(|(a, (x, _)), (b, (y, _))| {
+            groups.sort_by(|(a, (x, xs)), (b, (y, ys))| {
                 let order = match self.sort {
                     4 => x.missing_cpu.cmp(&y.missing_cpu).then_with(|| {
                         known(&x.cpu.into(), &y.cpu.into(), self.desc, f64::total_cmp)
@@ -210,6 +210,10 @@ impl Query {
                         (None, Some(_)) => Ordering::Greater,
                         _ => Ordering::Equal,
                     },
+                    // An owner has no PID: it goes by its first process, which
+                    // the sort above has put first.
+                    1 if self.desc => ys.first().cmp(&xs.first()),
+                    1 => xs.first().cmp(&ys.first()),
                     0 if self.desc => b.cmp(a),
                     _ => a.cmp(b),
                 };
@@ -374,5 +378,44 @@ mod group_sort_tests {
             })
             .collect();
         assert_eq!(owners, ["busy", "worker", "idle", "absent"]);
+    }
+
+    /// Each goes where the first of its processes, in that order, would.
+    #[test]
+    fn owners_follow_a_sort_by_pid_both_ways() {
+        let mut table = crate::ProcessTable::default();
+        for (pid, owner) in [
+            (30, "zoe"),
+            (5, "zoe"),
+            (20, "ann"),
+            (10, "ann"),
+            (40, "max"),
+        ] {
+            let mut row = ProcessRow::new(ProcessKey::new(pid, 1), "worker");
+            row.user = Reading::Value(owner.into());
+            table.push(row);
+        }
+        let mut q = Query {
+            mode: 2,
+            users: true,
+            ..Query::default()
+        };
+        let shown = |q: &Query| -> Vec<String> {
+            let entries = q.entries(&table).into_iter();
+            entries
+                .map(|entry| match entry {
+                    Entry::Group(name, _) => name,
+                    entry => entry
+                        .key()
+                        .map_or_else(String::new, |k| k.pid.0.to_string()),
+                })
+                .collect()
+        };
+        q.sort_by(1);
+        assert_eq!(shown(&q), ["zoe", "ann", "max"]);
+        q.sort_by(1);
+        assert_eq!(shown(&q), ["max", "zoe", "ann"]);
+        q.collapsed.insert("zoe".into());
+        assert_eq!(shown(&q), ["max", "zoe", "30", "5", "ann"]);
     }
 }

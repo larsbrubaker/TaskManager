@@ -10,6 +10,7 @@ All notable changes to TaskManager are documented here.
 - Clicking a group header in Processes deselects the process, as it already did in Users.
 - Screen readers can read the Installed Apps list. Each app is read with its size mark, name, package and size, and can be marked and selected from the screen reader. The Name and Size headers sort the list, and the size mark header clears the marks.
 - Screen readers can read the lists in Processes and Users. A row is read with what its columns show, a missing reading with the name of its column, and groups and tree branches say whether they are open. From the screen reader, processes can be selected, groups opened and closed by pressing them and tree branches by pressing their name, and the headers sort the list.
+- Sorting Users by PID orders the users too, each by the first of its processes. They stayed in name order before.
 - In Installed Apps, Processes and Users, screen readers say which column the list is sorted by and in which direction.
 
 ## 0.2.10
