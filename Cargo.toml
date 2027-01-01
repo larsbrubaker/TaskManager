@@ -27,11 +27,11 @@ keywords = ["task-manager", "system-monitor", "process", "gui", "agg-gui"]
 categories = ["os", "visualization", "gui"]
 
 [workspace.dependencies]
-agg-gui = "0.10.0"
+agg-gui = "0.11.0"
 # Published native shell (winit event loop + wgpu present + input plumbing).
-agg-gui-shell = "0.12.0"
+agg-gui-shell = "0.13.0"
 # Turn-key browser shell.
-agg-gui-web-shell = "0.11.0"
+agg-gui-web-shell = "0.12.0"
 # `Instant` that works on wasm32 (std's panics there); a re-export of std on native.
 web-time = "1.1"
 
@@ -44,6 +44,8 @@ web-time = "1.1"
 agg-gui = { path = "../agg-gui/agg-gui" }
 agg-gui-shell = { path = "../agg-gui/agg-gui-shell" }
 agg-gui-web-shell = { path = "../agg-gui/agg-gui-web-shell" }
+# 0.4.0 is the version on agg-gui 0.11. Drop this line once it is on crates.io.
+crash-report = { git = "https://github.com/larsbrubaker/crash-report-rust", rev = "4f129902876805a369be5f8f7fbfc613f25c55ee" }
 
 # ---------------------------------------------------------------------------
 # Debug-build optimization. BOTH sections are required (see the comment in
